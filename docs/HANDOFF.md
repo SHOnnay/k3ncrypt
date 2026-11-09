@@ -4,10 +4,10 @@ Scope: web client + Socket.IO relay. Android only where shared protocol is affec
 Evidence labels: [read code] [unit test] [integration test] [local browser run] [two-browser E2E] [production].
 
 ## Production
-- Render, branch `main`, live on **`66a88067`** (UX Part A2: sent-row clear, remote camera off, byte upload progress, Security options, profile centring, call failure codes, Ink Rail visual base), deployed 2026-11-04 07:52 UTC (`dep-dble7rt9el5s73cppbl0`), no backend change. Previous: `e99f6aae` (rollback target).
+- Render deploys branch **`main` at its latest commit** (owner-confirmed 2026-11-09; check `git log -1 origin/main`). The records below are history: `66a88067` (UX Part A2) was deployed 2026-11-04 07:52 UTC (`dep-dble7rt9el5s73cppbl0`), no backend change. Previous: `e99f6aae` (rollback target).
 - UX release record [production]: no backend or database change, so no backup or migration. `main` fast-forwarded `243e9faf` → `e99f6aae`; deployed under maintenance (health 200, ready 200, 503 gate, HSTS + COOP + CSP, `messaging_relay_ready`, no `startup_failed`), then maintenance off: `/` 200, served bundle contains the new unlock copy and WebSocket-first relay option.
 - `K3NCRYPT_DURABLE_ROUTING=true`, `K3NCRYPT_TRUST_PROXY=true`, `K3NCRYPT_MAINTENANCE_MODE=false`. Auto-Deploy off, 1 instance (free).
-- Deploy record [production]: backup `~/k3ncrypt-backups/k3ncrypt-20261103T061112Z.archive.gz` (339 docs, sha256 `864c101f…`, verified by local restore with matching counts); `npm run migrate` ok in 3.3 s, all required indexes present, TTL removed 8 empty `file_ledgers_v2` rows (10 → 2), all other counts unchanged; `main` fast-forwarded `f927941` → `b16c92f8`; deployed under maintenance, then maintenance off. After: `/api/health` 200, `/api/ready` 200, HSTS + COOP + CSP present, served WASM sha256 `acd138dd…`.
+- Deploy record [production]: backup `k3ncrypt-20261103T061112Z.archive.gz` (kept on the owner's old Mac, not in this repo) (339 docs, sha256 `864c101f…`, verified by local restore with matching counts); `npm run migrate` ok in 3.3 s, all required indexes present, TTL removed 8 empty `file_ledgers_v2` rows (10 → 2), all other counts unchanged; `main` fast-forwarded `f927941` → `b16c92f8`; deployed under maintenance, then maintenance off. After: `/api/health` 200, `/api/ready` 200, HSTS + COOP + CSP present, served WASM sha256 `acd138dd…`.
 - Render's Build Command order (`build:backend` first) is equivalent to the runbook's: byte-identical output for `b16c92f8`.
 - **Owner smoke tests on real devices pending.**
 
@@ -43,18 +43,18 @@ Verification on the branch head: unit 1236 passed [unit test]; lint and type che
 Owner decisions (2026-11-03): unlock waits only for local work, round trips cut, Argon2id unchanged (done, `docs/ux/UNLOCK_TIMING_PROPOSAL.md`); zbar-wasm LGPL arrangement approved; received file names stay hidden until download (Android milestone); `ux/part-a` released. Part B: Ink Rail + soft cards applied; motion prototype (`docs/ux/part-b/motion/`) waits for owner approval. Bug 6 (first video call) not reproduced; codes now under Settings → Advanced (`docs/ux/FIRST_CALL_INVESTIGATION.md`). Still open: C0 cleanup approval (`docs/cleanup/C0_INVENTORY.md`, uncommitted draft in this worktree).
 
 ## Where things are
-Repo `SHOnnay/k3ncrypt` (public). Nothing below is pushed except `main`.
+Web client + relay: public repo `SHOnnay/k3ncrypt`, branch `main` (the release line). Android: private repo `SHOnnay/k3ncrypt-android-private`, branch `android/a4`.
 
-| Path / branch | What |
-|---|---|
-| `~/Documents/ChatGPT/chatapp-phase0`, **`m3/hardening`** | **Resume here.** Release line, RC1. |
-| `m2/test-harness` | M0–M2 + merge of `main` (`f927941`). |
-| `m1c/verification-ux`, `m1a/security-fixes`, `release/beta-baseline` | Earlier milestones (ancestors of `m3/hardening`). |
-| `~/Documents/ChatGPT/chatapp-hotfix`, `hotfix/relay-crash` | Head `f927941` = what production runs. |
-| `/tmp/k3n-prod-f927941` | Disposable detached worktree at `f927941`, used for the flaky-spec comparison. Safe to remove (`git worktree remove`). |
-| `backup/hotfix-relay-crash-871fa99` | Superseded hotfix build on `871fa99`. Keep, do not deploy. |
-| `codex/android-beta23-stabilization` (`76eade5d`) | Newest Android code (199 Kotlin files). Not on the release line. |
-| `~/Documents/ChatGPT/chatapp` | Owner's `android-beta` checkout with uncommitted work. **Do not touch.** |
+Older milestone branches named in earlier versions of this file (`m3/hardening`, `m2/test-harness`, `m1c/…`, `m1a/…`, `release/beta-baseline`, `hotfix/relay-crash`, `backup/hotfix-relay-crash-871fa99`, `codex/android-beta23-stabilization`) existed only in the owner's old Mac checkouts and are not in a fresh clone of this repo. Their work is in `main`. Never deploy `871fa99` or older.
+
+## Windows setup (current dev machine)
+- Needs Node ≥ 22.12, npm, Git, Docker Desktop (throwaway Mongo only, never production).
+- Clone, then `git config core.autocrlf true` inside the repo.
+- Run `.sh` scripts (`scripts/m0-e2e.sh`, `scripts/test-mongo.sh`, …) with **Git Bash**, not WSL's `bash.exe`: `bash scripts/m0-e2e.sh`.
+- Root `.env` (copy of `.env.sample`): `MONGO_URI=mongodb://127.0.0.1:27017`, `MONGO_DB_NAME=k3ncrypt_dev`.
+- **`client/.env`** (not the root `.env`; Vite reads env from `client/`): `CHATE2EE_API_URL=http://localhost:3001`.
+- Both `.env` files are git-ignored.
+- `docker run --rm --name k3ncrypt-dev-mongo -p 127.0.0.1:27017:27017 mongo:7.0`, then `npm ci` and `npm run dev` (web :5173, relay :3001).
 
 ## Milestones
 - **M0** Local stack, Docker Mongo, isolated E2E runner (`scripts/m0-e2e.sh`). Bug A root cause: own pending invitation shown as a contact; no cross-account leak.
@@ -93,9 +93,8 @@ Follow `docs/releases/RELEASE_CANDIDATE_1.md`. In short: maintenance on, **backu
 3. `vite` 8.3.0 dev-server advisory: npm won't move it here; dev only.
 
 ## Android findings (read-only, 2026-11-03)
-- **Where:** `android/` in this repo; newest on `codex/android-beta23-stabilization` (`76eade5d`, versionName `0.1.0-beta.23-private.1`). `main`/`m3/hardening` carry an older 92-file tree.
-- **Build:** Gradle 8.9, Kotlin modules (`app core crypto network storage security messaging media calls`) + Rust `android/native-crypto` built by Gradle (NDK 27.2). compileSdk/targetSdk 35, minSdk 26. Debug APK: `cd android && ANDROID_HOME=~/Library/Android/sdk ./gradlew :app:assembleDebug -Pk3ncryptBackendUrl=https://<origin> --no-daemon`. JDK 17, SDK 35, NDK and all 4 Rust Android targets are installed on this Mac; `ANDROID_HOME` is not set in the shell.
-- **Emulator:** 10 AVDs installed (e.g. `K3NCRYPT-Preview-Pixel6-API35`), none running.
+- **Where:** newest Android work is in the private repo `SHOnnay/k3ncrypt-android-private`, branch `android/a4`. `android/` in this public repo's `main` carries an older 92-file tree. Findings below were made on the 2026-11-03 beta23 snapshot (`0.1.0-beta.23-private.1`) and predate `android/a4`; re-check before relying on them.
+- **Build (beta23 snapshot):** Gradle 8.9, Kotlin modules (`app core crypto network storage security messaging media calls`) + Rust `android/native-crypto` built by Gradle (NDK 27.2). compileSdk/targetSdk 35, minSdk 26, JDK 17. Debug APK: `cd android && ./gradlew :app:assembleDebug -Pk3ncryptBackendUrl=https://<origin> --no-daemon` with `ANDROID_HOME` set. The Android toolchain is not set up on the Windows PC.
 - **Security number:** beta23 already has the 30-digit comparison number (same algorithm as web) and a byte-compatible verification QR (show + scan). Not on the release line; no shared fixture for the number; own `K3 …` fingerprint not shown as text.
 - **P0-1 parity:** calls require a verified contact (outgoing and incoming) — mirrored. Files: **sending** requires verified; **receiving/saving** only blocks unknown or changed identity, so an unverified contact's file opens on Android — **not mirrored** (web refuses).
 - **Relay:** Socket.IO Java 2.1.1 over OkHttp; one socket per conversation (1 foreground + up to 7 background = 8 per phone); HTTPS REST with device proofs; optional FCM wake. No STUN/TURN by default.
