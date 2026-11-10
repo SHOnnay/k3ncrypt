@@ -92,6 +92,12 @@ Follow `docs/releases/RELEASE_CANDIDATE_1.md`. In short: maintenance on, **backu
 2. Background check so a new acceptance appears without opening the invitation (UX).
 3. `vite` 8.3.0 dev-server advisory: npm won't move it here; dev only.
 
+## Later items (owner, 2026-11-10)
+- **N1/A5/A6 state:** web N1 is live on `main` (`66b4acc`); push is configured on Render (secret file + three `K3NCRYPT_FCM_*` variables). Android A5 (`0.1.0-beta.28-a5`) is on the owner's phone; A6 is in progress in the private repo (`android/n1`).
+- **Android mid-call notice** ("Their microphone/camera disconnected"): the rule and tests exist (`AlertLogic.kt`), but the Android call code exposes no remote-audio signal. Needs a WebRTC-layer change and a live-call test. Web has it.
+- **Notification inline Reply action:** decided later, and only as a **Reply action that opens the app to the chat**. No reply from the notification with an unlocked vault.
+- **Incoming call while the app is in the background or closed:** does nothing today [read code]. The push wake is message-only (triggered by offline-mail storage, accepts only `encrypted-activity`); call signals are never stored and are dropped when the callee is offline; Android ignores invites while not in the foreground. A content-free call wake-up is being designed; it must not be called working until tested on the phone with the app closed.
+
 ## Android findings (read-only, 2026-11-03)
 - **Where:** newest Android work is in the private repo `SHOnnay/k3ncrypt-android-private`, branch `android/a4`. `android/` in this public repo's `main` carries an older 92-file tree. Findings below were made on the 2026-11-03 beta23 snapshot (`0.1.0-beta.23-private.1`) and predate `android/a4`; re-check before relying on them.
 - **Build (beta23 snapshot):** Gradle 8.9, Kotlin modules (`app core crypto network storage security messaging media calls`) + Rust `android/native-crypto` built by Gradle (NDK 27.2). compileSdk/targetSdk 35, minSdk 26, JDK 17. Debug APK: `cd android && ./gradlew :app:assembleDebug -Pk3ncryptBackendUrl=https://<origin> --no-daemon` with `ANDROID_HOME` set. The Android toolchain is not set up on the Windows PC.
