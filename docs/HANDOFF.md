@@ -190,6 +190,22 @@ Not pushed: `main` is 1 ahead of origin (`4acd3b4`, truth pass); a local hook bl
 - Step 6: 4 out of 10 connected (see Known limits). It must be re-run by the owner, who answers with a fingerprint.
 - U1 (usability UI pass): proposal only, nothing built. The file is on the owner's Desktop as `K3NCRYPT-UI-proposal.html`. It covers loader, chat list, chat, call screen, call history (local, in the vault), contact info and settings, Android first and then web, with A/B options. The owner picks, then the build starts. The loader in A7 is Mark in motion for cold start, unlock and call connecting. Opening a chat, busy states and file transfer still use Material progress bars. Open question: the owner asked for a "spinning" mark, while the reference says "never a spinner" (option L1).
 
+## A7.1–A7.3 and the vault re-key incident (2026-11-17 to 2026-11-27)
+- A7.1 (U1a), A7.2 (intro, relock options, one-tap answer, message-list split) and A7.3 are installed on the owner's phone only; there is no GitHub Release.
+- **A7.3 unlock model:** app lock is off by default. The vault key is a Keystore key with `setUnlockedDeviceRequired`, so it opens on an unlocked phone and cannot decrypt on a locked one. Fingerprint app lock is opt-in, with relock options.
+- **Unlock speed:** the 5 s came from decrypting the full history before the list could draw. The list now draws from an encrypted snapshot (`ui-chat-list`) [physical device]: drawn 0.72–0.79 s after launch, vault open about 20 ms with no prompt. The intro still runs to about 1.85 s.
+- **Incident 2026-11-27** [physical device]: the first switch to phone-lock mode ran after writers had started.
+  - Three cache records (`conversation-active`, `product-unread`, `ui-chat-list`) were sealed with the old key after the switch, and became unreadable when the old key was deleted.
+  - The app crashed at launch (18:16 and 18:18).
+  - A read-only tally found every other record readable: messages, conversations, sessions, identity and the outbox.
+  - The fix, in Android commit `2953941`:
+    - unreadable records in rebuildable cache namespaces are removed and rebuilt; anything else is kept and reported;
+    - the switch runs before any writer starts, and writes fail closed while re-keying;
+    - every record is verified after the commit;
+    - the old key is retired only on a later open, once everything verifies.
+  - **Lesson:** a key migration must run before the app starts writers, and must never delete the old key in the same run.
+- **Opening a chat:** still about 5 janky frames per open (one ~50 ms frame: ~30 ms recomposing the single screen function, ~22 ms drawing). The janky-frame percentage looks low only because loader frames dilute it. Fixing it needs the whole chat screen split out of the large screen function, which is a larger refactor.
+
 ## Known limits and risks
 (Updated 2026-11-17 to match the evidence from the 2026-11-16/17 sessions.)
 - Remove contact works end to end, including offline removal: the contact disappears at once and stays gone after a force-stop, the removed side's messages stay "Sent" and are dropped in silence, and web shows no hint [physical device] [production].
