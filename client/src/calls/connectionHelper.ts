@@ -12,6 +12,25 @@ export const CONNECTION_STALL_MS = 12_000;
 export const callIceServers = (base: readonly RTCIceServer[], helperOn: boolean, helper: readonly RTCIceServer[] = DEFAULT_CONNECTION_HELPER): RTCIceServer[] =>
   helperOn ? [...base, ...helper] : [...base];
 
+export const CALL_RELAY_WAIT_MS = 1_500;
+let relayKnownAbsent = false;
+
+/**
+ * TURN for this call, never delaying setup by more than CALL_RELAY_WAIT_MS. Once the relay answers that it has no TURN,
+ * later calls in this page load skip the request entirely.
+ */
+export const callRelayForCall = async (source: { requestCallRelay(): Promise<RTCIceServer[]> }, waitMs = CALL_RELAY_WAIT_MS): Promise<RTCIceServer[]> => {
+  if (relayKnownAbsent) return [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const answer = await Promise.race([
+    source.requestCallRelay().then((servers) => ({ servers })),
+    new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), waitMs); }),
+  ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+  if (answer && answer.servers.length === 0) relayKnownAbsent = true;
+  return answer?.servers ?? [];
+};
+export const resetCallRelayCacheForTest = (): void => { relayKnownAbsent = false; };
+
 /**
  * 2026-11-29 (owner option A): STUN is on by default; short-lived TURN from the relay is the automatic fallback.
  * "Always relay calls" sends media only through TURN, so the contact never learns this device's IP address; when no TURN

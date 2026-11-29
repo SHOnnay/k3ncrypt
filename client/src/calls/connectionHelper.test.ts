@@ -1,4 +1,4 @@
-import { CONNECTION_STALL_MS, DEFAULT_CONNECTION_HELPER, callIceConfig, callIceServers, connectionHelperProvider, connectionStalled } from './connectionHelper';
+import { CONNECTION_STALL_MS, DEFAULT_CONNECTION_HELPER, callIceConfig, callIceServers, callRelayForCall, resetCallRelayCacheForTest, connectionHelperProvider, connectionStalled } from './connectionHelper';
 import { defaultPrivacyPreferences } from '../product/preferences';
 
 // The connection helper (STUN) is on by default since 2026-11-29; relay TURN is a fallback and adds no server when the helper is off.
@@ -11,6 +11,19 @@ describe('connection helper', () => {
     expect(DEFAULT_CONNECTION_HELPER).toEqual([{ urls: 'stun:stun.cloudflare.com:3478' }]);
     expect(defaultPrivacyPreferences.connectionHelper).toBe(true);
     expect(defaultPrivacyPreferences.alwaysRelayCalls).toBe(false);
+  });
+
+  it('never delays call setup for TURN beyond the cap, and stops asking once the relay has none', async () => {
+    resetCallRelayCacheForTest();
+    const slow = { requestCallRelay: () => new Promise<RTCIceServer[]>(() => undefined) };
+    await expect(callRelayForCall(slow, 20)).resolves.toEqual([]);
+    const none = { requestCallRelay: jest.fn(async () => [] as RTCIceServer[]) };
+    await expect(callRelayForCall(none)).resolves.toEqual([]);
+    await expect(callRelayForCall(none)).resolves.toEqual([]);
+    expect(none.requestCallRelay).toHaveBeenCalledTimes(1);
+    resetCallRelayCacheForTest();
+    const turn = [{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }];
+    await expect(callRelayForCall({ requestCallRelay: async () => turn })).resolves.toEqual(turn);
   });
 
   it('adds relay TURN as a fallback and forces relay only when asked and available', () => {
