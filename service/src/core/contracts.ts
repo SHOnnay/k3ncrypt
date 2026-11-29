@@ -110,6 +110,8 @@ export interface Transport {
     setAuthenticatedMessageVersionFloor?(floor: 0 | 1): void;
     /** Asks the relay to wake the peer's phone for a call (or cancel that wake). Best effort; resolves 'unknown' on any failure. */
     requestCallWake?(kind: 'ring' | 'cancel', wakeId: string, recipientRoutingId: string, timeoutMs?: number): Promise<'present' | 'absent' | 'unknown'>;
+    /** Short-lived TURN servers for a call in this room, or [] when the relay has none. Best effort; never throws. */
+    requestCallRelay?(timeoutMs?: number): Promise<CallRelayIceServer[]>;
     /** Resolves true when the peer joins the room, false on timeout or cancel. */
     waitForPeerJoin?(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void };
 }
@@ -144,6 +146,16 @@ export interface RoomTransport extends TransportManager {
  * plaintext secret records unless their encryption boundary is explicit.
  */
 export type UnlockSecretType = 'passphrase' | 'password' | 'pin';
+export interface CallRelayIceServer { urls: string[]; username: string; credential: string; }
+
+/** Only turn:/turns: entries with string credentials from a relay answer; anything else is dropped. */
+export const callRelayServersFrom = (value: unknown): CallRelayIceServer[] => (Array.isArray(value) ? value : []).slice(0, 4).flatMap((entry) => {
+    const server = entry as Partial<CallRelayIceServer> | null;
+    if (!server || typeof server.username !== 'string' || typeof server.credential !== 'string' || !Array.isArray(server.urls)) return [];
+    const urls = server.urls.filter((url): url is string => typeof url === 'string' && /^turns?:/.test(url)).slice(0, 6);
+    return urls.length ? [{ urls, username: server.username, credential: server.credential }] : [];
+});
+
 export interface SecureRecordUpdate { recordType: string; recordId: string; expected: ArrayBuffer | undefined; next: ArrayBuffer; }
 
 export interface SecureStorage {

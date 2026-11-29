@@ -1,6 +1,7 @@
 import socketIOClient, { type Socket } from 'socket.io-client';
 import { configContext } from '../configContext';
 import { RELAY_SOCKET_OPTIONS } from './socketIoRelayTransport';
+import { callRelayServersFrom, type CallRelayIceServer } from '../core/contracts';
 import type { CryptoChannel, EncryptedEnvelope, InboundTransportDecision, Transport, TransportConnectionState, TransportDeliveryStatusHandler, TransportEnvelopeHandler, TransportManager, TransportSendResult } from '../core/contracts';
 import type { DeviceProofCarrier, DeviceResourceContext } from '../devices/trustProtocol';
 import type { DeviceProofOperation } from '../devices/deviceProofClient';
@@ -431,6 +432,24 @@ export class MultiplexedRelayConnection {
     } catch { return 'unknown'; } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
+  /** Short-lived TURN servers for a call in this room ([] when the relay has none or on any failure). */
+  public async requestCallRelay(roomId: string, timeoutMs = 4_000): Promise<CallRelayIceServer[]> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const room = this.requireRoom(roomId);
+      await this.ensureAuthenticated();
+      const generation = this.socket.id;
+      if (!generation || generation !== this.authenticatedGeneration || !room.nonce || !room.expiresAt || room.expiresAt <= Date.now() || !this.proofProvider) return [];
+      const proof = await this.proofProvider.acquire('relay:signal', { conversationId: room.roomId, routingAddress: room.localRoutingAddress,
+        peerRoutingAddress: room.peerRoutingAddress, connectionGeneration: generation });
+      const response = await Promise.race([
+        this.emitAck('mux-call-relay-credentials', { version: MUX_RELAY_PROTOCOL_VERSION, roomId: room.roomId, ...proof, proofOperation: 'relay:signal' }),
+        new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
+      ]);
+      return response?.status === 'ok' && response.roomId === room.roomId ? callRelayServersFrom(response.iceServers) : [];
+    } catch { return []; } finally { if (timer !== undefined) clearTimeout(timer); }
+  }
+
   private async acceptRoomSuspended(payload: unknown): Promise<void> {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
     const body = payload as Record<string, unknown>;
@@ -604,6 +623,7 @@ export class MultiplexedRoomTransportManager implements TransportManager, Transp
     if (recipientRoutingId !== this.peerRoutingAddress) return Promise.resolve('unknown');
     return this.connection.requestCallWake(this.roomId, kind, wakeId, timeoutMs);
   }
+  public requestCallRelay(timeoutMs?: number): Promise<CallRelayIceServer[]> { return this.connection.requestCallRelay(this.roomId, timeoutMs); }
   public waitForPeerJoin(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void } { return this.connection.waitForPeerJoin(this.roomId, timeoutMs); }
   public connectionState(): TransportConnectionState { return this.connection.connectionState(); }
   public capabilities() { return { envelopes: true, blobs: false, localOnly: false }; }

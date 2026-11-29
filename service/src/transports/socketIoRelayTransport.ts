@@ -10,6 +10,7 @@ import type {
     TransportEnvelopeHandler,
     TransportSendResult,
 } from '../core/contracts';
+import { callRelayServersFrom, type CallRelayIceServer } from '../core/contracts';
 import type { chatJoinPayloadType } from '../public/types';
 import type { DeviceProofCarrier, DeviceResourceContext } from '../devices/trustProtocol';
 import type { DeviceProofOperation } from '../devices/deviceProofClient';
@@ -156,6 +157,22 @@ export class SocketIoRelayTransport implements Transport {
             ]);
             return response?.peer === 'present' ? 'present' : response?.peer === 'absent' ? 'absent' : 'unknown';
         } catch { return 'unknown'; } finally { if (timer !== undefined) clearTimeout(timer); }
+    }
+
+    /** Short-lived TURN servers for a call in this room ([] when the relay has none or on any failure). */
+    public async requestCallRelay(timeoutMs = 4_000): Promise<CallRelayIceServer[]> {
+        const desired = this.desiredConversation;
+        if (!desired || !this.proofProvider || !this.socket.connected) return [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const carrier = await this.proofProvider.acquire('relay:signal', { conversationId: desired.conversationId });
+            if (!carrier) return [];
+            const response = await Promise.race([
+                this.emitWithAck<{ status?: string; iceServers?: unknown }>('call-relay-credentials', { version: 1, ...carrier, proofOperation: 'relay:signal' }),
+                new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
+            ]);
+            return response?.status === 'ok' ? callRelayServersFrom(response.iceServers) : [];
+        } catch { return []; } finally { if (timer !== undefined) clearTimeout(timer); }
     }
 
     public waitForPeerJoin(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void } {

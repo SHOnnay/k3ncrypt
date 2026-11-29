@@ -39,4 +39,5 @@ Off by default: the relay sends a call push only when push is configured **and**
 ### What the relay and Google learn
 - The relay learns **when a device asks to ring which route** (caller device, target route, time) and that a call-type push went to a given token. It already learns message timing the same way.
 - FCM/Google learns that a call-type push reached a device at a time (the `type` field is visible to them), so they can tell calls from messages by timing and type. They do not learn who called, the room, or any content.
+- Cloudflare (connection helper, on by default since 2026-11-29) is separate from the wake. It learns each device's IP address when a call starts and, if the TURN fallback is used, both IP addresses and the call's timing and volume, never content. See `NETWORK_PRIVACY.md`.
 - Accepted limits: caps are per process (if Render runs several instances the effective caps multiply; the instance count is not verified); on Android 14/15 the full-screen call screen may be unavailable to sideloaded installs, in which case a heads-up ring is used.

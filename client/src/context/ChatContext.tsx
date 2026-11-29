@@ -5,7 +5,7 @@ import { authoritativeTerminal, conversationDiagnostic, conversationEligibility,
 import { classifySafeDiagnostic, type SafeDiagnosticCode } from '../product/safeDiagnostics';
 import { LocalCallHistory, buildCallHistory, type CallHistoryEntry } from '../product/callHistory';
 import { recordCallFailure } from '../calls/callFailureCode';
-import { callIceServers } from '../calls/connectionHelper';
+import { callIceConfig } from '../calls/connectionHelper';
 import { CallWakeCoordinator } from '../calls/callWake';
 import { contactDisplayName, type UnlockPhase } from '../content/copy';
 import { readFileDetails, rememberFileDetails, type FileDetails } from '../product/fileDetails';
@@ -441,7 +441,9 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     callNegotiator.current = new ProductionCallNegotiator(receiver.composition, new BrowserCallTransport(), async () => {
       // Read per call, so turning the connection helper on applies to the next call (Calls milestone 3).
       const webrtc = getRuntimeConfig().webrtc;
-      return { iceServers: callIceServers(webrtc.iceServers, privacyPreferencesRef.current.connectionHelper, webrtc.connectionHelper), iceTransportPolicy: webrtc.iceTransportPolicy };
+      const preferences = privacyPreferencesRef.current;
+      const relay = preferences.connectionHelper ? await conversation.requestCallRelay() : [];
+      return callIceConfig(webrtc.iceServers, preferences.connectionHelper, webrtc.connectionHelper, relay, preferences.alwaysRelayCalls, webrtc.iceTransportPolicy);
     });
     modernCallCompositionRef.current = receiver.composition;
     setModernCallComposition(receiver.composition);

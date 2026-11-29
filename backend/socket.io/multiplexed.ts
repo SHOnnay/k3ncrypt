@@ -15,6 +15,7 @@ import type { CustomSocket, WireEnvelope } from './index';
 import { RateLimiter } from './rateLimiter';
 import { storeRoomEnvelope } from './roomEnvelopeStore';
 import { observeMailboxHead } from './mailboxHeadDiagnostics';
+import { CALL_RELAY_TTL_SECONDS, mintCallRelayCredentials } from './callRelayCredentials';
 
 import { muxRelayEnabled } from '../security/muxFeatureGate';
 export { muxRelayEnabled } from '../security/muxFeatureGate';
@@ -741,6 +742,23 @@ export const registerMultiplexedRelay = (socket: CustomSocket, io: MuxServer): v
     requestCallWake(db.getDatabase(), { room: subscription.roomId, recipient: subscription.peerRoutingAddress, callerAccount: socket.accountIdentityReference,
       callerDevice: socket.deviceId, wakeId: body.wakeId as string, kind });
   }, ack, 'Multiplexed call wake rejected.'));
+
+  // Optional TURN for a call in a subscribed room; same proof and subscription checks as mux-call-wake.
+  onSafe(socket, 'mux-call-relay-credentials', (payload: unknown, ack: Ack) => enqueue(socket, async () => {
+    const body = payload as Record<string, unknown> | null;
+    const roomId = body?.roomId;
+    const subscription = typeof roomId === 'string' ? await currentSubscription(socket, roomId) : undefined;
+    const reject = (): void => ack({ error: 'Multiplexed call relay rejected.' });
+    if (!muxRelayEnabled() || !body || typeof body !== 'object' || Array.isArray(body) ||
+        !exactKeys(body, ['deviceAuthorizationProof', 'proofNonce', 'proofOperation', 'roomId', 'version']) || body.version !== MUX_PROTOCOL_VERSION ||
+        body.proofOperation !== 'relay:signal' || !subscription || !socket.muxConnectionGeneration) { reject(); return; }
+    const resource: DeviceResourceContext = { conversationId: subscription.roomId, routingAddress: subscription.routingAddress,
+      peerRoutingAddress: subscription.peerRoutingAddress, connectionGeneration: subscription.connectionGeneration };
+    if (!await verifyMuxCarrier(socket, body as unknown as ProofCarrier, 'relay:signal', resource, false) || !await currentSubscription(socket, subscription.roomId)) { reject(); return; }
+    const iceServers = await mintCallRelayCredentials();
+    if (iceServers.length) countEvent('call_relay_credentials_issued');
+    ack({ version: MUX_PROTOCOL_VERSION, status: 'ok', roomId: subscription.roomId, iceServers, ttlSeconds: CALL_RELAY_TTL_SECONDS });
+  }, ack, 'Multiplexed call relay rejected.'));
 
   onSafe(socket, 'mux-mailbox-replay', (payload: unknown, ack: Ack) => enqueue(socket, async () => {
     const body = payload as Record<string, unknown> | null;

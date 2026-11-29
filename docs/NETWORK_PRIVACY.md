@@ -11,7 +11,14 @@ There are no runtime Google Fonts, analytics, advertising, third-party avatars, 
 
 ## Calls
 
-The default `CHATE2EE_ICE_SERVERS=[]` makes no public STUN or TURN request. This can prevent calls across NAT boundaries; that is an explicit privacy/availability trade-off, not a hidden fallback.
+Since 2026-11-29 the **connection helper is on by default** (web and Android; it can be turned off in Settings → Calls):
+
+- **STUN (`stun.cloudflare.com:3478`).** Before a call, the device asks Cloudflare for its own public address. Cloudflare learns the device's IP address and when it asked. It does not learn who is called, the room, or anything said.
+- **TURN fallback (Cloudflare Realtime TURN, free tier).** If the relay is configured with `K3NCRYPT_TURN_KEY_ID` and `K3NCRYPT_TURN_API_TOKEN`, it mints credentials that last 10 minutes, and only for a device-proven participant on a socket that currently owns the call's room (`call-relay-credentials` / `mux-call-relay-credentials`, a one-time `relay:signal` proof). WebRTC uses TURN only when a direct path fails. Cloudflare then carries the media and learns **both devices' IP addresses, the call's start, length and traffic volume**. Media stays encrypted end to end (DTLS-SRTP), so Cloudflare never hears or sees the call. Without those two values the relay returns no TURN and nothing changes.
+- **"Always relay calls" (off by default).** Media goes only through TURN (`iceTransportPolicy: relay`), so the contact never learns this device's IP address. Cloudflare learns the same as above for every call. If no TURN is available, the call uses the normal policy instead of failing.
+- **Helper off.** No STUN or TURN request at all. Calls then connect only when both devices can reach each other directly, usually only on the same network.
+
+Builds can still set `CHATE2EE_ICE_SERVERS` (always used) as below.
 
 Operators may configure:
 

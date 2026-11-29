@@ -18,6 +18,7 @@ import { routeRoomSignal, notifyRoomPeerFeatures, registerLegacyMailboxWakeup, w
 
 import { roomEnvelopeDedupeKey, storeRoomEnvelope } from './roomEnvelopeStore';
 import { observeMailboxHead } from './mailboxHeadDiagnostics';
+import { CALL_RELAY_TTL_SECONDS, mintCallRelayCredentials } from './callRelayCredentials';
 
 const clients = getClientInstance();
 const socketIsDisconnected = (socket: CustomSocket): boolean => socket.connected === false;
@@ -559,6 +560,19 @@ const connectionListener = (socket: CustomSocket, io) => {
     ack({ status: 'accepted', peer: present ? 'present' : 'absent' });
     if (kind === 'ring') countEvent('call_wake_requested');
     requestCallWake(db.getDatabase(), { room, recipient, callerAccount: socket.accountIdentityReference!, callerDevice: socket.deviceId!, wakeId: raw.wakeId as string, kind: kind as 'ring' | 'cancel' });
+  });
+
+  // Optional TURN for a call in this room: same proof and room-owner checks as call-wake. Empty list when TURN is off.
+  onSafe(socket, 'call-relay-credentials', async (payload: Record<string, unknown>, ack: Ack) => {
+    if (!controlEventLimiter.consume(socket.id)) { ack({ error: 'Rate limit exceeded.' }); return; }
+    if (!socket.userID || !socket.channelID || !payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        !exactKeys(payload, ['version', 'deviceAuthorizationProof', 'proofNonce', 'proofOperation']) || payload.version !== 1 ||
+        payload.proofOperation !== 'relay:signal' || !validCarrier(payload) ||
+        (payload as unknown as ProofCarrier).deviceAuthorizationProof.resource?.conversationId !== socket.channelID) { ack({ error: 'Call relay rejected.' }); return; }
+    if (!currentLegacyOwner(socket) || !await verifyCarrier(socket, payload as unknown as ProofCarrier, 'relay:signal') || !currentLegacyOwner(socket)) { ack({ error: 'Device authorization rejected.' }); return; }
+    const iceServers = await mintCallRelayCredentials();
+    if (iceServers.length) countEvent('call_relay_credentials_issued');
+    ack({ status: 'ok', iceServers, ttlSeconds: CALL_RELAY_TTL_SECONDS });
   });
 
   onSafe(socket, 'recipient-rejected', async (payload: { id?: unknown; roomId?: unknown; claimId?: unknown; reasonClass?: unknown }, ack: Ack) => {

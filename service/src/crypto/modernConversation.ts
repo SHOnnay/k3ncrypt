@@ -2,7 +2,7 @@ import { checkRequired, numberChanged } from '../utils/checkErrors';
 import { PendingSignals } from '../calls/pendingSignals';
 import { parseFileReference, sameBinding } from '../files/protocol';
 import { testDiagnosticsEnabled } from '../utils/testDiagnostics';
-import type { EncryptedEnvelope, InboundTransportDecision, PermanentInboundRejectionReason, SecureRecordUpdate, SecureStorage, TransportManager } from '../core/contracts';
+import type { CallRelayIceServer, EncryptedEnvelope, InboundTransportDecision, PermanentInboundRejectionReason, SecureRecordUpdate, SecureStorage, TransportManager } from '../core/contracts';
 import { VODOZEMAC_ENVELOPE_VERSION, VODOZEMAC_STRATEGY_ID } from '../core/vodozemacCryptoSession';
 import { claimVodozemacOneTimeKey, fetchVodozemacBundle, publishVodozemacBundle, renewVodozemacBundle, fetchAuthenticatedRoutingIdentity, replenishAuthenticatedPrekeys, type RoutingRequestAuthority } from '../api/prekeys';
 import { deleteLink } from '../api/links';
@@ -1449,6 +1449,11 @@ export class ModernConversation {
     public async requestCallWake(kind: 'ring' | 'cancel', wakeId: string): Promise<'present' | 'absent' | 'unknown'> {
         if (!this.remoteAddress) return 'unknown';
         try { return await this.transport.activeTransport()?.requestCallWake?.(kind, wakeId, this.remoteAddress) ?? 'unknown'; } catch { return 'unknown'; }
+    }
+
+    /** Short-lived TURN servers for a call with this contact, or [] (TURN off, older relay, or any failure). */
+    public async requestCallRelay(): Promise<CallRelayIceServer[]> {
+        try { return await this.transport.activeTransport()?.requestCallRelay?.() ?? []; } catch { return []; }
     }
 
     /** Resolves true when the contact joins the room (for example after their phone woke and unlocked). */

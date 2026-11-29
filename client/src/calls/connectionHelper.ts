@@ -1,6 +1,6 @@
 import { getRuntimeConfig } from '../config/runtimeConfig';
 /**
- * Calls milestone 3: the optional connection helper. Off by default. When on, calls also ask a STUN server
+ * The connection helper. On by default since 2026-11-29 (it can be turned off). Calls ask a STUN server
  * for this device's public address, which helps two devices on different home networks find each other.
  * That server sees only the device's IP address, not who is called or anything said. The server list is
  * configurable at build time (CHATE2EE_CONNECTION_HELPER_ICE_SERVERS, same JSON as CHATE2EE_ICE_SERVERS), for
@@ -11,6 +11,17 @@ export const CONNECTION_STALL_MS = 12_000;
 
 export const callIceServers = (base: readonly RTCIceServer[], helperOn: boolean, helper: readonly RTCIceServer[] = DEFAULT_CONNECTION_HELPER): RTCIceServer[] =>
   helperOn ? [...base, ...helper] : [...base];
+
+/**
+ * 2026-11-29 (owner option A): STUN is on by default; short-lived TURN from the relay is the automatic fallback.
+ * "Always relay calls" sends media only through TURN, so the contact never learns this device's IP address; when no TURN
+ * is available it falls back to the normal policy rather than making the call impossible.
+ */
+export const callIceConfig = (base: readonly RTCIceServer[], helperOn: boolean, helper: readonly RTCIceServer[], relay: readonly RTCIceServer[],
+  alwaysRelay: boolean, policy: RTCIceTransportPolicy = 'all'): { iceServers: RTCIceServer[]; iceTransportPolicy: RTCIceTransportPolicy } => {
+  const iceServers = helperOn ? [...base, ...helper, ...relay] : [...base];
+  return { iceServers, iceTransportPolicy: helperOn && alwaysRelay && relay.length > 0 ? 'relay' : policy };
+};
 
 /** A call stuck on "Connecting" (or whose connection failed) with the helper off can offer to turn it on. */
 export const connectionStalled = (state: string, connectingSince: number, now: number, helperOn: boolean): boolean =>

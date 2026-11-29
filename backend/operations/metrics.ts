@@ -9,7 +9,7 @@ import { privateWakeCounters } from '../push/privateWake';
  * Operator counters with no identifiers: no rooms, devices, addresses, tokens, IPs or timestamps of single events.
  * Only fixed names from this list can be counted, so a caller can never smuggle data into a metric name.
  */
-const EVENTS = ['envelope_stored', 'envelope_discarded_removed_contact', 'envelope_refused', 'contact_removed', 'call_wake_requested',
+const EVENTS = ['envelope_stored', 'envelope_discarded_removed_contact', 'envelope_refused', 'contact_removed', 'call_wake_requested', 'call_relay_credentials_issued',
   'join_accepted', 'join_rejected_malformed-request', 'join_rejected_room-control', 'join_rejected_routing-authorization', 'join_rejected_device-proof',
   'join_rejected_device-socket-limit', 'join_rejected_invalid-channel', 'join_rejected_channel-full', 'join_rejected_room-transport-conflict'] as const;
 export type MetricEvent = typeof EVENTS[number];
