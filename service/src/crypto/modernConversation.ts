@@ -18,6 +18,7 @@ import { Logger } from '../utils/logger';
 import { AsyncMutex } from '../utils/asyncMutex';
 import { ConversationModeStore } from './conversationMode';
 import { VodozemacRuntime, type OutboundSessionInitialization, type VodozemacBindingsLoader } from './vodozemacRuntime';
+import { VodozemacBoundaryError } from './vodozemacErrors';
 import { createAuthenticatedCallComposition, type AuthenticatedCallComposition } from '../calls/composition';
 import { VerifiedCallIdentityVerifier } from '../calls/signalBinding';
 import { ROOM_CALL_SIGNAL_V2_FEATURE } from '../calls/callSecurityPolicy';
@@ -53,6 +54,10 @@ import { prepareRoomMessageVersionFloorGuard, prepareRoomMessageVersionFloorRais
 const OUTBOX_RECORD = 'modern-outbox';
 const SEEN_RECORD = 'modern-seen';
 const M1_SEEN_RECORD = 'modern-seen-m1-v1';
+const INBOUND_FAILURE_RECORD = 'modern-inbound-failure-v1';
+/** Attempts before a ciphertext that the established session cannot open is quarantined (counted durably). */
+export const UNDECRYPTABLE_ATTEMPTS = 3;
+export const UNDECRYPTABLE_NOTICE = 'Couldn’t decrypt one message. Ask them to send it again.';
 const ROOM_MESSAGE_SEEN_RECORD = 'modern-seen-room-message-v1';
 const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
@@ -1934,6 +1939,11 @@ export class ModernConversation {
                     await this.runtime.decryptAndCommitInbound('message', envelope, buildAcceptanceUpdates);
                 }
             } catch (error) {
+                if (!firstSession && error instanceof VodozemacBoundaryError && error.code === 'INVALID_CIPHERTEXT' &&
+                    await this.quarantineUndecryptable(m1, seenBytes, seen, legacyDigest, m1ReplayState)) {
+                    this.lastInboundFailureCategory = 'quarantined-undecryptable';
+                    throw new PermanentInboundRejection('authenticated-invalid', 'An undecryptable message was replaced by a visible marker.');
+                }
                 this.lastInboundFailureCategory ??= 'persistence-failure';
                 throw error;
             }
@@ -1950,6 +1960,32 @@ export class ModernConversation {
             if (this.lastInboundFailureCategory) await this.testOnlyRecordInboundStage('parsed', senderFingerprint, this.lastInboundFailureCategory);
             throw error;
         }
+    }
+
+    /**
+     * A ciphertext the established session cannot open never becomes openable; holding it as retryable blocks every later
+     * message in the room. After UNDECRYPTABLE_ATTEMPTS it is replaced by a visible marker, committed with its replay
+     * markers so it can never be counted twice. The session is untouched (the failed decrypt was not committed).
+     */
+    private async quarantineUndecryptable(m1: string, seenBytes: ArrayBuffer | undefined, seen: string[], legacyDigest: string,
+        m1ReplayState: Parameters<typeof prepareReplayAppend>[2]): Promise<boolean> {
+        if (!this.roomId || !this.onMessage || !this.storage.compareAndSwapRecords) return false;
+        const failureBytes = await this.storage.read(INBOUND_FAILURE_RECORD, this.roomId);
+        const failures = parseList<{ id: string; count: number }>(failureBytes).filter((entry) => entry && typeof entry.id === 'string');
+        const count = (failures.find((entry) => entry.id === m1)?.count ?? 0) + 1;
+        const nextFailures = [...failures.filter((entry) => entry.id !== m1), ...(count < UNDECRYPTABLE_ATTEMPTS ? [{ id: m1, count }] : [])].slice(-32);
+        const failureUpdate: SecureRecordUpdate = { recordType: INBOUND_FAILURE_RECORD, recordId: this.roomId, expected: failureBytes, next: asBytes(nextFailures) };
+        if (count < UNDECRYPTABLE_ATTEMPTS) { await this.storage.compareAndSwapRecords([failureUpdate]); return false; }
+        const plan = await this.onMessage(UNDECRYPTABLE_NOTICE, m1);
+        if (!plan || !Array.isArray(plan.updates)) return false;
+        const committed = await this.storage.compareAndSwapRecords([
+            ...plan.updates,
+            { recordType: SEEN_RECORD, recordId: this.roomId, expected: seenBytes, next: asBytes([...seen.slice(-(MAX_SEEN - 1)), legacyDigest]) },
+            ...prepareReplayAppend(M1_SEEN_RECORD, this.roomId, m1ReplayState, [m1]),
+            failureUpdate,
+        ]);
+        if (committed) { try { await plan.afterCommit?.(); } catch { /* History reloads from storage. */ } }
+        return committed;
     }
 
     private async acceptJoinIntroduction(

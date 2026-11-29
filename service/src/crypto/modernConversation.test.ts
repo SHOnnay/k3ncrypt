@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign as ed25519Sign, webcrypto } from 'crypto';
 import type { SecureStorage, TransportManager, EncryptedEnvelope } from '../core/contracts';
 import type { VodozemacAccountHandle } from '../identity/vodozemacIdentity';
 import type { VodozemacSessionHandle } from '../core/vodozemacCryptoSession';
-import { ModernConversation, type SignedModernInvitation } from './modernConversation';
+import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, type SignedModernInvitation } from './modernConversation';
 import { publishVodozemacBundle, fetchVodozemacBundle, claimVodozemacOneTimeKey, renewVodozemacBundle, fetchAuthenticatedRoutingIdentity, replenishAuthenticatedPrekeys } from '../api/prekeys';
 import { AuthenticatedCallSignalTransport } from '../calls/authenticatedTransport';
 import { SecureStorageDeviceLifecyclePersistence } from '../devices/runtime';
@@ -83,11 +83,12 @@ let outboundSessionCreations = 0;
 let inboundSessionCreations = 0;
 let sessionDecryptions = 0;
 let decryptedBytes: Uint8Array | undefined;
+let poisonedCiphertext: string | undefined;
 let encryptedPlaintexts: Uint8Array[] = [];
 const session = (): VodozemacSessionHandle => ({
     sessionId: () => 'session-test',
     encrypt: (plaintext) => { encryptions++; encryptedPlaintexts.push(plaintext.slice()); return JSON.stringify({ version: 1, message_type: 0, ciphertext: `opaque-${encryptions}` }); },
-    decrypt: () => { sessionDecryptions++; return decryptedBytes ?? new Uint8Array([1, 1, ...new TextEncoder().encode('restored established message')]); }, saveSession: () => new Uint8Array([1, 2]),
+    decrypt: (wire: string) => { sessionDecryptions++; if (poisonedCiphertext && wire.includes(poisonedCiphertext)) throw new Error('simulated Olm decrypt failure'); return decryptedBytes ?? new Uint8Array([1, 1, ...new TextEncoder().encode('restored established message')]); }, saveSession: () => new Uint8Array([1, 2]),
 });
 const account = (): VodozemacAccountHandle => ({
     identityKeys: () => JSON.stringify({ curve25519: key(1), ed25519: rawEd25519Public(localSigningPair) }),
@@ -2090,6 +2091,45 @@ it('keeps an authenticated future room-wrapper version retryable without durable
     expect(await storage.read('modern-seen-m1-v1', room)).toBeUndefined();
     expect(delivered).not.toHaveBeenCalled();
     await conversation.close();
+});
+
+it('quarantines a poisoned envelope as a visible marker and keeps delivering later messages', async () => {
+    // 2026-11-27: one stored message failed to decrypt on every attempt and held back the whole chat.
+    jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
+    jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
+    jest.mocked(claimVodozemacOneTimeKey).mockResolvedValue(bundle.oneTimeKeys[0]);
+    const storage = new Storage();
+    const initial = new ModernConversation(storage, loader, fakeTransport().transport);
+    await initial.connect(room, key(9), remoteAddress, await remoteCommitment());
+    await initial.send('establish the existing session');
+    await initial.acceptDelivery('relay-1');
+    await initial.close();
+    const received: string[] = [];
+    const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
+    await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage, received));
+    const envelope = (ciphertext: string): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1',
+        data: { version: 1, olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext }) } });
+    poisonedCiphertext = 'poisoned-envelope';
+    try {
+        for (let attempt = 1; attempt < UNDECRYPTABLE_ATTEMPTS; attempt += 1) {
+            await expect(receiveDecision(conversation, envelope('poisoned-envelope'), remoteAddress)).resolves.toEqual({ outcome: 'retryable' });
+        }
+        const sessionBefore = await storage.read('vodozemac-session', room);
+        await expect(receiveDecision(conversation, envelope('poisoned-envelope'), remoteAddress))
+            .resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'authenticated-invalid' });
+        expect(await storage.read('vodozemac-session', room)).toEqual(sessionBefore);
+        expect(received).toEqual([UNDECRYPTABLE_NOTICE]);
+        // A later replay of the same envelope is a duplicate, never a second marker.
+        await expect(receiveDecision(conversation, envelope('poisoned-envelope'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+
+        for (const n of [1, 2, 3]) {
+            await expect(receiveDecision(conversation, envelope(`good-${n}`), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+        }
+        expect(received).toEqual([UNDECRYPTABLE_NOTICE, 'restored established message', 'restored established message', 'restored established message']);
+    } finally {
+        poisonedCiphertext = undefined;
+        await conversation.close();
+    }
 });
 
 it('keeps unauthenticated malformed Olm ciphertext retryable without exposing a rejection class', async () => {
