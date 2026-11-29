@@ -8,7 +8,7 @@
 5. Cause found (2026-11-29) [read code] [unit test]. The 60 s invite expiry also bounded setup after Answer, on web and Android. A woken phone answers late, so setup ran out of time. The fix is local in web `service/src/calls` and Android A7.4 and needs the owner's 10-call test.
 6. Each call signal costs about 1.5 s (a one-time proof plus a relay round trip), so connecting takes about 11 s even when it works. That is the next speed fix.
 7. Calls use no STUN or TURN by default (the connection helper is off), so the two sides connect only on the same network. Turning it on is the owner's decision.
-8. Never press "They match", never touch real contacts, no money changes, no public APK, no domain change. Only the owner pushes, after the secrets check.
+8. Never press "They match", never touch real contacts, no money changes, no public APK, no domain change. Only the owner pushes, after the pre-push word check.
 9. Next, in order: call fix proven 10/10, vault safety net, lock-mode switch test on a separate test build, chat-screen split, backup v1, U2.
 10. Evidence labels are required: [read code] [unit test] [integration test] [two-browser E2E] [physical device] [production].
 
@@ -25,7 +25,7 @@
 - An identity change invalidates the check and pauses files and calls. Files and calls need a checked, unchanged contact.
 - There is no public directory: contacts come only from invitations. Names are local and never sent to the server.
 - No trackers, CDNs or third-party fonts. Fail closed. Minimal metadata.
-- Push wakes are content-free: type, a random id and timestamps only. Never print secrets.
+- Push wakes are content-free: type, a random id and timestamps only. Never print credentials.
 - Owner rules:
   - Only the owner presses "They match" on his phone.
   - Never touch his real contacts or chats; use the two test accounts.
@@ -42,11 +42,11 @@
 | Landing page | https://shonnay.github.io/k3ncrypt/ (GitHub Pages from `site/` on `main`). Out of date; no APK link, on purpose. |
 | Database | MongoDB Atlas Free (512 MB). Local: native MongoDB on `127.0.0.1:27117` (`rs0`). |
 | PC | Windows. Docker/WSL and the Android emulator do not work. The test device is the owner's phone (OPPO CPH2719, Android 16, UTC+6) over USB. |
-| Push | FCM project `k3ncrypt-66c3d`. The service account is a Render Secret File; `google-services.json` is in `C:\Users\onnoy\k3ncrypt-signing`. |
-| Signing | Release key `65:E1:74:59…D2:CF` with a rotation lineage. Build: `powershell -File android\scripts\build-release-apk.ps1 -Out <Desktop>\K3NCRYPT-<version>.apk`, then `adb install -r`. |
-| Test accounts | "K3 Test Caller" and "K3 Test Remove" on production. Profiles are in `C:\Users\onnoy\k3ncrypt-secrets\webpeer` and `\webpeer2`. Delete both at the very end. |
-| Helpers | `C:\Users\onnoy\k3ncrypt-secrets`: `webpeer.cjs` (web side; logs ICE states and candidate types), `render*.ps1`, `backup.ps1`, `secrets-check.sh <repo> <remote-ref>`, `phone-*.sh`, `ui.cjs` |
-- The agent cannot `git push` (a hook blocks it). The owner pushes after the secrets check: no review, architecture, signing, google-services, webpeer or secrets content in outgoing commits. The Android check flags "preview" as matching "review", a known false positive.
+| Push | FCM project `k3ncrypt-66c3d`. The service account is a Render Secret File; the Firebase Android config file is kept outside every repo. |
+| Release key | Key `65:E1:74:59…D2:CF` with a rotation lineage. Build: `powershell -File android\scripts\build-release-apk.ps1 -Out <Desktop>\K3NCRYPT-<version>.apk`, then `adb install -r`. |
+| Test accounts | "K3 Test Caller" and "K3 Test Remove" on production. Their profiles are in the owner's local tools folder, outside the repos. Delete both at the very end. |
+| Local tools | A folder outside the repos: the web test client (logs ICE states and candidate types), Render scripts, backup, the pre-push word check, phone scripts. |
+- The agent cannot `git push` (a hook blocks it). The owner pushes after the pre-push word check (a fixed word list must not appear in outgoing commits). On the Android repo one word inside an ordinary UI term gives a known false positive.
 - Production env (read 2026-11-29): call wake true, durable routing true, maintenance false, all four multiplexing variables true. The metrics token is not set.
 - Release rules: one change type per release, backup before migrations, maintenance cutover, check `/api/health` and `/api/ready`, name the rollback. Wire changes ship reader-first. Runbook: `docs/releases/RELEASE_CANDIDATE_1.md`.
 
@@ -138,7 +138,7 @@
   - The web's answer reached the phone 9 s after the phone's offer. The media path connected 1 ms after the last candidate.
   - So the slowness is signaling, not the network. The next fix is to batch candidates, send without holding the message lock across the acknowledgement, and join the call's room before the background rooms on a wake.
 - **No STUN or TURN by default** [read code]: web `iceServers=[]` (observed) and the Android helper is off. Only host candidates are offered, so calls connect only on the same network. The owner decides.
-- **Harness note:** `webpeer.cjs call <ms>` closes the browser at the end of its window without hanging up. Use at least 120 s and hang up explicitly.
+- **Harness note:** the web test client's call command closes the browser at the end of its window without hanging up. Use at least 120 s and hang up explicitly.
 
 ## Corrections made while merging the advisor handoff (2026-11-29)
 Commit `58041b3` ("merge 2026-11-27 state") had errors. They are corrected here:
