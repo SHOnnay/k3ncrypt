@@ -2,15 +2,15 @@
 
 **Start here (10 lines)**
 1. Product: private 1:1 E2EE messages and calls for family. Android is primary (private repo `android/n1`), web plus relay are second (public repo, release line `beta-now`).
-2. Production runs `81b1ca5` (B4) on Render Free. Call wake is ON, and the multiplexed relay is ON. The owner's phone runs A7.3 (`0.1.0-beta.33-a7.3`).
-3. A7.3: app lock is off by default. The vault opens only on an unlocked phone (Keystore key with unlocked-device-required). The chat list draws in about 0.7–1.0 s.
-4. **Top blocker: calls.** Ringing works (10/10). Answer-to-connected fails or is slow: 4/10 connected on 2026-11-17, and one answered wake call on 2026-11-27 stuck on "Connecting…".
-5. Cause found (2026-11-29) [read code] [unit test]. The 60 s invite expiry also bounded setup after Answer, on web and Android. A woken phone answers late, so setup ran out of time. The fix is local in web `service/src/calls` and Android A7.4 and needs the owner's 10-call test.
-6. Each call signal costs about 1.5 s (a one-time proof plus a relay round trip), so connecting takes about 11 s even when it works. That is the next speed fix.
-7. Calls use no STUN or TURN by default (the connection helper is off), so the two sides connect only on the same network. Turning it on is the owner's decision.
-8. Never press "They match", never touch real contacts, no money changes, no public APK, no domain change. Only the owner pushes, after the pre-push word check.
-9. Next, in order: call fix proven 10/10, vault safety net, lock-mode switch test on a separate test build, chat-screen split, backup v1, U2.
-10. Evidence labels are required: [read code] [unit test] [integration test] [two-browser E2E] [physical device] [production].
+2. Production runs `d5ff885` (B6) on Render Free, with call wake and the multiplexed relay on. The owner's phone runs A7.5 (`0.1.0-beta.35-a7.5`).
+3. A7.3+: app lock is off by default. The vault opens only on an unlocked phone. The chat list draws in about 0.7–1.0 s.
+4. Calls (2026-11-29): **6/6 answered calls connected on the same Wi-Fi** [physical device] [production], 10–21 s from Answer. Mobile data is untested, and the target of under 5 s is not met.
+5. Fixed and live: setup after a late Answer has its own 30 s (B5/A7.4); a second call is answered busy; an undecryptable stored message is quarantined as a visible marker instead of blocking the chat (B6/A7.5, confirmed on the phone).
+6. Remaining slowness: each signal waits about 1.2 s for the relay, which checks the one-time proof, both devices and room ownership against the database. Also, the web takes about 7 s from receiving accept to sending its offer.
+7. The connection helper (Cloudflare STUN) is on by default. The TURN fallback is built but off until the owner adds `K3NCRYPT_TURN_KEY_ID` and `K3NCRYPT_TURN_API_TOKEN` in Render.
+8. Keep-alive: the uptime workflow ran only 4 times in 24 h (GitHub drops scheduled runs); the owner's UptimeRobot every 5 min keeps the relay awake.
+9. Next: signalling speed (web offer delay first), mobile-data calls (needs TURN), vault safety net, lock-mode switch test on a separate test build, chat-screen split, backup v1, U2.
+10. Never press "They match", never touch real contacts, no money changes, no public APK, no domain change. Only the owner pushes, after the pre-push word check. Evidence labels are required.
 
 ---
 
@@ -118,6 +118,37 @@
 - Start `adb logcat` to a file before any owner phone test: the phone's log buffer only lasts about a day.
 - Opus for crypto, trust, authorisation, revocation, wire format and calls. Sonnet for UI, docs, tests and infrastructure.
 - Never claim "working" before the right evidence label exists.
+
+## Session 2026-11-29 (B5, B6, A7.4, A7.5, owner call test)
+- **B5 live on `3f735bb`** [production]: setup after Answer gets its own 30 s instead of what was left of the 60 s invite. Backup 1,407 docs. Rollback `81b1ca5`.
+- **B6 live on `d5ff885`** [production]: undecryptable-message quarantine (web), connection helper on by default, TURN credential minting (off without secrets), TURN lookup capped at 1.5 s. Gate green on `109690d` and `d5ff885`. Backup 1,472 docs. Rollback `3f735bb`.
+- **A7.5** (`0.1.0-beta.35-a7.5`, Android `4c508cf`) is installed on the owner's phone and copied to the Desktop. It contains A7.4 (late-answer setup window, busy rule for a second call, refusal reason logs), plus the quarantine, the helper on by default, TURN fetched while ringing, and per-stage signal timing in the log.
+- **Message queue** [physical device] [production]:
+  - Two stored messages in the test chat failed to decrypt (`decrypt:IllegalStateException`) on every attempt since 2026-11-27, holding back every later message. Each was quarantined after 3 attempts (20:48:23 and 20:49:25 phone time), and both markers show in the chat.
+  - Why the session can't open them is still unknown.
+  - The web test account resent its undelivered messages every 5 s meanwhile (39 sends in one 25 s ring).
+- **Signal timing** [physical device], A7.5 log, phone to web:
+  - Encryption: 0–1 ms.
+  - Vault commit: 20–150 ms.
+  - Proof: 0 ms (from the reserve).
+  - **Relay acknowledgement: 1.13–1.31 s.**
+  - Not a small fix (database checks per signal), so it is recorded only.
+- **Owner call test, same Wi-Fi, web calls the phone** [physical device] [production]. Owner counts are from the Answer tap; on a locked phone, after unlock.
+
+| # | Phone | Connected | Owner s | Web: accept→Connected |
+|---|---|---|---|---|
+| 1 | app open | yes | 10 | 11 s |
+| 2 | app in background | yes | 15 | 11 s |
+| 3 | app killed, locked | yes | 21 | 12 s |
+| 4 | app killed, locked | yes | 21 | 11 s |
+| 5 | app open | yes | 17 | 15 s |
+| 6 | app killed, locked | yes | 19 | 10 s |
+
+  - Mobile-data calls were skipped (the owner has no mobile data).
+  - In call 1 the web took 7.4 s from receiving the phone's accept to the offer reaching the phone. That is the largest single gap.
+- **Keep-alive:** `.github/workflows/uptime.yml` runs from `main` every 10 min in theory, but ran 4 times in 24 h. UptimeRobot every 5 min (owner) is the real keep-alive.
+
+- **Owner note (locked phone):** after Answer and unlock, the phone always shows "Connecting you to your caller…" first and only then the in-call "Connecting" screen. That is two waiting screens in a row. Fix candidate for U2 or the speed work: one continuous call screen from Answer to Connected.
 
 ## Call reliability (diagnosis 2026-11-29)
 - **What was lost:** the phone's log from the 2026-11-27 calls is gone; the buffer starts 2026-11-28 15:06. The evidence comes from the relay logs, a new phone→web call and the code.
