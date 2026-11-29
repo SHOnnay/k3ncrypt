@@ -1,172 +1,387 @@
-# K3NCRYPT handoff — 2026-11-27
+# K3NCRYPT handoff — 2026-11-29
 
-**TL;DR (10 lines):**
-Secure 1:1 messages and calls via E2EE relay for two people. Android primary, web second. App lock is off by default; phone-lock mode uses Keystore keys with `setUnlockedDeviceRequired`. Chat list draws in 0.72–0.91 s after launch (A7.3). Call wake rings 10/10 on locked phones and app-killed. **Broken: answer-and-connect unreliable (4/10 connected on 2026-11-27, calls 1–6 never rang, 7–10 took 17–28 s).** The only push blocker is an urgent fix: when a call wake arrives, the app must accept the Answer tap with the user's fingerprint before connecting—no second Accept. **Next: diagnose and fix call reliability; then vault safety net; then lock-mode switch test; then UI polish (U2).**
+**Start here (10 lines)**
+1. Product: private 1:1 E2EE messages and calls for family. Android is primary (private repo `android/n1`), web plus relay are second (public repo, release line `beta-now`).
+2. Production runs `81b1ca5` (B4) on Render Free. Call wake is ON, and the multiplexed relay is ON. The owner's phone runs A7.3 (`0.1.0-beta.33-a7.3`).
+3. A7.3: app lock is off by default. The vault opens only on an unlocked phone (Keystore key with unlocked-device-required). The chat list draws in about 0.7–1.0 s.
+4. **Top blocker: calls.** Ringing works (10/10). Answer-to-connected fails or is slow: 4/10 connected on 2026-11-17, and one answered wake call on 2026-11-27 stuck on "Connecting…".
+5. Cause found (2026-11-29) [read code] [unit test]. The 60 s invite expiry also bounded setup after Answer, on web and Android. A woken phone answers late, so setup ran out of time. The fix is local in web `service/src/calls` and Android A7.4 and needs the owner's 10-call test.
+6. Each call signal costs about 1.5 s (a one-time proof plus a relay round trip), so connecting takes about 11 s even when it works. That is the next speed fix.
+7. Calls use no STUN or TURN by default (the connection helper is off), so the two sides connect only on the same network. Turning it on is the owner's decision.
+8. Never press "They match", never touch real contacts, no money changes, no public APK, no domain change. Only the owner pushes, after the secrets check.
+9. Next, in order: call fix proven 10/10, vault safety net, lock-mode switch test on a separate test build, chat-screen split, backup v1, U2.
+10. Evidence labels are required: [read code] [unit test] [integration test] [two-browser E2E] [physical device] [production].
 
 ---
+
+## 1. Target
+- **Now:** a private family beta on Android that is good enough for everyday use (messages, calls, notifications, a friendly UI). Then a WhatsApp-level feel without breaking the trust model.
+- **Family-ready means:** calls connect 10 out of 10 times, backup and restore work, the UI is friendly (U2), and family members get the signed APK with their "They match" check done in person.
+- **Later:** groups by pairwise fan-out (at most 12), cross-signed multi-device after v1.0, and the web client on its own origin with a published build hash (domain first).
+- **Not doing:** MLS, sealed sender, group calls in v1.0, a LAN/home node before v1.0, a public APK before an update check exists, or ever promising anonymity.
+
+## 2. Invariants (never weaken; add a guard test whenever one is touched)
+- Transport never establishes trust. Pinned is not checked, and a check is always an explicit user act.
+- An identity change invalidates the check and pauses files and calls. Files and calls need a checked, unchanged contact.
+- There is no public directory: contacts come only from invitations. Names are local and never sent to the server.
+- No trackers, CDNs or third-party fonts. Fail closed. Minimal metadata.
+- Push wakes are content-free: type, a random id and timestamps only. Never print secrets.
+- Owner rules:
+  - Only the owner presses "They match" on his phone.
+  - Never touch his real contacts or chats; use the two test accounts.
+  - No money changes, no APK or GitHub Release publishing, no domain change without his OK.
+  - Answer on a call is the owner's tap: never adb.
+  - Restore the phone's Wi-Fi and data after offline tests, and run `adb shell svc power stayon false` at the end.
+
+## 3. Repos, environment, operations
+| What | Where |
+|---|---|
+| Web + relay (public) | `C:\Users\onnoy\k3ncrypt`, `github.com/SHOnnay/k3ncrypt`, branches `main` and `beta-now` (release line) |
+| Android (private) | `C:\Users\onnoy\k3ncrypt-android`, `SHOnnay/k3ncrypt-android-private`, branch `android/n1` |
+| Web app | https://k3ncrypt.onrender.com/ (Render Free, service `srv-dashk1gjo6nc73bqlkt0`, manual deploys through the API, maintenance cutover) |
+| Landing page | https://shonnay.github.io/k3ncrypt/ (GitHub Pages from `site/` on `main`). Out of date; no APK link, on purpose. |
+| Database | MongoDB Atlas Free (512 MB). Local: native MongoDB on `127.0.0.1:27117` (`rs0`). |
+| PC | Windows. Docker/WSL and the Android emulator do not work. The test device is the owner's phone (OPPO CPH2719, Android 16, UTC+6) over USB. |
+| Push | FCM project `k3ncrypt-66c3d`. The service account is a Render Secret File; `google-services.json` is in `C:\Users\onnoy\k3ncrypt-signing`. |
+| Signing | Release key `65:E1:74:59…D2:CF` with a rotation lineage. Build: `powershell -File android\scripts\build-release-apk.ps1 -Out <Desktop>\K3NCRYPT-<version>.apk`, then `adb install -r`. |
+| Test accounts | "K3 Test Caller" and "K3 Test Remove" on production. Profiles are in `C:\Users\onnoy\k3ncrypt-secrets\webpeer` and `\webpeer2`. Delete both at the very end. |
+| Helpers | `C:\Users\onnoy\k3ncrypt-secrets`: `webpeer.cjs` (web side; logs ICE states and candidate types), `render*.ps1`, `backup.ps1`, `secrets-check.sh <repo> <remote-ref>`, `phone-*.sh`, `ui.cjs` |
+- The agent cannot `git push` (a hook blocks it). The owner pushes after the secrets check: no review, architecture, signing, google-services, webpeer or secrets content in outgoing commits. The Android check flags "preview" as matching "review", a known false positive.
+- Production env (read 2026-11-29): call wake true, durable routing true, maintenance false, all four multiplexing variables true. The metrics token is not set.
+- Release rules: one change type per release, backup before migrations, maintenance cutover, check `/api/health` and `/api/ready`, name the rollback. Wire changes ship reader-first. Runbook: `docs/releases/RELEASE_CANDIDATE_1.md`.
+
+## 4. Completed (with evidence)
+| Area | State | Evidence |
+|---|---|---|
+| E2EE 1:1 messages, web and Android | Works | [production] |
+| Content-free push, app-closed message notification | Works | [physical device] [production] |
+| Remove contact, online and offline, silent for the removed side | Works | [physical device] [production] |
+| Unread counts persisted | Works (lost once in the A7.3 incident) | [physical device] |
+| Screenshot block, app lock (now opt-in), relock | Works | [physical device] |
+| A7.3 phone-lock unlock model; chat list 0.72–1.03 s after launch | Built; owner hand check pending | [physical device] |
+| Cold-start intro (Mark in motion, tap to skip), 300 ms loader rule | Built | [physical device] |
+| Call wake: rings with the app killed and the screen locked; missed, cancel, decline, battery saver | Works, 10/10 rang | [physical device] [production] |
+| Answer = one tap, no second Accept; guard tests | Built | [unit test] |
+| Phone calls web on the same Wi-Fi: connected; ~11 s from accept to connected | Works, slow | [physical device] [production] 2026-11-29 |
+| U1a: mute moved, long-press sheet, chat ⋯ menu, contact info, Settings regrouped | Built | [physical device] |
+| Truth pass, relay hardening, exit logging, reconnect resilience, release gate | Done | [integration test] [two-browser E2E] |
+
+## 5. Broken or open (priority order)
+1. **Calls don't connect reliably.** Diagnosis on 2026-11-29 is in "Call reliability" below. The fix is built but not yet proven on the phone.
+2. **No backup.** The A7.3 lock-mode switch lost 3 rebuildable cache records on the only copy of the vault. A pre-migration snapshot (safety net) is needed now, and backup v1 (24-word key) soon.
+3. **The fixed lock-mode switch is untested on a real switch.** Don't toggle app lock on the owner's phone until it is tested on a separate test-ID build.
+4. Opening a chat has one ~50 ms stutter frame. The fix is to split the 2,500-line main screen function.
+5. The UI is too plain: U2 design pass, then U1b call history and U1c web.
+6. Android limit: 8 rooms connected at once (no multiplexed client on Android).
+7. Web: after a reload the open chat sometimes lands under "Needs attention".
+8. Metadata check: no IP logs, retention/TTLs, padding, and an "Always relay calls" option (Cloudflare TURN free tier).
+9. Not wired: the Android mid-call mic-loss notice. Inline reply from notifications is deliberately not built.
+10. A stored message the phone refuses blocks every later stored message for that room. The relay retries it with backoff, and it was seen on 2026-11-27 at 13:01–13:03Z. A7.4 logs the refusal reason, but the cause is not found yet.
+
+## 6. Decisions made
+- Archive and Remove are the only two verbs. Remove silently drops the removed person's messages.
+- Call wake is content-free and has a cancel ("Missed call"). Answer is one explicit tap.
+- **Second call (2026-11-29): busy.** A different call arriving while one is ringing, connecting or connected is answered with the existing `reject` and never shown or held for later. The same call id is a duplicate and is ignored. Web already did this; Android A7.4 closes the held-invite gap.
+- App lock is off by default, and the vault opens only on an unlocked phone. Fingerprint lock is opt-in, with relock options (immediately / 1 min / 5 min / when the phone locks).
+- Loader: Mark in motion, never a spinner. A brand intro shows on cold start (1.5–2.5 s, tap to skip).
+- TURN: Cloudflare's free tier as an opt-in helper; coturn later if an always-on box exists.
+- APK distribution: private draft releases and in-person installs; no public APK until an update check exists.
+- Privacy target: "the server can't read anything and keeps almost nothing". Never "anonymous".
+
+## 7. Decisions pending (owner)
+- Domain: Student Pack, buy one, or a free subdomain. It must be decided before family uses the web app, because a domain move strands web vaults.
+- Render: stay Free (cold starts, unannounced restarts: at least 9 relay starts from 2026-11-27 12:16Z to 2026-11-28 15:10Z) or Starter at about $7/month.
+- Connection helper default: calls currently only connect on the same network. Options:
+  - turn STUN on by default (Cloudflare sees the IP address);
+  - add Cloudflare TURN (free tier, opt-in);
+  - keep it off.
+- Old GitHub Releases (assets already removed), the ghcr.io package (needs `delete:packages`), 2FA on all accounts, retention for `links`, `device_lifecycle` and `device_identity_registry`.
+- When to delete the two test accounts (after the call tests pass).
+
+## 8. Next, in order
+1. Call reliability:
+   - ship the setup-window fix (web release B5 plus A7.4);
+   - the owner runs 10 answered calls, noting same Wi-Fi or a different network;
+   - then cut the per-signal cost so connecting takes under 5 s on Wi-Fi.
+2. Vault safety net before any key or vault-format migration: an encrypted local snapshot, verified readable, kept until a later launch confirms the migration.
+3. Test the lock-mode switch on a separate test build on the phone, with a different applicationId and its own vault.
+4. Chat-screen split (under 5% janky frames, no 50 ms frame).
+5. Backup v1 plus a lost-phone drill.
+6. U2 proposal (HTML on the Desktop), then the owner picks, then the build. Then U1b call history and U1c web.
+7. Metadata check, then the landing page refresh after U2.
+8. Domain, then a signed family APK, then in-person installs.
+
+## 9. How to work with the owner
+- One bounded milestone at a time. Report in 5 lines or fewer, with evidence labels.
+- Give options with a recommendation, and don't rebuild a design concept he likes.
+- For phone tests, write "PHONE NEEDED" with a numbered checklist of what to do and what to record. He reports his actions with times.
+- Start `adb logcat` to a file before any owner phone test: the phone's log buffer only lasts about a day.
+- Opus for crypto, trust, authorisation, revocation, wire format and calls. Sonnet for UI, docs, tests and infrastructure.
+- Never claim "working" before the right evidence label exists.
+
+## Call reliability (diagnosis 2026-11-29)
+- **What was lost:** the phone's log from the 2026-11-27 calls is gone; the buffer starts 2026-11-28 15:06. The evidence comes from the relay logs, a new phone→web call and the code.
+- **Relay log, 2026-11-27 (UTC+6 on the phone):**
+  - 12:57:43Z: one push was sent (18:57 on the phone).
+  - 13:01–13:03Z: `offline_mailbox_fifo_head_delayed` on the legacy (Android) transport, attempts 5→9. The phone's first stored message was refused again and again; it was stored about 12:58–12:59Z, the minute the web switched to "Connecting".
+- **Cause of "Connecting…" forever** [read code] [unit test] [integration test]:
+  - The web invite lives 60 s from the start of the call (`callSecurityPolicy.ts`).
+  - That expiry also bounded the call after Answer: `stateMachine.ts` rejects events and `negotiation.ts` rejects offer, answer and candidates once it passes.
+  - On Android, `callSetupDeadline` was capped at the invite expiry, and an existing test asserted exactly that.
+  - A woken phone answers late (about 45 s on 2026-11-27), and setup takes about 11 s even on a good run, so it ran out.
+- **Fix:**
+  - On Answer, setup gets its own 30 s window (`CALL_SETUP_AFTER_ACCEPT_MS`) on both sides. The invite still bounds ringing.
+  - The web expiry timer is rescheduled on accept. A setup that never finishes still ends as expired.
+  - Tests: web `calls.test.ts` and `integration.test.ts` (red without the fix, green with it); Android `AndroidCallControllerLifecycleTest`.
+- **Speed** [physical device] [production], phone→web on 2026-11-29:
+  - Each phone signal took 1.4–1.5 s from send to sent: a one-time proof plus a relay acknowledgement, one signal at a time, and every ICE candidate is its own signal.
+  - The web's answer reached the phone 9 s after the phone's offer. The media path connected 1 ms after the last candidate.
+  - So the slowness is signaling, not the network. The next fix is to batch candidates, send without holding the message lock across the acknowledgement, and join the call's room before the background rooms on a wake.
+- **No STUN or TURN by default** [read code]: web `iceServers=[]` (observed) and the Android helper is off. Only host candidates are offered, so calls connect only on the same network. The owner decides.
+- **Harness note:** `webpeer.cjs call <ms>` closes the browser at the end of its window without hanging up. Use at least 120 s and hang up explicitly.
+
+## Corrections made while merging the advisor handoff (2026-11-29)
+Commit `58041b3` ("merge 2026-11-27 state") had errors. They are corrected here:
+- **Production commit.** Production runs `81b1ca5` (B4), not `8ae8ad8`.
+- **Call results.** "4/10 connected on 2026-11-27" was the 2026-11-17 result. On 2026-11-27 one answered wake call stuck on "Connecting…".
+- **"Never delivered to phone."** This was wrong: the web reached "Connecting…", so the phone's accept arrived.
+- **Exit logging.** It shipped in B4 (`a9f018a` in `81b1ca5`), not in B3.
+- **Step 6 on 2026-11-15.** It was later corrected to "not run", not "failed".
+- **Fingerprint on Answer.** "Answer requires the owner's fingerprint" described the model before A7.3. On A7.3 the phone's own unlock is the only unlock.
+- **"Haiku for routine work."** This line was not an owner rule and is removed.
+- **Restored content.** The A7 phone checklist, the open decisions (old releases, ghcr, 2FA, retention) and the mic-loss notice were dropped and are restored.
+- **The advisor's own text.** Its "relay currently set as recorded" is now explicit (env read 2026-11-29). Its "two calls stuck" could not be confirmed from logs, because only one push was sent at 18:57.
+
+---
+
+# Detailed records (kept from earlier sessions)
 
 A fresh session should be able to resume from this file alone. Update PROGRESS at the end of every milestone.
 
 Evidence labels: [read code] [unit test] [integration test] [two-browser E2E] [physical device] [production].
 Nothing is "working" without the right label. Call-wake, remove-contact, Android hardening and backup need [physical device].
 
-## 1. Target
+### Plan and source of truth
+- Plan: the architecture review of 2026-11-10 (owner's `K3NCRYPT_Architecture_Review.docx`): milestones 1–18 and "Do this next".
+- Decisions that stand: two verbs, Archive and Remove, with silent discard for the removed person; pairwise groups later (not now); random 24-word recovery key, never passphrase-derived; Android is primary; the web client moves to its own origin together with the domain move.
+- Not in scope: groups code, multi-device, LAN/home node, MLS, sealed sender, design polish beyond touched screens. The cold-start loader uses the owner's "Mark in motion" reference unchanged.
+- Invariants (add a guard test whenever one is touched): transport never establishes trust; pinned ≠ checked; checking is explicit only; an identity change invalidates checking and pauses files/calls; files/calls need a checked, unchanged contact; no public directory; names are local only; no trackers, CDNs or third-party fonts; fail closed; minimal metadata; push wakes are content-free (type, random id, timestamps). Never print secrets.
 
-**Now:** a private family beta on Android that is good enough for everyday use: messages, calls, notifications, and a friendly UI. Then a WhatsApp-level feel without breaking the trust model.
-- **Family-ready means:** calls connect 10 out of 10 times, backup and restore work, the UI is friendly (U2), and family members get the signed APK and have their "They match" check done in person.
-- **Not doing:** MLS, sealed sender, group calls in v1.0, a LAN/home node before v1.0, a public APK before an update check exists, or ever promising anonymity.
-- **Later:** groups using pairwise fan-out (at most 12 members), cross-signed multi-device after v1.0, and the web client served from its own origin with a published build hash. Domain choice comes first.
-
-## 2. Invariants (never weaken)
-
-- Transport never establishes trust. Pinned is not checked. A check is always an explicit user act.
-- An identity change invalidates the check and pauses files and calls. Files and calls need a checked, unchanged contact.
-- No public directory. Contacts come only from invitations. Names are local and never sent to the server.
-- No trackers, CDNs or third-party fonts. Fail closed. Minimal metadata.
-- Push wake-ups are content-free: type, a random id and timestamps only.
-- **User rules:** only Onnay presses "They match" on his phone. Never touch his real contacts or chats; use the two test accounts. No money changes, no public APK and no domain change without his OK. Never print secrets.
-
-## 3. Environment and operations
-
-| What | Where / How |
+### Where things are
+| What | Where |
 |---|---|
-| **Web + relay (public)** | `github.com/SHOnnay/k3ncrypt`, branch `main` (live) and `beta-now` (release line) |
-| **Android (private)** | `github.com/SHOnnay/k3ncrypt-android-private`, branch `android/n1` (A7.3, versionCode 33) |
-| **Web app** | `https://k3ncrypt.onrender.com/` (Render Free, manual deploys, maintenance-mode cutover) |
-| **Landing page** | `https://shonnay.github.io/k3ncrypt/` (GitHub Pages from `main`, out of date on purpose, no APK link) |
-| **Database** | MongoDB Atlas Free (512 MB). Local dev: native MongoDB on `127.0.0.1:27117` (rs0) |
-| **Push (FCM)** | Project k3ncrypt-66c3d, service account = Render Secret File, three `K3NCRYPT_FCM_*` env vars |
-| **Signing** | Release key `65:E1:74:59…D2:CF` with rotation lineage, files in `C:\Users\onnoy\k3ncrypt-signing` |
-| **Build** | `powershell -File android\scripts\build-release-apk.ps1 -Out Desktop\K3NCRYPT-<version>.apk` → `adb install -r` |
-| **Secrets** | Windows Credential Manager, Render Secret File, `C:\Users\onnoy\k3ncrypt-signing`, `C:\Users\onnoy\k3ncrypt-secrets` — never in repos, never printed |
-| **Local Mongo** | Native MongoDB on `127.0.0.1:27117` (rs0). Docker/WSL and Android emulator do not work on this PC. Test device: owner's phone over USB |
-| **PC environment** | Windows 10 Pro, PowerShell, Git Bash for `.sh` scripts. `.env` leaks into Jest; move it aside for clean unit runs |
-| **Production state** | Multiplexed relay ON; call wake ON (from B4, 2026-11-16); all other flags match this file; no migration pending |
-| **Git push** | Local hook blocks the agent; Onnay runs `git -C <repo> push origin <branch>` after the secrets check (no review/architecture/signing/google-services/webpeer/secrets in outgoing commits) |
+| Web client + relay (public) | `C:\Users\onnoy\k3ncrypt`, `github.com/SHOnnay/k3ncrypt`, release line `main` |
+| Android (private) | `C:\Users\onnoy\k3ncrypt-android`, `SHOnnay/k3ncrypt-android-private`, branch `android/n1` (A6, `0.1.0-beta.29-a6`). It is a full copy of the repo plus the current `android/` tree. |
+| Android toolchain | `C:\Users\onnoy\android-toolchain` (JDK 17, SDK). Dot-source `android\scripts\windows-env.ps1`. |
+| Release build | `powershell -File android\scripts\build-release-apk.ps1 -Out C:\Users\onnoy\OneDrive\Desktop\K3NCRYPT-<version>.apk` (checks the certificate fingerprint `65:E1:74:59…D2:CF`, signs with the rotation lineage). Install with `adb install -r`. |
+| Secrets | Windows Credential Manager, the Render Secret File, `C:\Users\onnoy\k3ncrypt-signing`, `C:\Users\onnoy\k3ncrypt-secrets`. Never in a repo, never printed. |
+| Local Mongo | native MongoDB on `127.0.0.1:27117` (replica set `rs0`). Docker/WSL and the Android emulator do not work on this PC; the owner's phone over USB is the device. |
 
-## 4. Plan and decisions
+Local test notes (Windows):
+- Run `.sh` scripts with Git Bash.
+- The root `.env` leaks into Jest through dotenv and makes `backend/api/prekeys.test.ts` fail with 500 instead of 503. Move `.env` aside (or run in CI) for a clean unit run.
+- `client/.env` points at localhost, so a production client build needs `CHATE2EE_API_URL=https://<origin>` in the environment.
 
-- **Architecture:** pairwise E2EE, two verbs (Archive + Remove, Remove silently drops messages), content-free FCM push, no sealed sender or groups in v1.0.
-- **Decisions made:** App lock off by default, fingerprint lock opt-in with relock options. Phone-lock mode: app opens only on unlocked phone (Keystore key with `setUnlockedDeviceRequired`). Call wake content-free with explicit Answer tap. Loader uses Mark in motion (never spinner). Brand intro on cold start (1.5–2.5 s, tap to skip). TURN: Cloudflare free tier as opt-in connection helper (not yet built).
-- **Decisions pending (Onnay):** Domain (Student Pack, buy one, or free subdomain — must be decided before family uses web app). Render: stay Free or go Starter ($7/mo for no cold starts). When to delete the two test accounts.
+### Production
+- Render (free, 1 instance, Auto-Deploy off) serves `main`. Last deployed code: `66b4acc` (web N1 + content-free FCM wake) per the owner on 2026-11-10; confirm with the Render API before any release.
+- `K3NCRYPT_DURABLE_ROUTING=true`, `K3NCRYPT_TRUST_PROXY=true`, `K3NCRYPT_MAINTENANCE_MODE=false`; push configured (Secret File + three `K3NCRYPT_FCM_*` variables). Call wake switch is OFF.
+- Release rules: one change type per release (relay, web or Android); backup before migrations; maintenance cutover through the Render API; verify `/api/health` and `/api/ready`; name the rollback commit; wire changes go reader-first. Runbook: `docs/releases/RELEASE_CANDIDATE_1.md`.
+- No APK or GitHub Release is published without the owner's OK.
 
-## 5. Completed (with evidence)
+### PROGRESS
+| # | Milestone | State | Evidence |
+|---|---|---|---|
+| 1 | Truth pass | **Done 2026-11-12** (branch `chore/truth-pass`) | see below |
+| 3 | Remove-contact, relay + web | **Done 2026-11-12** on branch `beta-now` (= `main` + call-wake commits). Not deployed. | [integration test] [two-browser E2E] |
+| 4 | Remove-contact, Android | Code done (`195a763`, private repo `android/n1`). **Waits for the relay release and the phone.** | [unit test] only |
+| 5 | Call wake, web | **Done 2026-11-13** (`afd5f48`). Found and fixed: the wake was sent to the caller's own address, so it never worked. | [unit test] [two-browser E2E] |
+| 6 | Call wake, Android (callee and caller) | Code done (`e5b28ad`). **Waits for the relay release, `K3NCRYPT_CALL_WAKE_ENABLED=true` and the phone.** | [unit test] only |
+| 7 | Unread counts in the vault | Web done (`1b6dc07`) [two-browser E2E]; Android code done (`0576fbf`), waits for the phone | web done |
+| 10 | Android hardening on by default | Code done (`637405a`): screenshot block and app lock default on, toggles kept; version A7 `0.1.0-beta.30-a7` | [unit test] only |
+| 8 | E2E release gate | **Green 3 passes in a row, 2026-11-14**, on `47c3f5e`: `scripts/e2e-gate.sh 3` (14 specs, fresh relay each, durable routing on). Run it from a separate worktree: editing files in the checkout under test restarts its dev servers and makes specs fail (that is what the earlier red pass was). | [two-browser E2E] |
+| 9 | Shared fixtures | `call-wake.json` read by Jest and Kotlin; `scripts/check-fixtures.sh` keeps both repos' copies identical (now identical). File-receive gate parity: Android `AndroidFileOpenGateTest` already requires a checked contact. | [unit test] |
+| 12 | Monitoring | `GET /api/metrics` (needs `K3NCRYPT_METRICS_TOKEN` on Render, otherwise 404), identifier-free counters; `.github/workflows/uptime.yml` every 10 min. | [unit test] |
+| — | A7 APK built | `C:\Users\onnoy\OneDrive\Desktop\K3NCRYPT-A7.apk`, signer `65:E1:74:59…D2:CF`, sha256 `8586d657…a8be`. **Not installed, not published.** | — |
+| 2 | Domain + own web origin | Waiting for the owner's domain decision | — |
+| 11–13 | Multiplexed relay | Not started. Known gap: `e2e/mux-stage1b.spec.ts` fails at the reload handoff with `Room subscription rejected.` (see `docs/CONVERSATION_PERSISTENCE_REPAIR_ACCEPTANCE.md`). Beta limit stays: at most 8 chats connected at once on Android. | — |
+| 14–18 | Schema v2 + padding, replies/reactions, voice notes, TURN, backup v1 | Not started. Next session starts with 14 (design + fixtures only): extend `RoomMessageV1` kinds; today an unknown kind is a hard reject (`modernConversation.ts:1829`, `RoomMessageV1.kt`), so readers must ship first. | — |
+| D | Own web origin + build hash | Waiting for the domain decision. | — |
 
-| Area | State | Evidence |
-|---|---|---|
-| E2EE 1:1 messages (web + Android) | Works | [production] daily use |
-| Content-free push + app-closed notification | Works | [physical device] [production] |
-| Remove contact (online + offline, silent discard) | Works | [physical device] [production] |
-| Unread counts persisted | Works (lost once in A7.3 incident) | [physical device] |
-| Screenshot block + app lock + relock | Works | [physical device] |
-| **A7.3 unlock model:** phone-lock mode, chat list 0.72–0.91 s | Built | [physical device], user check pending |
-| Cold-start intro (Mark + motion, tap to skip), 300 ms loader | Built | [physical device] |
-| Call wake: 10/10 rings (app killed, screen locked, all cancel/decline/battery cases pass) | Built | [physical device] [production] |
-| Answer = one tap + guard tests | Built | [unit test] |
-| U1a: mute moved, long-press sheet, chat menu, contact info, Settings regrouped | Built | [physical device] |
-| Truth pass: APK link removed, workflows deleted, npm audit 0 high | Done | [production] |
-| Relay hardening, crash/exit logging, reconnect resilience | Done | [integration test] [two-browser E2E] |
-| Release gate (two-browser E2E, mux on and off) | Green | [two-browser E2E] |
+### Release B1 record — live 2026-11-14 [production]
+- Production runs **`fe4e062`** (relay + web), deployed by commit id through the Render API. `origin/main` is still `4acd3b4`: the agent cannot push, so the owner must run `git -C C:/Users/onnoy/k3ncrypt push origin main` (local `main` is already at the release). Until then "deploy latest main" on Render would roll production back. Rollback target: `66b4acc`.
+- Backup before the release: `C:\Users\onnoy\k3ncrypt-secrets\backups\k3ncrypt-20261114T121614Z.ejsonl.gz` (15 collections, 1,386 documents, read back and counted, sha256 `7aa0f6f454ab…`). Format: gzip of EJSON lines, written by `k3ncrypt-secrets\backup.ps1` (there is no `mongodump` on this PC). The Mongo URI was not in Credential Manager, so the script read it from the Render service environment through the stored Render API key, in memory only.
+- Cutover: maintenance on → deploy → health 200, ready 200, every other route 503 → maintenance off → deploy → health 200, ready 200, `/` 200 with HSTS + CSP + COOP, new bundle served (remove-contact and call-wake copy present, no third-party origins), `/api/metrics` 404 without a token. No migration.
+- `K3NCRYPT_CALL_WAKE_ENABLED` is still unset (off). It is to be turned on only with A7 on the phone and the checklist running.
+- Live site `shonnay.github.io/k3ncrypt`: no APK link, no `.apk` mention.
+- Old GitHub Release assets: all three APKs downloaded to `C:\Users\onnoy\k3ncrypt-release-archive\<tag>\` (sizes verified) and deleted from GitHub. Releases and tags remain, with 0 assets.
+- ghcr.io `shonnay/k3ncrypt` (public, tags `main`, `nightly`): scanned all 9 layers (14,122 files) and the image config. No `.env`, key, keystore or credentials file; no secret-looking env names or build args; the only match is the system CA bundle. **Not deleted**: the `gh` token lacks `delete:packages`. Owner: GitHub → Packages → k3ncrypt → Package settings → Delete.
+- Helper scripts added outside the repos: `k3ncrypt-secrets\render.ps1` (status / env for the two safe flags / deploy / wait), `backup.ps1`, `smoke.ps1`, `archive-release-assets.sh`.
+- Phone session **not done**: the phone was plugged in but adb showed `unauthorized` (the "Allow USB debugging?" prompt needs a tap). A7 is not installed.
+- Domain: not chosen. Plan with the stop point before DNS: `docs/releases/DOMAIN_CUTOVER_PLAN.md`.
 
-## 6. Broken or open (priority order)
+### Phone session record — 2026-11-14/15 (owner away; agent alone with adb and a throwaway web test account)
+Setup: phone = OPPO CPH2719, Android 16. "The other side" = a throwaway web account on production driven by Playwright (`k3ncrypt-secrets\webpeer.cjs`); the phone UI is driven through adb (`ui.cjs`, `phone-*.sh`). The pairing was real: the same 30-digit number showed on both sides before "They match" was pressed on each.
 
-1. **Calls don't connect reliably.** On 2026-11-27 (A7.3, app locked phone): web saw "Ringing…" at 4 s and "Connecting…" at 45 s, never "Connected" by 70 s [physical device] [production]. Earlier (2026-11-16/17): 4/10 connected; calls 1–6 never rang (no relay receipts); calls 7–10 took 17–28 s. No fix applied yet. Diagnosis required (Opus).
-2. **No backup.** The A7.3 incident lost 3 local records when the lock-mode switch ran after writers started. A pre-migration encrypted snapshot (safety net) is needed now; backup v1 (24-word key) soon.
-3. **The lock-mode switch is untested on a real phone toggle.** Don't toggle app lock until tested on a separate test-ID build.
-4. Opening a chat has ~5 janky frames per open (one ~50 ms frame). Fix: split the 2,500-line main screen. Needs restructuring, not built yet.
-5. The UI is too plain. U2 design pass (WhatsApp-level friendliness in Slate Trust style), plus U1b call history and U1c web.
-6. Android limit: 8 rooms at once (no multiplexed client on Android yet).
-7. Web: after a reload the open chat sometimes lands under "Needs attention". Not investigated.
-8. Metadata check: confirm no IP logs, add retention/TTLs, padding, and "Always relay calls" option (Cloudflare TURN free tier).
+**Corrections to earlier statements in this file**
+- **The multiplexed relay is ON in production** (`K3NCRYPT_MUX_MESSAGE_DELIVERY=true`, `K3NCRYPT_MUX_PRODUCTION_OPT_IN=true`, and the `VITE_` twins). The web client uses it for every checked contact with a session. Android uses the legacy transport. The default E2E run has mux off, so it did not test what production runs; the gate now runs four specs with mux on as well.
 
-## 7. Known limits and evidence
+**Proven** [physical device] [production]
+| Checklist line | Result |
+|---|---|
+| 1 Upgrade A6 → A7 | Pass. `adb install -r`, version `0.1.0-beta.30-a7`, chats and checks kept, vault opened (unlock grace is enabled on this phone). |
+| 2 Screenshot block | Pass. The window is a secure surface and `screencap` produced no file. App-lock relock after 60 s was not separately observed: with grace enabled the vault reopens without a prompt. |
+| 3 Unread survives restart | Pass. Badge 2 for 2 delivered messages, still 2 after the process was killed and relaunched, gone after reading. |
+| 4 Remove contact (phone side) | Pass. Contact gone at once, "finishing" line cleared, still gone after kill + relaunch; the phone showed nothing and got no notification afterwards. |
+| 4 Remove contact (other side) | **Fail, fixed in `d207153`, not deployed.** Web showed the chat under "Needs attention — Couldn't connect": the multiplexed subscribe refused a room whose other participant was removed. |
+| 11 Phone calls a closed web client | Pass after a fix. "Calling… their phone may need to wake" → web opened → invite delivered → web accepted → Connected on both. The first invite send right after the contact joins can fail; Android now retries it (`b8e373e`, in the rebuilt A7 on the Desktop and on the phone). Cancel while waiting: pass, no invite sent. |
+| 6–10, 12, 13 Phone rings from a push | **Not proven.** With the flag on, a web call to a killed app produced only a generic "New encrypted activity" notification: the web caller is on the multiplexed relay, where call wake did not exist. Fixed in `7b6c2f6` (relay `mux-call-wake` + web), not deployed. **`K3NCRYPT_CALL_WAKE_ENABLED` was set back to `false`**, as instructed for a failed step. |
+| 5 Remove contact offline | Not run yet. |
 
-- Remove contact works end to end, including offline [physical device] [production].
-- Call wake rings 10/10 with app killed and screen locked. Caller cancels → Missed. Unanswered → Missed. Decline and battery saver all passed [physical device] [production].
-- **Answer-and-connect is not reliable:** 2026-11-27 attempt: never connected. 2026-11-16/17: 4/10 connected. Cause not yet diagnosed. Answer requires the owner's fingerprint by design, so this is an owner action, never adb taps.
-- Relock with grace off passed [physical device]. Screenshot block passed [physical device]. App lock toggle works [physical device].
-- The relay restarts without warning on Render Free (20 unplanned restarts in 7 days; 2026-11-16 at 04:56 Z during an active call). It logs its exit (B4+) but the restart loss was fixed for peer rejoin, not for waiting calls (see broken #1).
-- Full-screen ringing works on this phone (Android 16, OPPO CPH2719) [physical device].
-- No TURN. No call history yet (U1b coming). No backup. No multi-device or groups in v1.0. No web vault cross-domain yet (domain must be chosen first).
-- 200+ phase reports in `docs/` are out of date; trust this file and the code.
+**Other findings**
+- Web: after a reload the open chat sometimes lands under "Needs attention" for that load and opens fine when clicked or on the next load (seen 3 times with the test account, roughly every other load). Not investigated.
+- The release on production (`fe4e062`) does not contain the three fixes above. They are local commits on `beta-now` (`7b6c2f6`, `d207153`) and in the private repo (`b8e373e`). **Nothing new can be deployed until the owner pushes `beta-now`/`main`.**
+- A7 on the Desktop was rebuilt (sha256 `6d5da590a5c6…`) with the invite retry; that build is on the phone.
+- Test leftovers: the web test account has one dead room with the phone (removed on the phone side). Its profile and passphrase are in `k3ncrypt-secrets\webpeer\` and can be deleted.
 
-## 8. Next in order
+### Release B2 and ring session — 2026-11-15
+- **B2 live on `d207153`** [production] (relay + web: multiplexed call wake, removed-contact room fix). Backup `k3ncrypt-20261115T091152Z.ejsonl.gz` (1,391 docs, verified). Rollback `fe4e062`. Gate green 1 pass including the four multiplexed specs.
+- **How multiplexing got turned on (inferred, no audit record):** Render's API keeps no env-change history. The likely change is the pair of `service_updated` deploys of `855096ed` on 2026-10-25 06:47 and 06:51 UTC (an env change in the dashboard triggers that kind of deploy), the same day as commit `d20f4e3` "preserve authenticated offline Mux sends". The gates were added 2026-10-09 (`fcf4e38`) with the runbook saying keep them off; the 2026-11-02 hotfix checklist expected them unset. The owner's Render dashboard Events page may show who changed it.
+- **Env vs this file:** all four mux vars `true` (this file said off); `K3NCRYPT_CALL_WAKE_ENABLED=false` again; `K3NCRYPT_METRICS_TOKEN` not set (metrics off). Everything else matches.
+- **Unlock grace:** not on by default in A7. It is on for anyone upgraded from A6, because A6 enabled grace at every unlock while app lock defaulted off, and the setting survives the upgrade. Consequence: app lock does not prompt until grace expires. Relock-with-grace-off retest still to do ("Lock now" turns grace off; needs the owner's unlock).
+- **Ring steps** [physical device] [production], new test contact checked by the owner (number 52485 07293 34055 31434 11159 54090):
+  - Step 8 (killed, locked, nobody answers): **pass.** Rang ~4 s after the call started ("Incoming K3NCRYPT call / Unlock to see who is calling"), stopped by itself, "Missed K3NCRYPT call" posted.
+  - Step 6 (unlock to answer): **fail.** Phone rang; the owner opened it (the activity started over the lock screen at 20:43:12 from the notification); no invite ever reached the phone (no `K3ncryptCall` lines at all). Web showed "Ringing..." at t=2 s, i.e. it did **not** wait for the phone: the wake request's answer was not "absent" (most likely "unknown" from the 1.5 s ack timeout on the multiplexed path), so the invite was sent at once to a phone whose vault was locked and whose sockets were closed (screen-off disconnects them), and the relay dropped it ("no receiver"). Nothing re-sends it when the phone rejoins.
+  - Full-screen ringing is not allowed on this phone: `appops USE_FULL_SCREEN_INTENT: default; rejectTime=…`. The heads-up fallback rang.
+  - **Flag set back to `false`.** Steps 7, 9, 10, 12, 13 not run; step 5 not run.
+  - Proposed fix (not started): (1) the caller re-sends the invite when the contact joins while the call is still ringing (web and Android); (2) raise the wake ack timeout to ~4 s and treat a timeout during the first seconds as "wait", not "call now"; (3) E2E: caller sees presence unknown, callee joins later, call still connects.
+- Test account kept on purpose: the ring steps must be re-run after the fix. Its passphrase and profile are only in `k3ncrypt-secrets\webpeer\`.
 
-1. **Call reliability:** Opus, diagnose first (why 4/10 connected, calls don't ring), then fix, then verify 10/10 under 5 s on Wi-Fi with Onnay on the phone.
-2. Vault safety net: encrypted snapshot before migrations.
-3. Test the lock-mode switch on a separate test-ID build on the phone (both directions, no concurrent writes).
-4. Chat-screen split (target under 5% janky frames, no 50 ms frame).
-5. Backup v1 + lost-phone drill.
-6. U2 design proposal (Onnay picks) → build U2 + U1b call history + U1c web.
-7. Metadata check (bounded) → landing page refresh.
-8. Domain decision → signed APK for family → in-person installs.
+### Correction and fix — 2026-11-15 evening
+- **Step 6 is "not run", not "failed".** At 20:43:12 the owner only unlocked the phone's lock screen. The log shows the system's full-screen intent woke the phone and started K3NCRYPT over the lock screen (`Waking up from Dozing … details=com.android.systemui:full_screen_intent`, then `START … MainActivity` from System UI pid 3238). Full-screen ringing does work on this phone.
+- **Callee defect found and fixed (`75f52f5`, private repo):** with unlock grace on, the app could open its vault through grace and move to "Connecting to your caller…" without an Answer tap. Now only an explicit Answer answers, Answer always uses the app's own device authentication, and grace cannot resume while a wake rings or is being answered (guard test `unlockGraceCannotAnswerOrOpenTheVaultDuringACallWake`). The normal incoming-call screen still needs its own Accept.
+- **Root cause of the lost invite, refined:** on the multiplexed relay an invite to an absent contact is refused outright, so the web caller's call failed at once. On the legacy path it was silently dropped. Fixed in `5604f5f` (web/service) and `75f52f5` (Android): the call keeps ringing to its normal expiry, and the invite is (re)sent each time the contact joins while unanswered. A receiver that already has it refuses the duplicate. The wake answer timeout went from 1.5 s to 4 s. E2E `call-wake.spec.ts` now includes a test that withholds the wake answer so the invite is lost; it was red before the fix and is green after, on both transports. Release gate green (1 pass incl. multiplexed specs) on `5604f5f`.
+- A7 rebuilt with both Android fixes (sha256 `1a5484e164005da7…`) and installed on the phone.
+- **Not deployed:** `5604f5f` is local; Render builds only from GitHub and the agent cannot push. Call wake stays `false` until it is live.
 
-## 9. How to work with Onnay
+### Session 2026-11-16 (B3, relay restart, step 5, relock)
+- **B3 live on `1d9c488`** [production] (web: lost invite re-sent on join; wake answer 4 s). Backup `k3ncrypt-20261116T042530Z` (1,394 docs). Rollback `d207153`.
+- **Step 6 retry failed, flag set back to `false`** (deploy `dep-dbt8smrbc2fs73df8utg`, live 05:09 UTC). Phone side worked [physical device]: rang at ~22 s, full-screen intent started the app, owner tapped Answer, app unlock, "Connecting to your caller…", then "Missed". The web caller stayed on "Calling… their phone may need to wake" throughout; no invite reached the phone.
+- **Cause: the relay instance was replaced mid-call at 04:56:54Z** [production]. Instance `jhlb4` → `xxbls`; no deploy, no Render event, no stack trace; memory 68 MB of 512 MB, CPU ~0. The service is on Render's **free plan** ("Render might restart a Free web service at any time"). Of 33 relay starts in 7 days, 20 are deploys; the rest are mostly cold starts after idle. Restarts do not follow phone reconnects (yesterday's phone session ran 09:18–14:47Z on one instance, through many reconnects and wakes). Local repro (native Mongo, mux, pending wake, contact reconnecting; 3 runs) showed no relay crash, rejection or memory spike [two-browser E2E].
+- **Defect behind it:** relay memory (rooms, subscriptions) is lost on restart. When the contact reaches the new relay first, the caller's resubscription answer says the contact is there, but nothing released the caller's wait, and no peer notice ever comes. Fixed on all three transports: web mux (`multiplexedRelayConnection.ts`), web legacy (`socketIoRelayTransport.ts`), Android (`SocketRelay.kt`, private `9238178`). A join or subscribe answer that newly shows the contact releases the waiters, so a waiting call sends its invite and a ringing call re-sends it.
+- **Commits:** web/service `253cf99` (flake fix) and `8ae8ad8` (reconnect fix, E2E `e2e/relay-restart-call.spec.ts` + `playwright.restart.config.ts`, added to `scripts/e2e-gate.sh`); Android `9238178`. The restart E2E kills the relay with SIGKILL while Alice waits for Bob. Alice is held off the new relay until Bob is back, as the phone was. The call must ring within 6 s of Alice's own rejoin. Without the fix: red, 9.7 s (only a later, unrelated resubscription by Bob's web client rescued it; a phone would not). With it: green on mux ×2 and legacy [two-browser E2E]. Android unit test `RelayRestartPeerJoinTest`; `:network` and `:app` unit tests green [unit test].
+- **Exit logging** `a9f018a`: the relay logs `uncaught_exception` and `process_exit` (code, uptime, RSS) before dying, so the next unexplained restart shows whether the process exited or was killed from outside.
+- **Flaky "Incoming call is unavailable" (1 in 3 mux call-wake E2E runs) explained and fixed.** On the callee, a message-triggered call-receiver refresh finished after the invite had rung. It swapped in a new call composition, and the conversation routes signals to the newest one, so Accept found no call. Now a refresh keeps the composition while it holds a live call (`modernConversation.ts`, `repository.hasLiveCall()`), and the receiver stays the same. Regression test in `modernConversation.test.ts`: red without the fix, green with it [unit test].
+- **Relock with grace off: pass** [physical device]. 11:45 local "Lock now and revoke grace", 11:46 app unlock, more than 70 s away, 11:49 reopen asked for the app unlock and no chat showed before the fingerprint. Settings shows "App lock is on". The button is the second one in "App protection" at the top of Settings, always shown.
+- **Step 5 (remove contact offline): pass** [physical device] [production], with a second throwaway web account "K3 Test Remove" (kept in a local folder outside the repos). Invitation accepted on the phone (not checked); web message "step5 before removal" Delivered and shown. Wi-Fi and data off, then More → About contact → Remove contact (dialog named "Remove K3 Test Remove?") → Remove. Chat and contact rows gone at once while offline; "Finishing on the server" shown. Network restored and the app relaunched: still gone, finishing line cleared within about 2 minutes (still shown at +40 s). Still gone after force-stop and relaunch. The removed web account's next message stayed "Sent", never "Delivered"; no phone notification and nothing shown. The web side shows no removed or couldn't-connect hint.
 
-- One bounded milestone at a time. Stop and report in 5 lines or fewer, with evidence labels.
-- Give options with a recommendation. Don't rebuild a design concept he likes.
-- **For phone tests,** write "PHONE NEEDED" with a numbered checklist. He reports actions with times.
-- **Model choice:** Opus for crypto, trust, auth, calls, wire format; Sonnet for UI, docs, tests, infra; Haiku for routine work.
-- Never claim "working" before the right evidence label exists. Never press "They match" yourself or toggle app lock on his phone.
+### Unattended ring session — 2026-11-16 afternoon (owner away)
+- Gate green on `8ae8ad8` (1 pass, incl. multiplexed specs and the new relay-restart spec on both transports) [two-browser E2E]. **Not deployed:** the agent cannot push. Production still runs `1d9c488`.
+- A7 rebuilt with `9238178` (sha256 `53d363fd49e6e1d8…`) and installed over the app (data kept). The reinstall ended unlock grace, so the app now needs the owner's device unlock.
+- **Call wake ON** via maintenance cutover on `1d9c488` (deploys `dep-dbtfb5brjlhs73f6btu0`, `dep-dbtfbtjm8hqs73ap3kog`; health and ready 200; maintenance off).
+- Ring steps [physical device] [production], caller = web account "K3 Test Caller", phone app killed and screen locked:
+  - Step 8 (nobody answers): **pass.** Rang ~4 s after the web call began, stopped by itself ~50 s later, "Missed K3NCRYPT call" posted. The full-screen ringing screen came up over the lock screen.
+  - Step 7 (caller cancels): **pass.** Ringing stopped after the cancel; missed-call notification posted again during the test.
+  - Step 9 (decline): **pass.** The ringing screen shows "Unlock to answer" and "Decline". Decline stopped the ringing at once and left no missed-call notice; the caller rang out ("Calling…", never told of the decline).
+  - Step 13 (battery saver on): **pass.** Rang, then missed after cancel. Battery saver set back off.
+  - 10-ring count: **10/10 rang**, each ~4–5 s after the web call began (web cancels after 20 s).
+  - Call wake **left ON**: no ring step failed.
+- **Waiting for the owner** (needs a fingerprint, an Answer tap, or a push):
+  1. Push: `git -C C:/Users/onnoy/k3ncrypt push origin beta-now` and `git -C C:/Users/onnoy/k3ncrypt-android push origin android/n1` (pre-push word check clean on both). Then release B4 = `abdb56a` (relay exit logging + call fixes; no migration, no wire change; rollback `1d9c488`).
+  2. Unlock K3NCRYPT once with the fingerprint (the reinstall ended grace).
+  3. Step 6 ×10 (answer and connect): app killed, screen locked, web calls, Answer → app unlock → incoming-call screen → Accept → two-way audio. Best after B4 is live.
+  4. Step 10 (app in the background, phone unlocked): heads-up → tap → incoming-call screen without a new unlock.
+  5. Step 12: Settings → Apps → K3NCRYPT → Full screen notifications off, repeat step 8 once, then turn it back on (a system setting the agent did not change).
+  6. After the checklist: delete both test accounts on production ("K3 Test Caller", "K3 Test Remove") and their local folders.
 
----
+### What is blocked on the owner (2026-11-13)
+1. **Push.** A local hook blocks `git push` for the agent. Nothing since `66b4acc` is on GitHub, so nothing can be deployed (Render builds from GitHub `main`). Run: `git -C C:/Users/onnoy/k3ncrypt push origin main beta-now` and `git -C C:/Users/onnoy/k3ncrypt-android push origin android/n1`. Then say whether `beta-now` may be fast-forwarded into `main` for the release.
+2. **Release B1 (relay + web, one Render deploy; they ship together from this repo).** No migration, no wire change that old clients cannot read (new relay events are additive; call wake stays OFF until step 3). Rollback = `66b4acc`. Runbook: maintenance on → deploy → `/api/health`, `/api/ready` → maintenance off → smoke test.
+3. **Call wake switch:** set `K3NCRYPT_CALL_WAKE_ENABLED=true` on Render only after B1 is live and the A7 APK is on the phone.
+4. **Phone session** (one USB session): the checklist in "Phone checklist A7" below.
 
-## Session records (2026-11-14 to 2026-11-27)
+### Phone checklist A7 (after B1 is live)
+Build: `powershell -File android\scripts\build-release-apk.ps1 -Out C:\Users\onnoy\OneDrive\Desktop\K3NCRYPT-A7.apk`, then `adb install -r`. A second device or the web client is the other side. Record pass/fail and anything odd for each line.
+1. Upgrade install over A6 keeps chats and checks; Settings shows 0.1.0-beta.30-a7.
+2. Hardening: a screenshot inside a chat is blocked; after 60 s in the background the app asks for the device unlock; both toggles in Settings work.
+3. Unread: receive 3 messages in a chat that is not open, force-stop the app, reopen and unlock → badge still shows 3; open the chat → badge gone; reopen → still gone.
+4. Remove contact (from Contacts menu): chat disappears; "Removed. Finishing on the server…" goes away within seconds; force-stop and reopen → still gone. From the other side: send a message → it stays "Sent", never "Delivered"; call → rings out. The phone shows nothing and does not ring.
+5. Remove contact in airplane mode: chat disappears at once; turn the network back on, unlock → the "finishing" line clears.
+6. Call wake, app killed, screen locked: call from the other side → phone rings with "Incoming K3NCRYPT call / Unlock to see who is calling" (full screen or heads-up). Unlock to answer → "Connecting to your caller…" → normal incoming-call screen with the caller's name → Accept → two-way audio. Repeat 10 times; count successes.
+7. Same, but the caller cancels before the phone is unlocked → ringing stops, "Missed K3NCRYPT call" notification.
+8. Same, nobody touches the phone → ringing stops by itself after about 45 s, missed-call notification; the caller sees "No answer" after 60 s.
+9. Decline from the notification → ringing stops; the caller rings out.
+10. App in the background (not killed), phone unlocked: call → heads-up rings → tap → incoming-call screen appears without a new unlock.
+11. Phone calls a closed web tab or a second phone that is asleep: "Calling… their phone may need to wake"; cancel works; when the other side opens the app the call rings there.
+12. Android 14+: Settings → Apps → K3NCRYPT → "Full screen notifications": test line 6 with it on and with it off.
+13. Battery saver on: repeat line 6 once.
 
-### Release B1 (2026-11-14) [production]
-Live on `fe4e062` (web N1 + content-free FCM wake). Multiplexed relay detected ON (not in runbook). Call wake flag OFF. Backup verified, old GitHub Release assets archived, Packages not deleted (need GitHub token for `delete:packages`).
+### Milestone 3 record (remove contact, relay + web)
+Not pushed: `main` is 1 ahead of origin (`4acd3b4`, truth pass); a local hook blocks `git push`, so the owner runs `git push origin main`. Until then the site still shows the APK link. `beta-now` is local only.
 
-### Phone session A7 upgrade (2026-11-14/15)
-A6 → A7 upgrade kept chats and checks. Screenshot block passed. Unread survives restart. Remove contact works. Phone calls closed web: Calling → invite delivered → web accepts → Connected [physical device]. Call wake: web call to killed app showed only generic notification (flag was off; fixed in later commits).
+- Relay (`bcae705`) [integration test, `backend/security/contactRemoval.mongo.test.ts` 4 passed]: `DELETE /api/chat-link/:channel/routing/:address` is repeatable (200 again, 410 if the room is deleted), then deletes waiting mail for that address, withdraws its wake route and ejects its live socket. Mail sent to a self-revoked address is accepted and dropped with the normal "stored" ack (silent discard). The identity lookup still serves the removed side's pinned identity. Not deployed.
+- Service: `readContactRemovalRequest`, `purgeRemovedConversation` (`service/src/crypto/modernConversation.ts`), `revokeContactRoute` (`service/src/crypto/contactRemoval.ts`, works from the vault alone so the outbox can retry after a restart).
+- Web: `removeContact(roomId)` in `ChatContext`. One vault transaction writes the tombstone, drops the chat from the list and queues the relay notice (`product-session/removal-outbox`); then the live conversation is closed, the session, keys, pinned identity, saved messages, file details and mute entry are deleted, and the outbox is drained (on unlock, on `online`, every 60 s while pending; abandoned after 30 days). "Removed. Finishing on the server…" shows while a notice is pending. Header "Remove contact", Settings "Remove contact" (was Block) and every Remove button use it.
+- Evidence: `client/src/product/contactRemoval.test.ts` 5 passed [unit test]; `e2e/remove-contact.spec.ts` 2 passed [two-browser E2E] (peer's later message stays "Sent", never "Delivered"; removed chat gone after reload; offline removal finishes later); full Jest 1347 passed; tsc, ESLint, production build clean.
+- Decisions made here: Remove deletes that chat's history on this device (Archive is the choice that keeps it), because nothing could show orphaned history. Removing your own unaccepted invitation does not delete the room; the invitation simply expires (24 h).
+- Finding for milestone 8: the default E2E relay runs with durable routing OFF, unlike production. `PLAYWRIGHT_DURABLE_ROUTING=true` turns it on (golden-path, modern-conversation and file-trust-gate pass with it); `remove-contact.spec.ts` skips without it. Consider making it the default.
+- Relay release needed before Android can use it: relay-only change, no migration, rollback = current production commit.
 
-### Release B2 (2026-11-15) [production]
-Live on `d207153` (web: lost invite re-sent on join, wake answer 4 s). Multiplexed call wake now in relay.
+### Milestone 1 record
+- Site: the public APK download link, its hash line and install steps are removed from `site/index.html`; the page now says Android is a private beta. Takes effect when `main` is pushed (`pages.yml`).
+- `npm audit`: 0 high (was 1: `vite` dev server), 9 moderate, 7 low; production tree (`--omit=dev`) 6 moderate, all through `firebase-admin`. `npm audit --audit-level=high` exits 0.
+- `android/` (135 stale files) removed from the public repo. The Android backup-rules guard in `backend/security/releaseResources.test.ts` went with it; the same test stays in the private repo next to the real tree.
+- Inherited workflows removed: `npm-publish.yml` (published an SDK to npm on every GitHub Release) and `docker-publish.yml` (**ran daily and pushed a signed image of `main` to `ghcr.io`**, last success 2026-11-11).
+- `security-check.yml` pinned to `ubuntu-24.04`: it has been red on `main` since `ubuntu-latest` became 26.04, which Playwright 1.59 cannot install on.
+- Verification: Jest 1328 passed, 106 skipped, 0 failed with `.env` moved aside [unit test]; `tsc` and ESLint clean; production client build ok.
 
-### Ring session B2 (2026-11-15/16)
-Step 6 (unlock to answer): **fail.** Rang ~22 s, owner unlocked, app opened over lock screen, no invite reached phone, web stayed "Calling…". Root cause: relay instance replaced mid-call (free plan restart), caller waited, relay lost room state; no peer join notice sent. Wake answer timeout 1.5 s → 4 s. Caller now re-sends invite on peer join (web + Android).
+### Open decisions for the owner
+1. **Old GitHub Releases** `v0.1-beta` and `v0.1.0-beta.2` still carry APK assets that anyone with the URL can download. Options: delete the assets (recommended), delete the releases, or keep them. Irreversible, so it waits for the owner.
+2. **Published container images** on `ghcr.io/shonnay/k3ncrypt` from the removed daily workflow. Recommended: delete the package or make it private (GitHub → Packages).
+3. **Domain** for the relay and the separate web origin (milestone 2 and part D).
+4. Two-factor on GitHub, Render, Atlas, Firebase and DNS (owner action).
+5. Retention for `links`, `device_lifecycle`, `device_identity_registry`.
 
-### Release B3 (2026-11-16) [production]
-Live on `1d9c488` (web: lost invite resend; relay: exit logging added). Backup verified.
+### Session 2026-11-16/17 (B4, step 6, U1 proposal)
+- **B4 live on `81b1ca5`** [production]: relay exit logging, the receiver-refresh fix and the restart rejoin fix. Backup `k3ncrypt-20261116T142652Z` (1,409 docs, verified). Maintenance cutover, then health and ready returned 200, and the smoke check passed. Call wake is still ON. Rollback `1d9c488`.
+- Step 6: 4 out of 10 connected (see Known limits). It must be re-run by the owner, who answers with a fingerprint.
+- U1 (usability UI pass): proposal only, nothing built. The file is on the owner's Desktop as `K3NCRYPT-UI-proposal.html`. It covers loader, chat list, chat, call screen, call history (local, in the vault), contact info and settings, Android first and then web, with A/B options. The owner picks, then the build starts. The loader in A7 is Mark in motion for cold start, unlock and call connecting. Opening a chat, busy states and file transfer still use Material progress bars. Open question: the owner asked for a "spinning" mark, while the reference says "never a spinner" (option L1).
 
-### Ring session B3, step 6 retry (2026-11-16/17)
-Phone rang ~22 s, owner unlocked, app opened, full-screen intent worked, owner tapped Answer, app unlock, "Connecting to your caller…", then Missed. Web caller never got invite. Relay instance replaced again mid-call. The reconnect fix covered peer rejoin but not waiting calls.
+### A7.1–A7.3 and the vault re-key incident (2026-11-17 to 2026-11-27)
+- A7.1 (U1a), A7.2 (intro, relock options, one-tap answer, message-list split) and A7.3 are installed on the owner's phone only; there is no GitHub Release.
+- **A7.3 unlock model:** app lock is off by default. The vault key is a Keystore key with `setUnlockedDeviceRequired`, so it opens on an unlocked phone and cannot decrypt on a locked one. Fingerprint app lock is opt-in, with relock options.
+- **Unlock speed:** the 5 s came from decrypting the full history before the list could draw. The list now draws from an encrypted snapshot (`ui-chat-list`) [physical device]: drawn 0.72–0.79 s after launch, vault open about 20 ms with no prompt. The intro still runs to about 1.85 s.
+- **Incident 2026-11-27** [physical device]: the first switch to phone-lock mode ran after writers had started.
+  - Three cache records (`conversation-active`, `product-unread`, `ui-chat-list`) were sealed with the old key after the switch, and became unreadable when the old key was deleted.
+  - The app crashed at launch (18:16 and 18:18).
+  - A read-only tally found every other record readable: messages, conversations, sessions, identity and the outbox.
+  - The fix, in Android commit `2953941`:
+    - unreadable records in rebuildable cache namespaces are removed and rebuilt; anything else is kept and reported;
+    - the switch runs before any writer starts, and writes fail closed while re-keying;
+    - every record is verified after the commit;
+    - the old key is retired only on a later open, once everything verifies.
+  - **Lesson:** a key migration must run before the app starts writers, and must never delete the old key in the same run.
+- **Opening a chat:** still about 5 janky frames per open (one ~50 ms frame: ~30 ms recomposing the single screen function, ~22 ms drawing). The janky-frame percentage looks low only because loader frames dilute it. Fixing it needs the whole chat screen split out of the large screen function, which is a larger refactor.
 
-### Unattended ring session B3 (2026-11-16 afternoon) [production]
-10/10 rings on app-killed, screen-locked phone (steps 8, 7, 9, 13, battery saver all pass). Call wake flag left ON after gate was green.
+### Known limits and risks
+(Updated 2026-11-17 to match the evidence from the 2026-11-16/17 sessions.)
+- Remove contact works end to end, including offline removal: the contact disappears at once and stays gone after a force-stop, the removed side's messages stay "Sent" and are dropped in silence, and web shows no hint [physical device] [production].
+- Call wake is ON in production. With the app killed and the screen locked, it rang 10 out of 10. Caller cancels → Missed, unanswered → Missed, decline, and battery saver all passed [physical device] [production].
+- **Answer-and-connect is not reliable:** step 6 connected 4 out of 10 (2026-11-17). Calls 1–6 never rang, and their call messages got no relay delivery receipts. Calls 7–10 rang at about 4 s but took 17–28 s to reach "Connected". The cause is not investigated. Note that Answer needs the owner's fingerprint by design, so step 6 is an owner step: the adb taps used here are not a valid substitute.
+- Steps 10 (app in the background, phone unlocked) and 12 (full-screen notifications off/on) are not yet run.
+- App lock and FLAG_SECURE are on in A7. Relock with grace off passed, and the screenshot block passed [physical device]. File-receive gate parity with web still needs to be re-checked on `android/n1`.
+- The relay restarts without warning on Render's free plan: 2026-11-16 04:56Z, no deploy, 68 MB of 512 MB, no stack trace. It now logs the process exit (B4). The reconnect fix (B4) covers a peer that rejoins after a restart [two-browser E2E], but not the 2026-11-17 missed rings above.
+- Android: one socket per chat, at most 8 (1 foreground + 7 background). Relay caps: 10 sockets per proven device, 64 per IP.
+- No TURN. The decision is to use Cloudflare's free tier as the opt-in connection helper (not built). No backup: a lost phone is a lost identity.
+- No call history: the Calls tab shows only the current call. That is U1, proposed and waiting for the owner's choices.
+- Web: after a reload, a chat sometimes lands under "Needs attention" for that load. Not investigated.
+- Web users trust the host that serves the code (disclosed in the app). The web vault lives in the browser under the current address, so moving the domain later strands web users' vaults; decide the domain before family uses the web app.
+- Full sequential E2E is not green: three call specs fail only in the long run ("Ringing..."), pass alone; two mux specs are known gaps (mux is off in production).
+- Atlas Free 512 MB; rooms and devices are never deleted yet.
+- 200+ historical phase reports in `docs/` are not current; trust this file and the code.
 
-### Release B4 (2026-11-16/17) [production]
-Live on `8ae8ad8` (relay exit logging, receiver-refresh flake fix, relay restart rejoin fix). Backup verified.
-
-### A7.3 phone-lock unlock model (2026-11-27)
-App lock off by default. Vault key uses `setUnlockedDeviceRequired` (device-v3 mode). Chat list draws 0.72–0.91 s after launch (ui-chat-list snapshot). No prompt on unlock. Cold intro still ~1.85 s. **Incident at 18:16 Z:** lock-mode switch ran after app had started writers. Three cache records (conversation-active, product-unread, ui-chat-list) sealed with old key, then old key deleted → crash. Fix: switch runs before writers, writes fail closed during re-key, every record verified after commit, old key retired only on later open (commits 2953941, 7655aee). **Hand check pending:** lock, unlock, open, time the list; cold relaunch + intro; locked-phone call test; no app-lock toggle; no "They match".
-
-### Call test 2026-11-27 (phone locked, A7.3)
-Web: `SETTLE_MS=3000 node webpeer.cjs call 70000`. Result: Ringing at ~4 s, Connecting at ~45 s, never Connected by 70 s [physical device] [production]. **Never delivered to phone.** The one-tap Answer path appears not to have worked. Cause: **diagnosis needed** — answer-and-connect reliability is broken (see broken #1).
-
----
-
-## Corrections to earlier statements in this file
-
-**None to list in this merge** — the advisory handoff is in sync with current production and code state. The existing HANDOFF was last updated 2026-11-27 and recorded the incident + fix accurately.
-
----
-
-## Open decisions for Onnay
-
-1. **Domain:** Student Pack, buy one, or free subdomain. Decide before family uses the web app (web vault is local to the domain).
-2. **Render plan:** stay Free (cold starts, unannounced restarts) or go Starter (~$7/mo).
-3. **Test accounts:** when to delete "K3 Test Caller" and "K3 Test Remove" (after call reliability is fixed).
-
----
-
-## Test account credentials
-
-Stored only in `C:\Users\onnoy\k3ncrypt-secrets\webpeer\` and `\webpeer2\` (outside all repos). Profiles and passphrases on production.
-
----
-
-## Decisions made (architecture review 2026-11-10)
-
-- Two verbs: Archive (keeps history) and Remove (silent discard on removed side). Pairwise groups later (not v1.0). Random 24-word recovery key, never passphrase-derived. Android primary, web second; web vault moves to its own origin with the domain.
-- Transport never establishes trust. Pinned ≠ checked. Checking is explicit. Identity change invalidates checks and pauses files/calls. Files/calls need checked, unchanged contact. No public directory. Names local only. No trackers, CDNs, third-party fonts. Fail closed. Minimal metadata. Push wakes content-free.
-- Not in scope for v1.0: groups, multi-device, LAN/home node, MLS, sealed sender, design polish beyond touched screens.
+### History (short)
+- 2026-11-03 RC1 (`m3/hardening`) deployed: fail-closed routing, storage and socket caps, reproducible WASM, HSTS/COOP/CSP.
+- 2026-11-04 UX Part A2 deployed; optional connection helper (STUN).
+- 2026-11-05/06 Shared identity comparison fixture (Jest + Kotlin); call fixes.
+- 2026-11-09 Web N1 (sounds, unread badges, mute, notification offer) and content-free FCM wake on `main`; Windows test runner.
+- 2026-11-10 Android A5 on the owner's phone, A6 built (`K3NCRYPT-A6.apk`); call wake relay + web drafted on `feat/call-wake`.
