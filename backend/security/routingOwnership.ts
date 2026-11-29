@@ -150,9 +150,9 @@ export const currentRoutingIdentity = async (channel: string, address: string, a
   return fingerprintVodozemacIdentity(publication.bundle.identity);
 };
 export const authorizeCurrentRouting = async (channel: string, address: string, proof: unknown): Promise<boolean> => {
-  const store = routingOwnershipStore(); const room = await store?.room(channel);
+  const { room, owner } = await routingState(channel, address);
   if (room?.routingOwners?.some(o => o.address === address)) {
-    const owner = await store!.current(channel, address); return !!owner && routingProofMatches(proof, owner.renewalProofHash) && durableRoutingEnabled();
+    return !!owner && routingProofMatches(proof, owner.renewalProofHash) && durableRoutingEnabled();
   }
   if (room?.routingOwnershipVersion === 1 && !durableRoutingEnabled()) return false;
   const publication = await db.findOneFromDB<{ expiresAt: Date; renewalProofHash: string }>({ channel, address }, PREKEY_COLLECTION);
@@ -170,13 +170,22 @@ export const bindVerifiedRouting = async (channel: string, address: string, proo
   }
   return store.adopt(channel, address, proof, admitted, until);
 };
-export const boundRoutingDevice = async (channel: string, address: string, device: Pick<DeviceLifecycleRecord, 'accountIdentityReference' | 'deviceId' | 'trustEpoch'>): Promise<boolean> => {
-  const store = routingOwnershipStore(); const room = await store?.room(channel);
-  if (!durableRoutingEnabled() && room?.routingOwnershipVersion !== 1) return true;
+/** The room and its current owner for an address, read together (one round trip). */
+export const routingState = async (channel: string, address: string): Promise<{ room: Awaited<ReturnType<NonNullable<ReturnType<typeof routingOwnershipStore>>['room']>> | undefined; owner: RoutingOwner | undefined }> => {
+  const store = routingOwnershipStore();
+  const [room, owner] = await Promise.all([store?.room(channel), store?.current(channel, address)]);
+  return { room: room ?? undefined, owner: owner ?? undefined };
+};
+
+export const routingStateBindsDevice = (state: Awaited<ReturnType<typeof routingState>>, device: Pick<DeviceLifecycleRecord, 'accountIdentityReference' | 'deviceId' | 'trustEpoch'>): boolean => {
+  if (!durableRoutingEnabled() && state.room?.routingOwnershipVersion !== 1) return true;
   if (!durableRoutingEnabled()) return false;
-  const owner = await store?.current(channel, address);
+  const owner = state.owner;
   return !!owner && owner.accountIdentityReference === device.accountIdentityReference && owner.deviceId === device.deviceId && owner.deviceEpoch === device.trustEpoch;
 };
+
+export const boundRoutingDevice = async (channel: string, address: string, device: Pick<DeviceLifecycleRecord, 'accountIdentityReference' | 'deviceId' | 'trustEpoch'>): Promise<boolean> =>
+  routingStateBindsDevice(await routingState(channel, address), device);
 
 export const routingContinuation = (channel: string, address: string, owner: RoutingOwner, until: number): { assertTrusted(): Promise<void> } => ({
   assertTrusted: async () => {

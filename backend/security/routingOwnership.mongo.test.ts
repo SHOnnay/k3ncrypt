@@ -6,7 +6,7 @@ import { MongoClient, type Db } from 'mongodb';
 import db from '../db';
 import { applyMigrations } from '../db/migrations';
 import { DurableDeviceTrustAuthority, MongoDeviceTrustStore } from './durableDeviceTrust';
-import { RoutingOwnershipStore, authorizeCurrentRouting, routingContinuation, routingProofHash } from './routingOwnership';
+import { RoutingOwnershipStore, authorizeCurrentRouting, boundRoutingDevice, routingContinuation, routingProofHash } from './routingOwnership';
 import type { BootstrapRequest, DeviceProofRequest, EnrollmentEvent } from '../../service/src/devices/trustProtocol';
 import type { DeviceOperation } from './deviceTrust';
 import type { SignedLifecycleEvent } from './lifecycleEvent';
@@ -293,6 +293,11 @@ suite('durable routing with signed disposable devices and actual Mongo TTL', () 
       targetIdentityReference: siblingIdentity, operation: 'activate', previousEpoch: 2, nextEpoch: 3, createdAt: at, expiresAt: at + 30000 };
     await authority.activate(signed(activation, siblingPair.privateKey));
     const r = await room(), p = await publication(a, r.channel); await adopt(a, r, p); const h = await headers(a, r, p);
+    // Issued before the revocation; batched checks (2026-11-30) must still refuse it afterwards.
+    const earlier = await a.proof('device-control');
+    const owner = await store.current(r.channel, p.address);
+    expect(owner).toBeDefined();
+    expect(await boundRoutingDevice(r.channel, p.address, { accountIdentityReference: owner!.accountIdentityReference, deviceId: owner!.deviceId, trustEpoch: owner!.deviceEpoch })).toBe(true);
     const now = Date.now(), revokeProof: Omit<DeviceProofRequest, 'signature'> = { version: 1, requestId: randomUUID(), accountIdentityReference: a.account.accountIdentityReference, deviceId: sibling, deviceIdentityReference: siblingIdentity,
       operation: 'device-control', nonce: randomBytes(24).toString('base64url'), epoch: 3, createdAt: now, expiresAt: now + 30000 };
     const event: Omit<SignedLifecycleEvent, 'signature'> = { version: 1, eventId: randomUUID(), accountIdentityReference: a.account.accountIdentityReference, issuerDeviceId: sibling, issuerIdentityReference: siblingIdentity,
@@ -301,5 +306,9 @@ suite('durable routing with signed disposable devices and actual Mongo TTL', () 
     expect(await store.current(r.channel, p.address)).toBeUndefined();
     await request(app()).get(`/api/chat-link/${r.channel}/routing/${p.address}/identity`).set(h).expect(403);
     await expect(adopt(a, r, p)).rejects.toThrow();
+    // The concurrent record-read + one-time consume still refuses a proof from the revoked device.
+    await expect(authority.verify(earlier, 'device-control')).rejects.toThrow();
+    // The concurrent room + owner read no longer binds the revoked device.
+    expect(await boundRoutingDevice(r.channel, p.address, { accountIdentityReference: owner!.accountIdentityReference, deviceId: owner!.deviceId, trustEpoch: owner!.deviceEpoch })).toBe(false);
   });
 });

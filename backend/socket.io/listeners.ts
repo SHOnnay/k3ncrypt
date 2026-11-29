@@ -11,7 +11,7 @@ import { socketEmit, SOCKET_TOPIC, CustomSocket, WireEnvelope } from "./index";
 import { RateLimiter } from "./rateLimiter";
 import { authorizeRoomControl, isValidControlCapability, isValidRoomId } from '../security/controlCapability';
 import db, { type OfflineRejectionReason } from '../db';
-import { authorizeCurrentRouting, bindVerifiedRouting, boundRoutingDevice, durableRoutingEnabled } from '../security/routingOwnership';
+import { authorizeCurrentRouting, bindVerifiedRouting, durableRoutingEnabled, routingState, routingStateBindsDevice } from '../security/routingOwnership';
 import { durableDeviceTrustAuthority } from '../security/durableDeviceTrust';
 import type { DeviceAuthorizationProof, DeviceOperation } from '../security/deviceTrust';
 import { routeRoomSignal, notifyRoomPeerFeatures, registerLegacyMailboxWakeup, wakeRoomMailbox, notifyRoomSender, muxPeerForLegacy, legacyRoomOwner, muxRoomOwner, releaseMuxRoomOwner, sameDeviceOwner, muxRelayEnabled, muxWouldExceedChannelCapacity, registerMultiplexedRelay, boundDeviceAuthorization, withRoomOwnershipLock, invalidateMuxDeviceSocket } from './multiplexed';
@@ -95,14 +95,16 @@ const verifyCarrier = async (socket: CustomSocket, carrier: ProofCarrier, operat
   const authority = durableDeviceTrustAuthority(db.getDatabase());
   if (!authority) return false;
   try {
-    const record = await authority.verify(carrier.deviceAuthorizationProof, operation);
+    // Without a routing bind, the room route is read together with the proof check (one round trip), then checked as before.
+    const routeCheck = !routing && socket.channelID && socket.userID ? routingState(socket.channelID, socket.userID) : undefined;
+    const [record, route] = await Promise.all([authority.verify(carrier.deviceAuthorizationProof, operation), routeCheck]);
     if (record.deviceId !== carrier.deviceAuthorizationProof.deviceId ||
         (socket.deviceId && socket.deviceId !== record.deviceId) ||
         (socket.accountIdentityReference && socket.accountIdentityReference !== record.accountIdentityReference)) return false;
     if (routing) {
       if (durableRoutingEnabled() && carrier.deviceAuthorizationProof.resource?.conversationId !== routing.channel) return false;
       await bindVerifiedRouting(routing.channel, routing.address, routing.proof, record, carrier.deviceAuthorizationProof.expiresAt);
-    } else if (socket.channelID && socket.userID && !await boundRoutingDevice(socket.channelID, socket.userID, record)) return false;
+    } else if (route && !routingStateBindsDevice(route, record)) return false;
     if (bind) { socket.deviceId = record.deviceId; socket.accountIdentityReference = record.accountIdentityReference; socket.deviceTrustEpoch = record.trustEpoch; }
     return true;
   } catch { return false; }
@@ -289,12 +291,18 @@ const connectionListener = (socket: CustomSocket, io) => {
       return;
     }
 
-    if (!await authorizeRoomControl(channelID, controlCapability)) {
+    // Independent reads run together (one round trip); each result is then checked in the same order as before.
+    const [roomControl, routingAuthorized, channelState] = await Promise.all([
+      authorizeRoomControl(channelID, controlCapability),
+      authorizeRoutingAddress(channelID, userID, routingProof),
+      channelValid(channelID),
+    ]);
+    if (!roomControl) {
       console.error('Rejected unauthorized channel join');
       rejectJoin('Channel join rejected.', 'room-control');
       return;
     }
-    if (!await authorizeRoutingAddress(channelID, userID, routingProof)) {
+    if (!routingAuthorized) {
       console.error('Rejected unauthorized routing identity');
       rejectJoin('Channel join rejected.', 'routing-authorization');
       return;
@@ -314,20 +322,24 @@ const connectionListener = (socket: CustomSocket, io) => {
         return;
       }
     }
-    const { valid } = await channelValid(channelID);
-    if (!valid) {
+    if (!channelState.valid) {
       console.error("Rejected invalid channel join");
       rejectJoin('Channel join rejected.', 'invalid-channel');
       return;
     }
     const admission = await withRoomOwnershipLock(channelID, userID, async () => {
+      // Race fences inside the ownership lock: the same checks again, read together (one round trip).
+      let fenced: [unknown, boolean, { valid: boolean }, boolean];
       try {
-        if (!await authorizeRoomControl(channelID, controlCapability) ||
-            !await authorizeRoutingAddress(channelID, userID, routingProof) || !(await channelValid(channelID)).valid) {
-          return { error: 'room-authorization' as const };
-        }
+        fenced = await Promise.all([
+          authorizeRoomControl(channelID, controlCapability),
+          authorizeRoutingAddress(channelID, userID, routingProof),
+          channelValid(channelID),
+          socket.connected === false ? Promise.resolve(false) : activeBoundDevice(socket),
+        ]);
       } catch { return { error: 'room-authorization' as const }; }
-      if (socket.connected === false || !await activeBoundDevice(socket)) return { error: 'device-proof' as const };
+      if (!fenced[0] || !fenced[1] || !fenced[2].valid) return { error: 'room-authorization' as const };
+      if (socket.connected === false || !fenced[3]) return { error: 'device-proof' as const };
       const owners = new Set<CustomSocket>();
       const muxOwner = muxRoomOwner(channelID, userID);
       const legacyOwner = legacyRoomOwner(channelID, userID, io);
@@ -520,7 +532,15 @@ const connectionListener = (socket: CustomSocket, io) => {
     }
     if (payload.proofOperation !== 'relay:signal' && payload.proofOperation !== 'device-control') { ack({ error: 'Device authorization rejected.' }); return; }
     if (payload.deviceAuthorizationProof.resource?.conversationId !== socket.channelID) { ack({ error: 'Device authorization rejected.' }); return; }
-    if (!currentLegacyOwner(socket) || !await verifyCarrier(socket, payload, payload.proofOperation) || !currentLegacyOwner(socket)) { ack({ error: 'Device authorization rejected.' }); return; }
+    if (!currentLegacyOwner(socket)) { ack({ error: 'Device authorization rejected.' }); return; }
+    // The receiver is known in memory, so its device check runs together with the sender's proof check (one round trip).
+    const earlyReceiverSid = findPeerSid(socket);
+    const earlyReceiver = earlyReceiverSid ? io.sockets.sockets.get(earlyReceiverSid) as CustomSocket | undefined : undefined;
+    const [senderAuthorized, receiverActive] = await Promise.all([
+      verifyCarrier(socket, payload, payload.proofOperation),
+      earlyReceiver ? activeBoundDevice(earlyReceiver) : Promise.resolve(false),
+    ]);
+    if (!senderAuthorized || !currentLegacyOwner(socket)) { ack({ error: 'Device authorization rejected.' }); return; }
     traceCallRelay('signal-authorized', true);
     const receiverSid = findPeerSid(socket);
     traceCallRelay('recipient-found', !!receiverSid);
@@ -534,7 +554,8 @@ const connectionListener = (socket: CustomSocket, io) => {
 
     traceCallRelay('forward-attempted', true);
     const receiverSocket = io.sockets.sockets.get(receiverSid) as CustomSocket | undefined;
-    const receiverSocketPresent = !!receiverSocket && await activeBoundDevice(receiverSocket);
+    // Reuse the concurrent check only if the receiver is still the same socket; otherwise check the new one.
+    const receiverSocketPresent = !!receiverSocket && (receiverSocket === earlyReceiver ? receiverActive : await activeBoundDevice(receiverSocket));
     traceCallRelay('forward-socket-present', receiverSocketPresent);
     if (!receiverSocketPresent || !currentLegacyOwner(socket) || !currentLegacyOwner(receiverSocket)) { ack({ error: 'Receiver is unavailable.' }); return; }
     socketEmit<SOCKET_TOPIC.WEBRTC_SESSION_DESCRIPTION>(SOCKET_TOPIC.WEBRTC_SESSION_DESCRIPTION, receiverSid, {

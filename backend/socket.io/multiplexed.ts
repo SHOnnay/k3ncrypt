@@ -2,7 +2,7 @@ import { onSafe, type Ack } from './safeAck';
 import { recordAdmittedPushRoute } from '../push/privateWake';
 import { requestCallWake, validWakeId } from '../push/callWake';
 import { countEvent } from '../operations/metrics';
-import { authorizeCurrentRouting, bindVerifiedRouting, boundRoutingDevice, currentRoutingIdentity, durableRoutingEnabled, routingOwnershipStore } from '../security/routingOwnership';
+import { authorizeCurrentRouting, bindVerifiedRouting, boundRoutingDevice, currentRoutingIdentity, durableRoutingEnabled, routingOwnershipStore, routingState, routingStateBindsDevice } from '../security/routingOwnership';
 import { randomUUID } from 'crypto';
 import type { Server } from 'socket.io';
 import db from '../db';
@@ -112,9 +112,13 @@ export const boundDeviceAuthorization = async (socket: CustomSocket): Promise<Bo
   try {
     const database = db.getDatabase();
     if (!database) return 'unavailable';
-    const record = await new MongoDeviceTrustStore(database).read(socket.accountIdentityReference, socket.deviceId);
+    // One round trip: the device record and the room route are read together, then checked exactly as before.
+    const [record, route] = await Promise.all([
+      new MongoDeviceTrustStore(database).read(socket.accountIdentityReference, socket.deviceId),
+      socket.channelID && socket.userID ? routingState(socket.channelID, socket.userID) : Promise.resolve(undefined),
+    ]);
     if (record?.state !== 'active' || record.trustEpoch !== socket.deviceTrustEpoch) return 'inactive';
-    if (socket.channelID && socket.userID && !await boundRoutingDevice(socket.channelID, socket.userID, record)) return 'inactive';
+    if (route && !routingStateBindsDevice(route, record)) return 'inactive';
     return 'active';
   } catch { return 'unavailable'; }
 };
@@ -172,11 +176,17 @@ const currentSubscription = async (socket: CustomSocket, roomId: string): Promis
   if (!muxRelayEnabled()) return undefined;
   const subscription = socket.muxSubscriptions?.get(roomId);
   if (!subscription || subscription.expiresAt <= Date.now() || subscription.connectionGeneration !== socket.muxConnectionGeneration ||
-      subscription.connectionGeneration !== socket.id || !isCurrentMuxSocket(socket) || socket.connected === false ||
-      !await activeBoundDevice(socket) || !await authorizeRoomControl(roomId, subscription.controlCapability) ||
-      !await authorizeRoutingAddress(roomId, subscription.routingAddress, subscription.routingProof) ||
-      !await boundRoutingDevice(roomId, subscription.routingAddress, { accountIdentityReference: socket.accountIdentityReference!, deviceId: socket.deviceId!, trustEpoch: socket.deviceTrustEpoch! }) ||
-      !await currentRouteRecord(roomId, subscription.peerRoutingAddress) || !(await channelValid(roomId)).valid) return undefined;
+      subscription.connectionGeneration !== socket.id || !isCurrentMuxSocket(socket) || socket.connected === false) return undefined;
+  // Every durable check still has to pass; they are independent reads, so they run together (one round trip).
+  const checks = await Promise.all([
+    activeBoundDevice(socket),
+    authorizeRoomControl(roomId, subscription.controlCapability),
+    authorizeRoutingAddress(roomId, subscription.routingAddress, subscription.routingProof),
+    boundRoutingDevice(roomId, subscription.routingAddress, { accountIdentityReference: socket.accountIdentityReference!, deviceId: socket.deviceId!, trustEpoch: socket.deviceTrustEpoch! }),
+    currentRouteRecord(roomId, subscription.peerRoutingAddress).then(Boolean),
+    channelValid(roomId).then((result) => result.valid),
+  ]);
+  if (checks.some((passed) => !passed)) return undefined;
   return locallyOwnsSubscription(socket, subscription) ? subscription : undefined;
 };
 
@@ -231,14 +241,19 @@ export const routeRoomSignal = async (source: CustomSocket, roomId: string, send
   const target = targetMux ?? legacyRoomOwner(roomId, recipient, io);
   if (!target) return false;
   const sourceSubscription = source.muxSubscriptions?.get(roomId);
+  // Synchronous checks first; then the sender's and receiver's durable checks run together (one round trip).
   if (sourceSubscription) {
     if (sourceSubscription.routingAddress !== sender || sourceSubscription.peerRoutingAddress !== recipient ||
-        !sourceSubscription.protocolFeatures.includes('room-call-signal-v2') || await currentSubscription(source, roomId) !== sourceSubscription) return false;
-  } else if (legacyRoomOwner(roomId, sender, io) !== source || !source.protocolFeatures?.includes('room-call-signal-v2') || !await activeBoundDevice(source)) return false;
-  const targetSubscription = targetMux ? await currentSubscription(targetMux, roomId) : undefined;
-  if (targetMux) {
-    if (!targetSubscription || targetSubscription.peerRoutingAddress !== sender || !targetSubscription.protocolFeatures.includes('room-call-signal-v2')) return false;
-  } else if (!target.protocolFeatures?.includes('room-call-signal-v2') || !await activeBoundDevice(target)) return false;
+        !sourceSubscription.protocolFeatures.includes('room-call-signal-v2')) return false;
+  } else if (legacyRoomOwner(roomId, sender, io) !== source || !source.protocolFeatures?.includes('room-call-signal-v2')) return false;
+  if (!targetMux && !target.protocolFeatures?.includes('room-call-signal-v2')) return false;
+  const [sourceOk, targetSubscription, targetActive] = await Promise.all([
+    sourceSubscription ? currentSubscription(source, roomId).then((current) => current === sourceSubscription) : activeBoundDevice(source),
+    targetMux ? currentSubscription(targetMux, roomId) : Promise.resolve(undefined),
+    targetMux ? Promise.resolve(true) : activeBoundDevice(target),
+  ]);
+  if (!sourceOk || !targetActive) return false;
+  if (targetMux && (!targetSubscription || targetSubscription.peerRoutingAddress !== sender || !targetSubscription.protocolFeatures.includes('room-call-signal-v2'))) return false;
   // Final fencing is synchronous with emission.
   if (sourceSubscription ? !locallyOwnsSubscription(source, sourceSubscription) : legacyRoomOwner(roomId, sender, io) !== source) return false;
   if (targetSubscription) {

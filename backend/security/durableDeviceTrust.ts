@@ -122,8 +122,13 @@ export class DurableDeviceTrustAuthority {
     const { signature, ...unsigned } = proof ?? {} as import('./deviceTrust').DeviceAuthorizationProof;
     const actual = Buffer.from(signature ?? ''); const expected = Buffer.from(this.sign(unsigned));
     if (!proof || proof.operation !== expectedOperation || proof.expiresAt <= this.now() || actual.length !== expected.length || !timingSafeEqual(actual, expected) || (expectedResource && JSON.stringify(proof.resource ?? {}) !== JSON.stringify(expectedResource))) throw new Error('Device proof rejected.');
-    const record = await this.store.read(proof.accountIdentityReference, proof.deviceId);
-    if (!record || record.state !== 'active' || record.deviceIdentityReference !== proof.deviceIdentityReference || record.trustEpoch !== proof.trustEpoch || !await this.store.consume(proof.proofId, proof.deviceId, proof.expiresAt)) throw new Error('Device proof rejected.');
+    // One round trip: the record read and the one-time consume run together. Consuming the id of a proof that is then
+    // refused is harmless (it is single-use anyway); every check below still has to pass.
+    const [record, consumed] = await Promise.all([
+      this.store.read(proof.accountIdentityReference, proof.deviceId),
+      this.store.consume(proof.proofId, proof.deviceId, proof.expiresAt),
+    ]);
+    if (!record || record.state !== 'active' || record.deviceIdentityReference !== proof.deviceIdentityReference || record.trustEpoch !== proof.trustEpoch || !consumed) throw new Error('Device proof rejected.');
     return record;
   }
 }
