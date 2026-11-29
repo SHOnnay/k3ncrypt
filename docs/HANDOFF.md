@@ -121,7 +121,7 @@
 
 ## Session 2026-11-29 (B5, B6, A7.4, A7.5, owner call test)
 - **B5 live on `3f735bb`** [production]: setup after Answer gets its own 30 s instead of what was left of the 60 s invite. Backup 1,407 docs. Rollback `81b1ca5`.
-- **B6 live on `d5ff885`** [production]: undecryptable-message quarantine (web), connection helper on by default, TURN credential minting (off without secrets), TURN lookup capped at 1.5 s. Gate green on `109690d` and `d5ff885`. Backup 1,472 docs. Rollback `3f735bb`.
+- **B6 live on `d5ff885`** [production]: undecryptable-message quarantine (web), connection helper on by default, TURN credential minting (off until the two Render values exist), TURN lookup capped at 1.5 s. Gate green on `109690d` and `d5ff885`. Backup 1,472 docs. Rollback `3f735bb`.
 - **A7.5** (`0.1.0-beta.35-a7.5`, Android `4c508cf`) is installed on the owner's phone and copied to the Desktop. It contains A7.4 (late-answer setup window, busy rule for a second call, refusal reason logs), plus the quarantine, the helper on by default, TURN fetched while ringing, and per-stage signal timing in the log.
 - **Message queue** [physical device] [production]:
   - Two stored messages in the test chat failed to decrypt (`decrypt:IllegalStateException`) on every attempt since 2026-11-27, holding back every later message. Each was quarantined after 3 attempts (20:48:23 and 20:49:25 phone time), and both markers show in the chat.
