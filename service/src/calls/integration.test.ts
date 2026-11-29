@@ -8,6 +8,7 @@ import type { CryptoSession, EncryptedEnvelope, TransportManager } from '../core
 import { createAuthenticatedCallComposition } from './composition';
 import { identityBinding, VerifiedCallIdentityVerifier, legacySignalDigest, signalDigest } from './signalBinding';
 import type { CallSession, CallSignal } from './contracts';
+import { CALL_SETUP_AFTER_ACCEPT_MS } from './callSecurityPolicy';
 
 if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
 
@@ -404,6 +405,32 @@ describe('authenticated bidirectional call flow', () => {
     await expect(bob.signalTransport.receivePlaintext(new TextEncoder().encode(JSON.stringify({ ...signed, protocolVersion: 3 })).buffer as ArrayBuffer)).rejects.toThrow('altered');
     expect(issues).not.toHaveBeenCalled();
     expect(await bob.service.get(signed.callId)).toBeUndefined();
+  });
+
+  it('lets a call answered late in the ring finish setup after the invite deadline, and ends it if setup never finishes', async () => {
+    jest.useFakeTimers();
+    try {
+      const transports = connectedTransports();
+      const alice = createAuthenticatedCallComposition({ session: session(), transport: transports.alice, conversationId, localIdentityId: 'alice-id', localParticipantId: 'alice', remoteParticipant: participant('bob', 'bob-id'), identity: identity('alice', 'bob'), deviceTrust });
+      const bob = createAuthenticatedCallComposition({ session: session(), transport: transports.bob, conversationId, localIdentityId: 'bob-id', localParticipantId: 'bob', remoteParticipant: participant('alice', 'alice-id'), identity: identity('bob', 'alice'), deviceTrust });
+      transports.connect(alice.signalTransport, bob.signalTransport);
+      const aliceStates: string[] = [];
+      alice.onCallUpdate((call) => aliceStates.push(call.state));
+      const invite = await alice.invite();
+      await jest.advanceTimersByTimeAsync(55_000);
+      await bob.accept(invite.callId);
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(Date.now()).toBeGreaterThan(invite.expiresAt);
+      for (const composition of [alice, bob]) {
+        expect(await composition.service.get(invite.callId)).toMatchObject({ state: 'accepted' });
+        await composition.service.event(invite.callId, 'connect');
+      }
+      await jest.advanceTimersByTimeAsync(CALL_SETUP_AFTER_ACCEPT_MS);
+      expect(await alice.service.get(invite.callId)).toMatchObject({ state: 'expired' });
+      expect(aliceStates).toContain('expired');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps established v2 calls active after the invite deadline while requiring fresh reconnect signals', async () => {

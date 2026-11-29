@@ -128,6 +128,7 @@ export const createAuthenticatedCallComposition = (input: AuthenticatedCallCompo
   };
   const notify = (session: CallSession): void => {
     if (!['inviting', 'ringing', 'accepted', 'connecting'].includes(session.state)) clearExpiry(session.callId);
+    else if (session.state === 'accepted') scheduleExpiry(session);
     if (['ended', 'rejected', 'cancelled', 'expired', 'failed'].includes(session.state) && activeCallId === session.callId) activeCallId = undefined;
     if (coolTimer) clearTimeout(coolTimer);
     // Not at once: the end signal that follows this notification still needs a ready proof.

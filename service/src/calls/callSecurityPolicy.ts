@@ -2,6 +2,8 @@ export type CallSecurityPolicy = { invitationLifetimeMs: number; heartbeatTimeou
 export const DEFAULT_CALL_SECURITY_POLICY: Readonly<CallSecurityPolicy> = Object.freeze({ invitationLifetimeMs: 60_000, heartbeatTimeoutMs: 30_000, maxParticipants: 2, maxSequenceGap: 1 });
 /** Maximum lifetime of an individual authenticated signaling message. */
 export const CALL_SIGNAL_LIFETIME_MS = 60_000;
+/** The invite bounds only ringing. Once answered, setup gets its own window: a woken phone answers late in the ring. */
+export const CALL_SETUP_AFTER_ACCEPT_MS = 30_000;
 /** Negotiated room capability for live encrypted call signaling over Mux. */
 export const ROOM_CALL_SIGNAL_V2_FEATURE = 'room-call-signal-v2';
 export const validateCallPolicy = (policy: CallSecurityPolicy): void => {

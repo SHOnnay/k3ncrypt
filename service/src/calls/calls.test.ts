@@ -1,5 +1,6 @@
 import { initialCallPermissions, transitionPermission } from './permissions';
 import { transitionCall } from './stateMachine';
+import { CALL_SETUP_AFTER_ACCEPT_MS } from './callSecurityPolicy';
 import type { CallSession } from './contracts';
 import { CallAuthorization } from './authorization';
 import { CallService } from './service';
@@ -14,6 +15,15 @@ describe('call foundation state and permissions', () => {
     const established = { ...session('connected'), updatedAt: 59_000 };
     expect(transitionCall(established, 'end', 120_000).state).toBe('ended');
     expect(transitionCall(established, 'heartbeat', 120_000).state).toBe('connected');
+  });
+  it('gives a call answered late in the ring its own setup window, still bounded', () => {
+    // 2026-11-27: a woken phone answered ~45 s into the 60 s invite; setup then ran past the invite deadline.
+    const accepted = transitionCall(session('ringing'), 'accept', 59_000);
+    expect(accepted.expiresAt).toBe(59_000 + CALL_SETUP_AFTER_ACCEPT_MS);
+    const connecting = transitionCall(accepted, 'connect', 61_000);
+    expect(transitionCall(connecting, 'connected', 70_000).state).toBe('connected');
+    expect(() => transitionCall(connecting, 'connected', 59_000 + CALL_SETUP_AFTER_ACCEPT_MS)).toThrow('expired');
+    expect(transitionCall(connecting, 'expire', 59_000 + CALL_SETUP_AFTER_ACCEPT_MS).state).toBe('expired');
   });
   it('tracks permission lifecycle without requesting on initialization', () => { let p = initialCallPermissions(); expect(p).toEqual({ microphone: 'unknown', camera: 'unknown' }); p = transitionPermission(p, 'microphone', 'requested'); p = transitionPermission(p, 'microphone', 'granted'); p = transitionPermission(p, 'microphone', 'active'); p = transitionPermission(p, 'microphone', 'released'); expect(p.microphone).toBe('released'); expect(() => transitionPermission(p, 'camera', 'active')).toThrow(); });
   it('authorizes a call, persists it, and rejects identity changes', async () => {

@@ -1,5 +1,5 @@
 import type { CallEvent, CallSession, CallState } from './contracts';
-import { DEFAULT_CALL_SECURITY_POLICY, type CallSecurityPolicy } from './callSecurityPolicy';
+import { CALL_SETUP_AFTER_ACCEPT_MS, DEFAULT_CALL_SECURITY_POLICY, type CallSecurityPolicy } from './callSecurityPolicy';
 const transitions: Record<CallState, Partial<Record<CallEvent, CallState>>> = {
   idle: { invite: 'inviting' }, inviting: { invite: 'ringing', accept: 'accepted', reject: 'rejected', cancel: 'cancelled', expire: 'expired', fail: 'failed' }, ringing: { accept: 'accepted', reject: 'rejected', cancel: 'cancelled', expire: 'expired', fail: 'failed' }, accepted: { connect: 'connecting', cancel: 'cancelled', expire: 'expired', fail: 'failed' }, connecting: { connected: 'connected', cancel: 'cancelled', expire: 'expired', fail: 'failed' }, connected: { heartbeat: 'connected', reconnect: 'reconnecting', end: 'ended', fail: 'failed' }, reconnecting: { connect: 'connecting', end: 'ended', fail: 'failed' }, ended: {}, rejected: {}, cancelled: {}, expired: {}, failed: {},
 };
@@ -12,5 +12,6 @@ export const transitionCall = (session: CallSession, event: CallEvent, now = Dat
   if (terminal(session.state)) throw new Error(`Invalid call transition: ${session.state} -> ${event}.`);
   const next = transitions[session.state][event];
   if (!next) throw new Error(`Invalid call transition: ${session.state} -> ${event}.`);
-  return { ...session, state: next, updatedAt: now };
+  const expiresAt = event === 'accept' ? Math.max(session.expiresAt, now + CALL_SETUP_AFTER_ACCEPT_MS) : session.expiresAt;
+  return { ...session, state: next, updatedAt: now, expiresAt };
 };
