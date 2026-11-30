@@ -63,7 +63,7 @@ Release order: relay + (a) and (c) first (reader-first), then (b) one release la
 ## E4: UI U2: WhatsApp-level friendliness (6–8 days)
 | ID | Story | Acceptance | Evidence | Status |
 |---|---|---|---|---|
-| K3-401 | U2 design proposal (HTML, Slate Trust style) | chat, contacts, settings, calls, onboarding; motion timings; owner picks | owner pick | To do |
+| K3-401 | U2 design proposal (HTML, Slate Trust style) | chat, contacts, settings, calls, onboarding; motion timings; owner picks | owner pick | **Awaiting owner picks**: `Desktop/K3NCRYPT-U2-design-proposal.html` (6 areas, 2–3 options each; recommended 1A 2B 3A 4A 5B 6A). |
 | K3-402 | Chat screen: bubbles, date separators, ticks, attachments, empty states | matches the pick; <5% jank | [physical device] | To do |
 | K3-403 | Contacts: A–Z, search, invite, checked badge, local photos | — | [physical device] | To do |
 | K3-404 | Settings: profile card, icons, every real setting | no dead rows | [physical device] | To do |

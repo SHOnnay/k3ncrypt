@@ -1,16 +1,16 @@
 # K3NCRYPT handoff — 2026-11-30
 
-**Start here (10 lines)**
+**Start here (10 lines, updated 2026-11-30 late)**
 1. Product: private 1:1 E2EE messages and calls for family. Android is primary (private repo `android/n1`), web plus relay are second (public repo, release line `beta-now`).
-2. Production runs `2b3941d` (B7) on Render Free in Singapore, with the database on Atlas Singapore (since 2026-11-30; Mumbai kept as rollback). The owner's phone runs A7.7 (`0.1.0-beta.37-a7.7`).
-3. A7.3+: app lock is off by default. The vault opens only on an unlocked phone. The chat list draws in about 0.7–1.0 s.
-4. Calls (2026-11-29): **6/6 answered calls connected on the same Wi-Fi** [physical device] [production], 10–21 s from Answer. Mobile data is untested, and the target of under 5 s is not met.
-5. Fixed and live: setup after a late Answer has its own 30 s (B5/A7.4); a second call is answered busy; an undecryptable stored message is quarantined as a visible marker instead of blocking the chat (B6/A7.5, confirmed on the phone).
-6. Database round trip ~2 ms (was ~60 ms in Mumbai); relay checks run together (1 round trip per call signal). Unlock to connected: 2.1 s (was 4.7 s). Delivered still showed after 7–10 s on A7.6 (full history reload, fixed in A7.7, not re-measured).
-7. The connection helper (Cloudflare STUN) is on by default. The TURN fallback is built but off until the owner adds `K3NCRYPT_TURN_KEY_ID` and `K3NCRYPT_TURN_API_TOKEN` in Render.
-8. Keep-alive: the uptime workflow ran only 4 times in 24 h (GitHub drops scheduled runs); the owner's UptimeRobot every 5 min keeps the relay awake.
-9. Next: re-measure messages and 5 calls on A7.7, the phone→web 3.3 s, the composer before join, TURN and mobile data, vault safety net, lock-mode switch test, chat-screen split, backup v1, U2.
-10. Never press "They match", never touch real contacts, no money changes, no domain change. The public Android beta (v0.1.0-beta.37) was approved by the owner on 2026-11-30. Only the owner pushes, after the pre-push word check.
+2. Production runs B10 (`198c1e2`, relay self keep-alive every 10 min ±60 s; rollback `02211f4`) on Render Free Singapore, database Atlas Singapore. The GitHub "Uptime check" Action is disabled; logs since B10 show no cold start, only the B10 deploy start at 12:13Z.
+3. The owner's phone runs **A7.8 RC2** (`0.1.0-beta.38-a7.8`, sha `81574a59…f796`, Desktop `K3NCRYPT-A7.8-rc2.apk`; RC1 plus the K3-205 step 1). Not released; v0.1.0-beta.37 is the public beta.
+4. Measured on A7.8 [physical device] [production]: calls 5/5 connected, 3–4 s; phone→Delivered median 0.93 s; web→phone median 1.50 s; unlock→connected 1.42–1.66 s; K3-202 queued send works; K3-301 and K3-302 pass on the test-ID build.
+5. K3-205 is open: 13.4% janky frames (was 18.5%), but 35 frames >32 ms (was 9). Next: a Perfetto trace of an open.
+6. K3-307 relay step is built (`e5d4247`, reader-first, unreleased). The client parts and K3-303/304 backup are **for the owner on Opus high**; not started.
+7. K3-401 U2 proposal: `Desktop/K3NCRYPT-U2-design-proposal.html`, waiting for the owner's picks (recommended 1A 2B 3A 4A 5B 6A).
+8. The call-wake gate flake is fixed (`05d0854`: the unlock is awaited apart from the ring; 3/3 passes).
+9. Unpushed: web `7e61ed3`, `05d0854`, `5af7cc1` and the docs commit after it; Android `2608cbb`, `b02a6c3`, `d3b9709`, `29215ff`, `e75ec1c`.
+10. Never press "They match", never touch real contacts, no money changes, no domain change, no APK publishing. Only the owner pushes, after the pre-push word check.
 
 ---
 
