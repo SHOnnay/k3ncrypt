@@ -16,6 +16,7 @@ import { RateLimiter } from './rateLimiter';
 import { storeRoomEnvelope } from './roomEnvelopeStore';
 import { observeMailboxHead } from './mailboxHeadDiagnostics';
 import { CALL_RELAY_TTL_SECONDS, mintCallRelayCredentials } from './callRelayCredentials';
+import { sessionRepairLimiter } from './sessionRepair';
 
 import { muxRelayEnabled } from '../security/muxFeatureGate';
 export { muxRelayEnabled } from '../security/muxFeatureGate';
@@ -236,6 +237,25 @@ export const notifyRoomSender = async (roomId: string, address: string, id: stri
 };
 
 /** Existing encrypted signaling: wrappers change, opaque envelopes do not. */
+/**
+ * K3-307: tells the other participant of a room that the sender asks for a fresh session. Content-free; nothing is
+ * stored; false when the recipient is not connected (the sender asks again after its next undecryptable message).
+ */
+export const forwardSessionRepair = async (roomId: string, sender: string, recipient: string | undefined, io: MuxServer): Promise<boolean> => {
+  if (!recipient) return false;
+  const targetMux = muxRoomOwner(roomId, recipient);
+  if (targetMux) {
+    const subscription = await currentSubscription(targetMux, roomId);
+    if (!subscription || subscription.peerRoutingAddress !== sender || !locallyOwnsSubscription(targetMux, subscription)) return false;
+    targetMux.emit('mux-session-repair-requested', { version: MUX_PROTOCOL_VERSION, roomId, connectionGeneration: subscription.connectionGeneration, subscriptionNonce: subscription.nonce });
+    return true;
+  }
+  const legacy = legacyRoomOwner(roomId, recipient, io);
+  if (!legacy || !await activeBoundDevice(legacy) || legacyRoomOwner(roomId, recipient, io) !== legacy) return false;
+  legacy.emit('session-repair-requested', {});
+  return true;
+};
+
 export const routeRoomSignal = async (source: CustomSocket, roomId: string, sender: string, recipient: string, envelope: WireEnvelope, io: MuxServer): Promise<boolean> => {
   const targetMux = muxRoomOwner(roomId, recipient);
   const target = targetMux ?? legacyRoomOwner(roomId, recipient, io);
@@ -774,6 +794,23 @@ export const registerMultiplexedRelay = (socket: CustomSocket, io: MuxServer): v
     if (iceServers.length) countEvent('call_relay_credentials_issued');
     ack({ version: MUX_PROTOCOL_VERSION, status: 'ok', roomId: subscription.roomId, iceServers, ttlSeconds: CALL_RELAY_TTL_SECONDS });
   }, ack, 'Multiplexed call relay rejected.'));
+
+  // K3-307: content-free session repair request for a subscribed room; same proof and subscription checks.
+  onSafe(socket, 'mux-session-repair-request', (payload: unknown, ack: Ack) => enqueue(socket, async () => {
+    const body = payload as Record<string, unknown> | null;
+    const roomId = body?.roomId;
+    const subscription = typeof roomId === 'string' ? await currentSubscription(socket, roomId) : undefined;
+    const reject = (): void => ack({ error: 'Multiplexed session repair rejected.' });
+    if (!muxRelayEnabled() || !body || typeof body !== 'object' || Array.isArray(body) ||
+        !exactKeys(body, ['deviceAuthorizationProof', 'proofNonce', 'proofOperation', 'roomId', 'version']) || body.version !== MUX_PROTOCOL_VERSION ||
+        body.proofOperation !== 'relay:signal' || !subscription || !socket.muxConnectionGeneration) { reject(); return; }
+    const resource: DeviceResourceContext = { conversationId: subscription.roomId, routingAddress: subscription.routingAddress,
+      peerRoutingAddress: subscription.peerRoutingAddress, connectionGeneration: subscription.connectionGeneration };
+    if (!await verifyMuxCarrier(socket, body as unknown as ProofCarrier, 'relay:signal', resource, false) || !await currentSubscription(socket, subscription.roomId)) { reject(); return; }
+    if (!sessionRepairLimiter.allow(subscription.roomId, subscription.routingAddress)) { ack({ error: 'Rate limit exceeded.' }); return; }
+    const forwarded = await forwardSessionRepair(subscription.roomId, subscription.routingAddress, subscription.peerRoutingAddress, io);
+    ack({ version: MUX_PROTOCOL_VERSION, status: 'ok', roomId: subscription.roomId, forwarded });
+  }, ack, 'Multiplexed session repair rejected.'));
 
   onSafe(socket, 'mux-mailbox-replay', (payload: unknown, ack: Ack) => enqueue(socket, async () => {
     const body = payload as Record<string, unknown> | null;

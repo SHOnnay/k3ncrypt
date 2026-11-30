@@ -14,11 +14,12 @@ import db, { type OfflineRejectionReason } from '../db';
 import { authorizeCurrentRouting, bindVerifiedRouting, durableRoutingEnabled, routingState, routingStateBindsDevice } from '../security/routingOwnership';
 import { durableDeviceTrustAuthority } from '../security/durableDeviceTrust';
 import type { DeviceAuthorizationProof, DeviceOperation } from '../security/deviceTrust';
-import { routeRoomSignal, notifyRoomPeerFeatures, registerLegacyMailboxWakeup, wakeRoomMailbox, notifyRoomSender, muxPeerForLegacy, legacyRoomOwner, muxRoomOwner, releaseMuxRoomOwner, sameDeviceOwner, muxRelayEnabled, muxWouldExceedChannelCapacity, registerMultiplexedRelay, boundDeviceAuthorization, withRoomOwnershipLock, invalidateMuxDeviceSocket } from './multiplexed';
+import { forwardSessionRepair, routeRoomSignal, notifyRoomPeerFeatures, registerLegacyMailboxWakeup, wakeRoomMailbox, notifyRoomSender, muxPeerForLegacy, legacyRoomOwner, muxRoomOwner, releaseMuxRoomOwner, sameDeviceOwner, muxRelayEnabled, muxWouldExceedChannelCapacity, registerMultiplexedRelay, boundDeviceAuthorization, withRoomOwnershipLock, invalidateMuxDeviceSocket } from './multiplexed';
 
 import { roomEnvelopeDedupeKey, storeRoomEnvelope } from './roomEnvelopeStore';
 import { observeMailboxHead } from './mailboxHeadDiagnostics';
 import { CALL_RELAY_TTL_SECONDS, mintCallRelayCredentials } from './callRelayCredentials';
+import { sessionRepairLimiter } from './sessionRepair';
 
 const clients = getClientInstance();
 const socketIsDisconnected = (socket: CustomSocket): boolean => socket.connected === false;
@@ -594,6 +595,19 @@ const connectionListener = (socket: CustomSocket, io) => {
     const iceServers = await mintCallRelayCredentials();
     if (iceServers.length) countEvent('call_relay_credentials_issued');
     ack({ status: 'ok', iceServers, ttlSeconds: CALL_RELAY_TTL_SECONDS });
+  });
+
+  // K3-307: content-free "please start a fresh session" to the other participant of this room, if connected.
+  onSafe(socket, 'session-repair-request', async (payload: Record<string, unknown>, ack: Ack) => {
+    if (!controlEventLimiter.consume(socket.id)) { ack({ error: 'Rate limit exceeded.' }); return; }
+    if (!socket.userID || !socket.channelID || !payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        !exactKeys(payload, ['version', 'deviceAuthorizationProof', 'proofNonce', 'proofOperation']) || payload.version !== 1 ||
+        payload.proofOperation !== 'relay:signal' || !validCarrier(payload) ||
+        (payload as unknown as ProofCarrier).deviceAuthorizationProof.resource?.conversationId !== socket.channelID) { ack({ error: 'Session repair rejected.' }); return; }
+    if (!currentLegacyOwner(socket) || !await verifyCarrier(socket, payload as unknown as ProofCarrier, 'relay:signal') || !currentLegacyOwner(socket)) { ack({ error: 'Device authorization rejected.' }); return; }
+    if (!sessionRepairLimiter.allow(socket.channelID, socket.userID)) { ack({ error: 'Rate limit exceeded.' }); return; }
+    const recipient = clients.getReceiverIDBySenderID(socket.userID, socket.channelID) ?? muxPeerForLegacy(socket.channelID, socket.userID)?.muxSubscriptions?.get(socket.channelID)?.routingAddress;
+    ack({ status: 'ok', forwarded: await forwardSessionRepair(socket.channelID, socket.userID, recipient, io) });
   });
 
   onSafe(socket, 'recipient-rejected', async (payload: { id?: unknown; roomId?: unknown; claimId?: unknown; reasonClass?: unknown }, ack: Ack) => {
