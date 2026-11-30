@@ -22,6 +22,16 @@ Source: `Desktop/K3NCRYPT-U2-v2-proposal.html` plus the owner's reply. This file
 | Themes | Light, Dark, Bugged | Bugged later (after the main U2); BG palette choice deferred until then |
 | Language | — | **Bengali is not the default**: follow the phone's language, English otherwise |
 
+## Bugged theme (approved 2026-11-30; build after the main U2)
+- Source: `Downloads/K3NCRYPT Bugged theme.html` (owner's approved design). Copy it into `docs/design/reference/` when the build starts.
+- Build from its screens:
+  - palette;
+  - fonts: Martian Mono + Spline Sans Mono (bundle as variable fonts);
+  - a boot log driven by the real vault-load stages, never fake delays;
+  - cursor and accent options;
+  - dot-matrix wallpaper.
+- Use the real Mark in motion (`K3ncryptMarkLoader`) where the design shows a dot stand-in.
+
 ## Avatar round 2 (to design and show before building avatars)
 Ideas to try: brand-gradient tile clipped by a Mark arc; initials in Fraunces on a deep tonal field with a hairline Mark ring; two-letter monogram with a duotone from the brand palette. Show 3 at real size in the list and the header, light and dark.
 
@@ -42,13 +52,15 @@ Done, compiled, unit tests green [build only], not yet seen on the phone:
   - Mark wallpaper (one cached 120 dp tile);
   - a boot cover from the unlock until the chat list is usable (no list flash, no minimum time, an 8 s safety limit, call wake drawn above it).
 
-Next:
-- call screen: Loudspeaker, route, video, flip; a "Call ended · m:ss" note;
-- Contacts: a + beside the ⋯, A–Z;
-- Calls tab with a Missed filter (K3-405);
-- Settings › Appearance (wallpaper picker);
-- search over contacts and messages;
-- avatar round 2;
-- then web, then the jank re-measure.
+- `d896182`: call screen (Mute, Loudspeaker, a route picker only with a headset or Bluetooth, Camera, Flip, End); a normal end returns to the chat; K3-405 call history in the vault; Calls tab with All / Missed; "Call ended · m:ss" notes in the chat.
+- `99c3bab`: Contacts (+ and ⋯ in the top bar, search, A–Z letters); chat wallpaper picker in Settings › Appearance.
+- `958a92e`: search over names and message text on this phone (expanding bar, highlighted matches, recent searches kept in memory only).
+- Avatar round 2: `Desktop/K3NCRYPT-avatars-round2.html` (AV2-A recommended), waiting for the owner's pick.
+
+Not yet:
+- full Settings redesign (profile card, every row with an icon); only Appearance has been extended so far;
+- calls that rang only as a wake (app closed) are not in the history yet;
+- web U2 (K3-407);
+- Bugged (after U2).
 
 Presence ("Active now") needs a protocol change (E2E to contact only, off unless both enable). It ships reader-first and separately from the visual build.

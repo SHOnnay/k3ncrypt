@@ -11,7 +11,9 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 |---|---|---|---|---|---|---|
 | 1 | K3-205 | Jank opening a chat, next step | Perfetto trace of 3 opens on RC2 (installed), then the step-2 build; `jank-open.sh "K3 Test Caller" 8` + `jank-over32.sh` | % janky, frames >32 ms | adb only | <5% janky, 0 frames >32 ms (RC2: 13.4%, 35) |
 | 2 | Restore fix (`b02a6c3`) | Identity restore after resume | over several hours of normal use: lock the phone, come back, open the app | any "could not be restored" or welcome screen | **owner, passive** | never the welcome screen; at worst "Try again" |
-| 3 | K3-204 | Unlock → connected again | 3 cold starts | ms per run | adb only | ≤1.5 s (A7.8: 1.66 / 1.61 / 1.42 s) |
+| 3 | U2 RC6 | Owner's look-over | fonts, bars, chat list, chat header, mute dialog, wallpaper + picker, Contact info, boot, Contacts, Calls tab, search | one line per item | **owner** | owner OK |
+| 4 | U2 calls | Call screen end-to-end | voice call to the web test peer (adb taps our own Call button only); Loudspeaker on/off; let the web side hang up | returns to the chat with "Call ended · m:ss"; a Calls-tab row | adb + web peer | yes / yes |
+| 5 | K3-205 | Jank on RC6 | `jank-open.sh "K3 Test Caller" 8` + `jank-over32.sh` | % janky, frames >32 ms | adb only, phone idle | <5%, 0 (RC3: 10.5%, 36) |
 
 ## Session 2026-11-30 (evening) results
 - **K3-301:** passed 4/4 runs [physical device, test-ID build].
@@ -23,5 +25,12 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - **Calls:** 5/5 connected; 3.5 / 4 / 3 / 4 / 4 s by the owner's count; web side 2–4 s.
 - **K3-205 step 1 (RC2 installed over A7.8, data kept):** 12.95% / 13.41% janky (was 18.5%); frames >32 ms 29 / 35 (was 9). Not met.
 - **Found and fixed:** after a resume, the identity restore failed once and the welcome screen appeared; nothing was lost, and a restart restored. Now retried, and "Create account" is never offered after a restore failure.
+
+## Session 2026-11-30 (late) results
+- **RC3 boot after unlock:** icon, then Mark in motion, then the chat list; no list frame before the Mark (14 frames) [physical device].
+- **Insets:** chat, Contact info, Contacts, Calls and Settings headers all sit below the status bar; Contact info is fixed [physical device].
+- **Jank on RC3:** 10.53% janky (was 18.5% at baseline, 13.4% on RC2); 36 frames >32 ms; still not met [physical device].
+- **K3-204 unlock → connected:** 1.52 / 1.48 / 1.42 s, so 2 of 3 runs meet ≤1.5 s [physical device] [production].
+- **RC4 call:** connected; Mute, Loudspeaker and End shown; no route picker without a headset (correct) [physical device] [production]. The return to the chat was not seen, because the owner was using the phone.
 
 **Current size:** 3 items; 1 needs the owner passively (normal use).
