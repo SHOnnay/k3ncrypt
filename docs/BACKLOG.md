@@ -27,8 +27,8 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 | K3-101 | Release B8 (version endpoint + web resend cap) | gate green, health/ready 200, rollback named | [production] | **Done** [two-browser E2E] [production]: live on `660896d`, gate green on `ee801fa`, rollback `2b3941d`, `/api/version` serves A7.7 |
 | K3-102 | Public pre-release v0.1.0-beta.37 | APK + SHA-256 match the build; notes list the limits | [production] | **Done** [production]: published, downloaded asset hashes to `77afdeec…7348` |
 | K3-103 | Landing download | button, version and SHA-256 live; install guide works on a fresh phone | [production] [physical device] | Page **done** [production] (`d22283b`); fresh-phone install **awaiting a second phone** (the owner's phone has real data and is not wiped) |
-| K3-104 | Re-measure message timing on A7.7 | 5 each way, median and worst | [physical device] [production] | **Built, awaiting phone** (adb-only); web→phone needs K3-206 first |
-| K3-105 | 5-call test, same Wi-Fi | 5/5 connect, Answer→Connected reported | [physical device] | **Built, awaiting phone** (owner taps Answer) |
+| K3-104 | Re-measure message timing on A7.7 | 5 each way, median and worst | [physical device] [production] | **Partly done** [physical device] [production] 2026-11-30: web→phone 5 messages median 1.62 s, worst 1.74 s (in-browser timer). Phone→web: web received ≤3.0 s after the tap command; exact timing needs a receipt log line (my tap and screen reads add up to ~2.5 s). |
+| K3-105 | 5-call test, same Wi-Fi | 5/5 connect, Answer→Connected reported | [physical device] | **Done** [physical device] [production] 2026-11-30 on B9: 5/5 connected, 3 s each from Answer (owner count); web accept→Connected 2–3 s. |
 | K3-106 | TURN + calls off the home network | relay mints credentials; ≥3/3 calls connect from another network | [physical device] [production] | **Blocked on owner:** two Cloudflare values in Render; owner has no mobile data, so "other network" = another Wi-Fi |
 
 ## E2: Speed: feels instant (4–5 days)
@@ -36,16 +36,16 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 |---|---|---|---|---|
 | K3-201 | Message send path (3.3 s tap → web received) | send→received under 1 s with both online; stage timings logged | [physical device] [production] | To do |
 | K3-202 | Composer usable before the room is joined | type and send at once; "Sending…" flushes on join; no lost or duplicated message | [unit test] [physical device] | To do |
-| K3-203 | Call connect under 5 s | web prepares media and the offer while ringing; 5/5 under 5 s same Wi-Fi | [physical device] | **Built, awaiting phone** [unit test]: the web caller prepares media, the connection and TURN while inviting; the offer still waits for the accept. One round trip per signal is live in B7. Measured by queue item 3. |
-| K3-204 | Unlock→connected under 1.5 s | parallel joins and proof prefetch; measured (2.1 s now, was 4.7 s) | [physical device] | To do |
+| K3-203 | Call connect under 5 s | web prepares media and the offer while ringing; 5/5 under 5 s same Wi-Fi | [physical device] | **Done** [unit test] [physical device] [production]: released in B9 (`02211f4`); 5/5 calls connected about 3 s from Answer. |
+| K3-204 | Unlock→connected under 1.5 s | parallel joins and proof prefetch; measured (2.1 s now, was 4.7 s) | [physical device] | In progress: 1.85 / 1.99 / 2.97 s on A7.7 [physical device] [production]; target 1.5 s. |
 | K3-205 | Chat-screen split (2,500-line screen) | no frame over 32 ms opening a chat; <5% janky frames | [physical device] | To do |
 | K3-206 | Web loading bug ("Needs attention" after reload, chat won't open) | reload opens the chat directly; E2E test | [two-browser E2E] | **Done** [unit test] [two-browser E2E] (`e0911e5`; new spec red before the fix, green after; added to the gate). Not yet released. |
-| K3-207 | Delivered receipt without a full history reload (A7.7) | Delivered within 1 s of the web accepting | [physical device] | **Built, awaiting phone** |
+| K3-207 | Delivered receipt without a full history reload (A7.7) | Delivered within 1 s of the web accepting | [physical device] | **Partly done** [physical device] [production]: Delivered ≤4.4 s after the web accepted (was about 7 s), including up to ~2.5 s of tooling delay. Exact timing needs a receipt log line. |
 
 ## E3: Safety: never lose data (5–6 days, Opus)
 | ID | Story | Acceptance | Evidence | Status |
 |---|---|---|---|---|
-| K3-301 | Vault safety net before any migration | encrypted snapshot, verified readable, kept until a later launch confirms; restore path tested | [unit test] [physical device] | **Built, awaiting phone** [unit test] (Android `615e71a`): every record is copied unchanged before a switch, the copy is verified (count, and every row opens with the current key), it is deleted only when the old key is retired, and `restoreSnapshot()` puts it back. The device test runs only in a separate test-ID build (queue item 5). |
+| K3-301 | Vault safety net before any migration | encrypted snapshot, verified readable, kept until a later launch confirms; restore path tested | [unit test] [physical device] | **Built, blocked on a decision**: the build's guard refuses device instrumentation except on a disposable emulator, which doesn't run on this PC. Option: allow a separate test-ID build on the phone. Earlier note: [unit test] (Android `615e71a`): every record is copied unchanged before a switch, the copy is verified (count, and every row opens with the current key), it is deleted only when the old key is retired, and `restoreSnapshot()` puts it back. The device test runs only in a separate test-ID build (queue item 5). |
 | K3-302 | Lock-mode switch on a separate test-ID build | switch with writes in flight loses nothing (both directions) | [physical device] | To do (needs a test-ID build; enabling app lock needs the owner's fingerprint) |
 | K3-303 | Backup v1: 24-word recovery key, identity kit, encrypted history export | spec + fixtures shared web/Kotlin, then build | [unit test] | To do |
 | K3-304 | Restore flow | restore on a wiped (test) phone; contacts stay checked; sessions fresh | [physical device] | To do (needs a second phone or the test-ID build) |

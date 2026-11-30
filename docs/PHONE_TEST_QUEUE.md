@@ -9,10 +9,14 @@ Never: press "They match", touch real chats, or tap Answer by adb.
 
 | # | Story | Check | Steps | Record | Hands? |
 |---|---|---|---|---|---|
-| 1 | K3-207, K3-104 | Delivered receipt and message timing on A7.7, phone→web | Web test account held open; adb types and sends 5 messages in the test chat | ms from Send until Delivered, median and worst | adb only (phone unlocked) |
-| 2 | K3-204 | Unlock→connected on A7.7 | Force-stop, launch, read `RELAY_CONNECTION`; 3 runs | ms per run | adb only (phone unlocked) |
-| 3 | K3-105 | 5 answered calls, same Wi-Fi, app open | Web test account calls 5 times | connected yes/no, seconds Answer→Connected (owner count + phone log) | **owner taps Answer** |
-| 4 | K3-104 | Message timing web→phone | web `sendmany 5` (K3-206 fixed, needs its release) | ms per message | adb only |
-| 5 | K3-301 | Vault safety copy on a real Keystore | Build and install the debug test-ID build (`-Pk3ncryptDebugIdSuffix=.vaulttest`), run `VaultSnapshotDeviceTest` with `-e vault_snapshot true`, uninstall the test build afterwards. Never against `com.k3ncrypt.app`. | pass/fail | adb only |
+| 1 | K3-207, K3-201 | Exact phone→web message timing | Build with a receipt log line; tap Send by coordinates; read send/receipt times from the log | ms tap→web received, web accepted→Delivered | adb only |
+| 2 | K3-204 | Unlock→connected after parallel joins | 3 cold starts | ms per run | adb only |
+| 3 | K3-301 | Vault safety copy on a real Keystore | Separate test-ID build only, never `com.k3ncrypt.app`. Blocked: the build guard allows device instrumentation only on a disposable emulator (owner decision). | pass/fail | adb only |
 
-**Current size:** 5 items, about 25 minutes; 1 needs the owner's hands (about 5 minutes).
+## Session 2026-11-30 results
+- **5 calls, same Wi-Fi, B9:** 5/5 connected, 3 s each from Answer [physical device] [production].
+- **Web→phone messages:** median 1.62 s, worst 1.74 s.
+- **Unlock→connected:** 1.85 / 1.99 / 2.97 s.
+- **Phone→web:** web received ≤3.0 s after the tap command; Delivered ≤4.4 s after the web accepted. Both include tooling delay.
+
+**Current size:** 3 items, about 10 minutes; none need the owner's hands.
