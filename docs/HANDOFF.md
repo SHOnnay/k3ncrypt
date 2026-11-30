@@ -9,7 +9,7 @@
 6. K3-307 relay step is built (`e5d4247`, reader-first, unreleased). The client parts and K3-303/304 backup are **for the owner on Opus high**; not started.
 7. K3-401 U2 proposal: `Desktop/K3NCRYPT-U2-design-proposal.html`, waiting for the owner's picks (recommended 1A 2B 3A 4A 5B 6A).
 8. The call-wake gate flake is fixed (`05d0854`: the unlock is awaited apart from the ring; 3/3 passes).
-9. Unpushed: web `7e61ed3`, `05d0854`, `5af7cc1` and the docs commit after it; Android `2608cbb`, `b02a6c3`, `d3b9709`, `29215ff`, `e75ec1c`.
+9. Unpushed: web `7e61ed3`, `05d0854`, `5af7cc1` and the docs commit after it; Android `2608cbb`, `b02a6c3`, `e75ec1c`.
 10. Never press "They match", never touch real contacts, no money changes, no domain change, no APK publishing. Only the owner pushes, after the pre-push word check.
 
 ---
