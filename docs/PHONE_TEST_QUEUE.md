@@ -9,7 +9,7 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 
 | # | Story | Check | Steps | Record | Hands? | When | Pass |
 |---|---|---|---|---|---|---|---|
-| 1 | Build | Install the latest build over the app (data kept) | `rc-install.ps1 U2-rc7` | sha, "Success" | adb | first, before every other item | opens with chats intact |
+| 1 | Build | Install the latest build over the app (data kept) | local RC install script, name U2-rc7 | sha, "Success" | adb | first, before every other item | opens with chats intact |
 | 2 | K3-205 | Chat-open jank on step 2 (`b9b4e41`) | phone idle and plugged; `jank-open.sh "K3 Test Caller" 8` then `jank-over32.sh`; twice (second is warm) | % janky, frames >32 ms, 99th | adb only | after 1 | <5% janky and 0 frames >32 ms (RC3: 10.5%, 36). If not met: Perfetto trace of 3 opens, attach |
 | 3 | U2 | Owner look-over, Light and Dark | fonts; bars; chat list; avatars AV2-A (both themes); logo = avatar size; chat header; mute dialog; wallpaper + picker; Contact info; boot; Contacts (+ and ⋯, A–Z, search); Calls tab (All / Missed); Settings (profile card, tiles, switches, each page opens); search (names + messages, highlight, recent, empty) | one line per item | **owner** | after 1 | owner OK per item |
 | 4 | Bugged | Owner look-over | Settings › Appearance › Bugged; then boot after unlock (log lines are real: fingerprint, keystore, vault ms, chats, relay); chats; a chat; a call; cursor block/line/underscore; accents Cobalt/Amber/Cyan; boot log and dot matrix switches; back to Light and Dark (must look exactly as before) | one line per item | **owner** | after 3 | owner OK |
