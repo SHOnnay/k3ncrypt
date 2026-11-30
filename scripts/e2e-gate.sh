@@ -8,7 +8,7 @@ set -u
 cd "$(dirname "$0")/.."
 PASSES="${1:-1}"
 SPECS="golden-path modern-conversation check-contact file-trust-gate conversation-archive pending-invitation-ui unlock-progress
-remove-contact unread-persistence first-call call-usability call-after-switch call-history call-wake"
+remove-contact unread-persistence first-call call-usability call-after-switch call-history call-wake reload-stale-tab-lease"
 MUX_SPECS="remove-contact call-wake call-usability conversation-persistence-mux"
 export PLAYWRIGHT_MONGO_URI="${PLAYWRIGHT_MONGO_URI:-mongodb://127.0.0.1:27117/?directConnection=true}"
 export PLAYWRIGHT_DURABLE_ROUTING=true

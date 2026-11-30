@@ -39,7 +39,7 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 | K3-203 | Call connect under 5 s | web prepares media and the offer while ringing; 5/5 under 5 s same Wi-Fi | [physical device] | To do (one round trip per signal already live in B7) |
 | K3-204 | Unlock→connected under 1.5 s | parallel joins and proof prefetch; measured (2.1 s now, was 4.7 s) | [physical device] | To do |
 | K3-205 | Chat-screen split (2,500-line screen) | no frame over 32 ms opening a chat; <5% janky frames | [physical device] | To do |
-| K3-206 | Web loading bug ("Needs attention" after reload, chat won't open) | reload opens the chat directly; E2E test | [two-browser E2E] | To do (also blocks the web→phone timing harness) |
+| K3-206 | Web loading bug ("Needs attention" after reload, chat won't open) | reload opens the chat directly; E2E test | [two-browser E2E] | **Done** [unit test] [two-browser E2E] (`e0911e5`; new spec red before the fix, green after; added to the gate). Not yet released. |
 | K3-207 | Delivered receipt without a full history reload (A7.7) | Delivered within 1 s of the web accepting | [physical device] | **Built, awaiting phone** |
 
 ## E3: Safety: never lose data (5–6 days, Opus)
