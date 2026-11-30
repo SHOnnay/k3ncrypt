@@ -50,7 +50,7 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 | K3-303 | Backup v1: 24-word recovery key, identity kit, encrypted history export | spec + fixtures shared web/Kotlin, then build | [unit test] | To do |
 | K3-304 | Restore flow | restore on a wiped (test) phone; contacts stay checked; sessions fresh | [physical device] | To do (needs a second phone or the test-ID build) |
 | K3-305 | Lost-phone drill and docs | drill passes; plain-language "what is never recoverable" | [physical device] | To do |
-| K3-306 | Why 2 stored messages never decrypted (quarantined 2026-11-29) | root cause found or ruled out from code and logs; regression test | [unit test] | To do (the ciphertexts are gone: permanently rejected, so analysis only) |
+| K3-306 | Why 2 stored messages never decrypted (quarantined 2026-11-29) | root cause found or ruled out from code and logs; regression test | [unit test] | **Done (likely cause, not provable)** [read code] [unit test]: both failed at decrypt of a normal (type 1) Olm message on the existing session, so not a new session's pre-key message (that would be "session-renewal-not-authorized"). Most likely the sender started a new session whose pre-key message never reached the phone or was refused, so its later normal messages can't open with the phone's older session. Type 1 messages carry no session id, and the ciphertexts are gone, so it can't be proven. Protection: the quarantine and its web/Android tests. Follow-up idea (E5): a "session reset" notice so the sender re-establishes. |
 
 ## E4: UI U2: WhatsApp-level friendliness (6–8 days)
 | ID | Story | Acceptance | Evidence | Status |
