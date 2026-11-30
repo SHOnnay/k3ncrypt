@@ -1,15 +1,15 @@
 # K3NCRYPT handoff — 2026-11-30
 
-**Start here (10 lines, updated 2026-11-30 late)**
+**Start here (10 lines, updated 2026-12-01)**
 1. Product: private 1:1 E2EE messages and calls for family. Android is primary (private repo `android/n1`), web plus relay are second (public repo, release line `beta-now`).
 2. Production runs B10 (`198c1e2`, relay self keep-alive every 10 min ±60 s; rollback `02211f4`) on Render Free Singapore, database Atlas Singapore. The GitHub "Uptime check" Action is disabled; logs since B10 show no cold start, only the B10 deploy start at 12:13Z.
-3. The owner's phone runs **A7.8 RC2** (`0.1.0-beta.38-a7.8`, sha `81574a59…f796`, Desktop `K3NCRYPT-A7.8-rc2.apk`; RC1 plus the K3-205 step 1). Not released; v0.1.0-beta.37 is the public beta.
+3. The owner's phone last ran U2 **RC6** (`958a92e`). Since then (not on the phone): AV2-A avatars, Settings ST-A, K3-205 step 2, the Bugged theme (`2d7b0cf`). Build RC7 with `k3ncrypt-secrets/rc-install.ps1 U2-rc7`. None of this is released; v0.1.0-beta.37 is the public beta.
 4. Measured on A7.8 [physical device] [production]: calls 5/5 connected, 3–4 s; phone→Delivered median 0.93 s; web→phone median 1.50 s; unlock→connected 1.42–1.66 s; K3-202 queued send works; K3-301 and K3-302 pass on the test-ID build.
-5. K3-205 is open: 13.4% janky frames (was 18.5%), but 35 frames >32 ms (was 9). Next: a Perfetto trace of an open.
+5. K3-205: RC3 measured 10.5% janky and 36 frames >32 ms. Step 2 (`b9b4e41`: fade read in the draw phase, list starts at the tail, wallpaper cache) is not measured yet (phone queue #2).
 6. K3-307 relay step is built (`e5d4247`, reader-first, unreleased). The client parts and K3-303/304 backup are **for the owner on Opus high**; not started.
-7. K3-401 U2 proposal: `Desktop/K3NCRYPT-U2-design-proposal.html`, waiting for the owner's picks (recommended 1A 2B 3A 4A 5B 6A).
+7. U2: picks in `docs/design/U2-decisions.md`. Built on Android: type scale, bars, chat list, header, mute dialog, wallpaper, call screen and history, Contacts, Calls tab, search, Settings ST-A, avatars, Bugged. Not built: presence (protocol), web U2 (K3-407), wake-only calls in the history.
 8. The call-wake gate flake is fixed (`05d0854`: the unlock is awaited apart from the ring; 3/3 passes).
-9. Unpushed: web `7e61ed3`, `05d0854`, `5af7cc1` and the docs commit after it; Android `2608cbb`, `b02a6c3`, `e75ec1c`.
+9. Unpushed after the owner's last push: web docs commits; Android `3de328e`, `01043fc`, `b9b4e41`, `2d7b0cf`.
 10. Never press "They match", never touch real contacts, no money changes, no domain change, no APK publishing. Only the owner pushes, after the pre-push word check.
 
 ---

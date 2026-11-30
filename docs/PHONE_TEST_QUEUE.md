@@ -7,13 +7,15 @@ Every check that needs the owner's physical phone, run in one session. Order:
 
 Never: press "They match", touch real chats, tap Answer by adb, or install, run or remove test code in `com.k3ncrypt.app`.
 
-| # | Story | Check | Steps | Record | Hands? | Pass |
-|---|---|---|---|---|---|---|
-| 1 | K3-205 | Jank opening a chat, next step | Perfetto trace of 3 opens on RC2 (installed), then the step-2 build; `jank-open.sh "K3 Test Caller" 8` + `jank-over32.sh` | % janky, frames >32 ms | adb only | <5% janky, 0 frames >32 ms (RC2: 13.4%, 35) |
-| 2 | Restore fix (`b02a6c3`) | Identity restore after resume | over several hours of normal use: lock the phone, come back, open the app | any "could not be restored" or welcome screen | **owner, passive** | never the welcome screen; at worst "Try again" |
-| 3 | U2 RC6 | Owner's look-over | fonts, bars, chat list, chat header, mute dialog, wallpaper + picker, Contact info, boot, Contacts, Calls tab, search | one line per item | **owner** | owner OK |
-| 4 | U2 calls | Call screen end-to-end | voice call to the web test peer (adb taps our own Call button only); Loudspeaker on/off; let the web side hang up | returns to the chat with "Call ended · m:ss"; a Calls-tab row | adb + web peer | yes / yes |
-| 5 | K3-205 | Jank on RC6 | `jank-open.sh "K3 Test Caller" 8` + `jank-over32.sh` | % janky, frames >32 ms | adb only, phone idle | <5%, 0 (RC3: 10.5%, 36) |
+| # | Story | Check | Steps | Record | Hands? | When | Pass |
+|---|---|---|---|---|---|---|---|
+| 1 | Build | Install the latest build over the app (data kept) | `rc-install.ps1 U2-rc7` | sha, "Success" | adb | first, before every other item | opens with chats intact |
+| 2 | K3-205 | Chat-open jank on step 2 (`b9b4e41`) | phone idle and plugged; `jank-open.sh "K3 Test Caller" 8` then `jank-over32.sh`; twice (second is warm) | % janky, frames >32 ms, 99th | adb only | after 1 | <5% janky and 0 frames >32 ms (RC3: 10.5%, 36). If not met: Perfetto trace of 3 opens, attach |
+| 3 | U2 | Owner look-over, Light and Dark | fonts; bars; chat list; avatars AV2-A (both themes); logo = avatar size; chat header; mute dialog; wallpaper + picker; Contact info; boot; Contacts (+ and ⋯, A–Z, search); Calls tab (All / Missed); Settings (profile card, tiles, switches, each page opens); search (names + messages, highlight, recent, empty) | one line per item | **owner** | after 1 | owner OK per item |
+| 4 | Bugged | Owner look-over | Settings › Appearance › Bugged; then boot after unlock (log lines are real: fingerprint, keystore, vault ms, chats, relay); chats; a chat; a call; cursor block/line/underscore; accents Cobalt/Amber/Cyan; boot log and dot matrix switches; back to Light and Dark (must look exactly as before) | one line per item | **owner** | after 3 | owner OK |
+| 5 | U2 calls | Call end-to-end | phone calls the web test peer (`call-ui-check.sh`; adb taps our own Call button only, never Answer); Loudspeaker on/off; web side leaves | back in the chat with "Call ended · m:ss"; a Calls-tab row; Missed filter | adb + web peer | phone idle | yes / yes / yes |
+| 6 | Restore fix (`b02a6c3`) | Identity restore after resume | normal use over several hours: lock the phone, come back, open the app | any "could not be restored" or welcome screen | **owner, passive** | ongoing | never the welcome screen |
+| 7 | K3-204 | Unlock → connected | `connect-timing.sh` ×3 | RELAY_CONNECTION ms | adb only | after 1 | ≤1.5 s (last: 1.52 / 1.48 / 1.42) |
 
 ## Session 2026-11-30 (evening) results
 - **K3-301:** passed 4/4 runs [physical device, test-ID build].
@@ -33,4 +35,4 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - **K3-204 unlock → connected:** 1.52 / 1.48 / 1.42 s, so 2 of 3 runs meet ≤1.5 s [physical device] [production].
 - **RC4 call:** connected; Mute, Loudspeaker and End shown; no route picker without a headset (correct) [physical device] [production]. The return to the chat was not seen, because the owner was using the phone.
 
-**Current size:** 3 items; 1 needs the owner passively (normal use).
+**Current size:** 7 items; 2 need the owner (look-overs), 1 passive. Run in the order of the "When" column.

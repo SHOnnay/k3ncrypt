@@ -38,7 +38,7 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 | K3-202 | Composer usable before the room is joined | type and send at once; "Sending…" flushes on join; no lost or duplicated message | [unit test] [physical device] | **Done** [unit test] [physical device] 2026-11-30: the owner pressed Send within ~1 s of opening; "Sending…" then sent once. |
 | K3-203 | Call connect under 5 s | web prepares media and the offer while ringing; 5/5 under 5 s same Wi-Fi | [physical device] | **Done** [unit test] [physical device] [production]: released in B9 (`02211f4`); 5/5 calls connected about 3 s from Answer. |
 | K3-204 | Unlock→connected under 1.5 s | parallel joins and proof prefetch; measured (2.1 s now, was 4.7 s) | [physical device] | **Done** [physical device] [production]: A7.8 RC 1.66 / 1.61 / 1.42 s unlock→connected (was 4.7 s). |
-| K3-205 | Chat-screen split (2,500-line screen) | no frame over 32 ms opening a chat; <5% janky frames | [physical device] | In progress. Baseline A7.8: 8 opens, 18.5% janky, 9 frames >32 ms. Step 1 (Android `e75ec1c`: no exception per bubble, cached time formatter), RC2 sha `81574a59…f796` [physical device] 2026-11-30: two warm passes of 8 opens: 12.95% / 13.41% janky, but 29 / 35 frames >32 ms (99th 81 / 69 ms; "Slow UI thread" 49 / 53). Janky share down, long frames not; target not met. Next: trace an open (Perfetto) to find the UI-thread work; suspects are the open animation and the whole-screen recomposition in `MainActivity`. |
+| K3-205 | Chat-screen split (2,500-line screen) | no frame over 32 ms opening a chat; <5% janky frames | [physical device] | In progress. Step 1 `e75ec1c`: RC2 13.4%, RC3 10.5% janky, 36 frames >32 ms [physical device]. Step 2 `b9b4e41` (fade in draw phase, list at tail, tile cache) [unit test] [build only], not measured; phone queue #2. |
 | K3-206 | Web loading bug ("Needs attention" after reload, chat won't open) | reload opens the chat directly; E2E test | [two-browser E2E] | **Done** [unit test] [two-browser E2E] (`e0911e5`; new spec red before the fix, green after; added to the gate). Not yet released. |
 | K3-207 | Delivered receipt without a full history reload (A7.7) | Delivered within 1 s of the web accepting | [physical device] | **Done** with K3-201: Delivered is now under 0.2 s after the receipt arrives. |
 
@@ -63,11 +63,11 @@ Release order: relay + (a) and (c) first (reader-first), then (b) one release la
 ## E4: UI U2: WhatsApp-level friendliness (6–8 days)
 | ID | Story | Acceptance | Evidence | Status |
 |---|---|---|---|---|
-| K3-401 | U2 design proposal (HTML, Slate Trust style) | chat, contacts, settings, calls, onboarding; motion timings; owner picks | owner pick | **Awaiting owner picks**: `Desktop/K3NCRYPT-U2-design-proposal.html` (6 areas, 2–3 options each; recommended 1A 2B 3A 4A 5B 6A). |
-| K3-402 | Chat screen: bubbles, date separators, ticks, attachments, empty states | matches the pick; <5% jank | [physical device] | To do |
-| K3-403 | Contacts: A–Z, search, invite, checked badge, local photos | — | [physical device] | To do |
-| K3-404 | Settings: profile card, icons, every real setting | no dead rows | [physical device] | To do |
-| K3-405 | Call history (U1b), vault-only | removing a contact clears its calls; call back only checked contacts | [unit test] [physical device] | To do |
+| K3-401 | U2 design proposal (HTML, Slate Trust style) | chat, contacts, settings, calls, onboarding; motion timings; owner picks | owner pick | **Done**: v2 picks in `docs/design/U2-decisions.md`. |
+| K3-402 | Chat screen: bubbles, date separators, ticks, attachments, empty states | matches the pick; <5% jank | [physical device] | **Built** [unit test] [build only]: type scale, bars, chat list, header, mute dialog, wallpaper, call notes; jank target open (K3-205). |
+| K3-403 | Contacts: A–Z, search, invite, checked badge, local photos | — | [physical device] | **Built** [unit test] [build only]: A–Z, search, + beside ⋯, checked badge, avatars AV2-A; owner look-over queued. |
+| K3-404 | Settings: profile card, icons, every real setting | no dead rows | [physical device] | **Built** [unit test] [build only]: ST-A overview + pages, every existing setting kept. |
+| K3-405 | Call history (U1b), vault-only | removing a contact clears its calls; call back only checked contacts | [unit test] [physical device] | **Built** [unit test] [physical device: call screen only]: vault-only history, cleared with the contact, call back only for checked; Missed filter. Wake-only calls not recorded yet. |
 | K3-406 | Onboarding for family: invite + "They match" explained simply (Bangla/English) | a new user finishes without help | [physical device] | To do |
 | K3-407 | Web equivalents (U1c) | parity with Android for the above | [two-browser E2E] | To do |
 

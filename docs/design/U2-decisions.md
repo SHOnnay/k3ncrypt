@@ -57,10 +57,17 @@ Done, compiled, unit tests green [build only], not yet seen on the phone:
 - `958a92e`: search over names and message text on this phone (expanding bar, highlighted matches, recent searches kept in memory only).
 - Avatar round 2: `Desktop/K3NCRYPT-avatars-round2.html` (AV2-A recommended), waiting for the owner's pick.
 
+- Run of 2026-12-01 (Android, unpushed until the owner pushes):
+  - `3de328e` avatars AV2-A (name hue, Mark tile; same on Light and Dark), logo = chat-list avatar size;
+  - `01043fc` Settings ST-A (profile card, grouped rows with tonal tiles, switches in place, one page per setting keeping every existing control);
+  - `b9b4e41` K3-205 step 2 (chat-open fade read in the draw phase only; list starts at the tail; wallpaper tile cached);
+  - `2d7b0cf` Bugged theme (third theme).
+- Search SR-A was already complete in `958a92e`.
+
 Not yet:
-- full Settings redesign (profile card, every row with an icon); only Appearance has been extended so far;
-- calls that rang only as a wake (app closed) are not in the history yet;
-- web U2 (K3-407);
-- Bugged (after U2).
+- presence ("Active now"): protocol change, ships reader-first on its own;
+- web U2 (K3-407) and web Bugged;
+- wake-only missed calls (app closed) in the call history;
+- onboarding cards (language follows the phone; no Bangla copy yet).
 
 Presence ("Active now") needs a protocol change (E2E to contact only, off unless both enable). It ships reader-first and separately from the visual build.
