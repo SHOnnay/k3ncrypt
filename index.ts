@@ -7,6 +7,7 @@ import { initPrivateNetworkRelay } from './backend/privateNetwork/relay';
 import { validateProductionConfig } from './backend/security/productionConfig';
 import { operationalLog } from './backend/operations/logger';
 import { startPrivateWakeWorker } from './backend/push/privateWake';
+import { startSelfKeepAlive } from './backend/operations/selfKeepAlive';
 
 const PORT = process.env.PORT || 3001;
 const BIND_HOST = process.env.K3NCRYPT_BIND_HOST;
@@ -35,8 +36,10 @@ void (async () => {
   // Content-free push wake-ups. Returns a no-op unless K3NCRYPT_FCM_ENABLED=true and the credentials are present.
   const database = db.getDatabase();
   const stopWakes = database ? startPrivateWakeWorker(database) : () => undefined;
+  // Keeps a free instance awake through its own public health URL; a no-op unless K3NCRYPT_SELF_KEEPALIVE_URL is set.
+  const stopKeepAlive = startSelfKeepAlive();
   // Do NOT add SIGTERM/SIGINT listeners here: any listener replaces Node's default exit-on-signal.
-  server.once('close', stopWakes);
+  server.once('close', () => { stopWakes(); stopKeepAlive(); });
 })().catch((error: unknown) => {
   operationalLog('error', 'startup_failed', { errorType: error instanceof Error ? error.name : 'unknown' });
   process.exitCode = 1;
