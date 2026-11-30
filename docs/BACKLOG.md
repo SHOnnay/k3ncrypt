@@ -45,7 +45,7 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 ## E3: Safety: never lose data (5–6 days, Opus)
 | ID | Story | Acceptance | Evidence | Status |
 |---|---|---|---|---|
-| K3-301 | Vault safety net before any migration | encrypted snapshot, verified readable, kept until a later launch confirms; restore path tested | [unit test] [physical device] | To do |
+| K3-301 | Vault safety net before any migration | encrypted snapshot, verified readable, kept until a later launch confirms; restore path tested | [unit test] [physical device] | **Built, awaiting phone** [unit test] (Android `615e71a`): every record is copied unchanged before a switch, the copy is verified (count, and every row opens with the current key), it is deleted only when the old key is retired, and `restoreSnapshot()` puts it back. The device test runs only in a separate test-ID build (queue item 5). |
 | K3-302 | Lock-mode switch on a separate test-ID build | switch with writes in flight loses nothing (both directions) | [physical device] | To do (needs a test-ID build; enabling app lock needs the owner's fingerprint) |
 | K3-303 | Backup v1: 24-word recovery key, identity kit, encrypted history export | spec + fixtures shared web/Kotlin, then build | [unit test] | To do |
 | K3-304 | Restore flow | restore on a wiped (test) phone; contacts stay checked; sessions fresh | [physical device] | To do (needs a second phone or the test-ID build) |
