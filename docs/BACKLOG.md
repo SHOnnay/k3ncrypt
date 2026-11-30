@@ -34,13 +34,13 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 ## E2: Speed: feels instant (4–5 days)
 | ID | Story | Acceptance | Evidence | Status |
 |---|---|---|---|---|
-| K3-201 | Message send path (3.3 s tap → web received) | send→received under 1 s with both online; stage timings logged | [physical device] [production] | To do |
+| K3-201 | Message send path (3.3 s tap → web received) | send→received under 1 s with both online; stage timings logged | [physical device] [production] | **Done** [physical device] [production], built in Android `334a588` (A7.8, not yet released): tap→relay stored median 0.48 s; tap→Delivered 0.95/0.90/0.86/0.69/1.05 s (median 0.90 s). The cause was the Delivered mark waiting 0.5–1.4 s for the main lock behind the introduction check. Web→phone: median 1.62 s. |
 | K3-202 | Composer usable before the room is joined | type and send at once; "Sending…" flushes on join; no lost or duplicated message | [unit test] [physical device] | To do |
 | K3-203 | Call connect under 5 s | web prepares media and the offer while ringing; 5/5 under 5 s same Wi-Fi | [physical device] | **Done** [unit test] [physical device] [production]: released in B9 (`02211f4`); 5/5 calls connected about 3 s from Answer. |
-| K3-204 | Unlock→connected under 1.5 s | parallel joins and proof prefetch; measured (2.1 s now, was 4.7 s) | [physical device] | In progress: 1.85 / 1.99 / 2.97 s on A7.7 [physical device] [production]; target 1.5 s. |
+| K3-204 | Unlock→connected under 1.5 s | parallel joins and proof prefetch; measured (2.1 s now, was 4.7 s) | [physical device] | **Done** [physical device] [production], Android `2ef71e1` + next commit (A7.8, not yet released): 1.28 / 1.45 / 1.21 s. The socket handshake overlaps pre-key publication, and the join proof is fetched at the start. |
 | K3-205 | Chat-screen split (2,500-line screen) | no frame over 32 ms opening a chat; <5% janky frames | [physical device] | To do |
 | K3-206 | Web loading bug ("Needs attention" after reload, chat won't open) | reload opens the chat directly; E2E test | [two-browser E2E] | **Done** [unit test] [two-browser E2E] (`e0911e5`; new spec red before the fix, green after; added to the gate). Not yet released. |
-| K3-207 | Delivered receipt without a full history reload (A7.7) | Delivered within 1 s of the web accepting | [physical device] | **Partly done** [physical device] [production]: Delivered ≤4.4 s after the web accepted (was about 7 s), including up to ~2.5 s of tooling delay. Exact timing needs a receipt log line. |
+| K3-207 | Delivered receipt without a full history reload (A7.7) | Delivered within 1 s of the web accepting | [physical device] | **Done** with K3-201: Delivered is now under 0.2 s after the receipt arrives. |
 
 ## E3: Safety: never lose data (5–6 days, Opus)
 | ID | Story | Acceptance | Evidence | Status |
