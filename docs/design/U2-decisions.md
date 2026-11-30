@@ -28,4 +28,27 @@ Ideas to try: brand-gradient tile clipped by a Mark arc; initials in Fraunces on
 ## Build order
 Android first: type scale and tokens → bars and insets → chat list → chat (header presence placeholder hidden until presence ships, wallpaper, mute dialog, "Call ended" note) → call screen → contacts → calls tab (history: K3-405) → settings and appearance → search → boot. Then web. Then re-measure jank and queue phone checks.
 
+## Build progress (Android, `android/n1`)
+Done, compiled, unit tests green [build only], not yet seen on the phone:
+- Android `feat(ui): U2 type scale`: T-A, 7 roles, 12 sp minimum.
+- `c0c697c`:
+  - edge-to-edge tonal bars;
+  - chat list without shields, with faint inset dividers;
+  - header: a check icon for checked contacts, a quiet caption for unchecked, the warning pill when the key changed;
+  - mute dialog (8 h / 1 week / Always);
+  - Contact info insets;
+  - a larger logo.
+- `5c6a2fd`:
+  - Mark wallpaper (one cached 120 dp tile);
+  - a boot cover from the unlock until the chat list is usable (no list flash, no minimum time, an 8 s safety limit, call wake drawn above it).
+
+Next:
+- call screen: Loudspeaker, route, video, flip; a "Call ended · m:ss" note;
+- Contacts: a + beside the ⋯, A–Z;
+- Calls tab with a Missed filter (K3-405);
+- Settings › Appearance (wallpaper picker);
+- search over contacts and messages;
+- avatar round 2;
+- then web, then the jank re-measure.
+
 Presence ("Active now") needs a protocol change (E2E to contact only, off unless both enable). It ships reader-first and separately from the visual build.
