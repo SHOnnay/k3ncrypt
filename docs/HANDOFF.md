@@ -144,7 +144,7 @@
   - message timing re-measured on A7.7 (target under 1 s);
   - phone→web 3.3 s before the web receives;
   - the composer before the room is joined;
-  - TURN secrets; mobile data.
+  - TURN values in Render; mobile data.
 
 ## Session 2026-11-29 (B5, B6, A7.4, A7.5, owner call test)
 - **B5 live on `3f735bb`** [production]: setup after Answer gets its own 30 s instead of what was left of the 60 s invite. Backup 1,407 docs. Rollback `81b1ca5`.
