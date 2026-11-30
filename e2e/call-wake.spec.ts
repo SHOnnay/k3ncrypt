@@ -82,7 +82,7 @@ test('a call to a closed app waits, sends only a content-free wake request, and 
 // Reproduces the 2026-11-15 phone failure: the wake answer never arrives (so the caller cannot know the contact is away),
 // the invite goes out at once and is lost, and the contact comes back later. The call must still ring there.
 test('an invite sent while the contact was away is re-sent when they come back, and the call connects', async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const { a, b, alice, bob } = await connectedPair(browser);
   try {
     await warmUp(alice, bob);
@@ -112,6 +112,9 @@ test('an invite sent while the contact was away is re-sent when they come back, 
     if (process.env.CALL_WAKE_DEBUG) console.log('BEFORE BOB', await alice.locator('#call-status').innerText().catch(() => 'none'), firstSends);
     await comeBack(bob);
     if (process.env.CALL_WAKE_DEBUG) setTimeout(async () => console.log('AFTER BOB', await alice.locator('#call-status').innerText().catch(() => 'none'), events.map(([n]) => n).filter((n) => !/message|replay|delivered|received/.test(n)).join(',')), 15_000);
+    // The unlock itself (key derivation) can take tens of seconds on a loaded gate machine; wait for it on its own,
+    // so the ring wait below measures only the re-sent invite.
+    await expect(bob.getByRole('button', { name: 'Unlock account', exact: true })).toBeHidden({ timeout: 90_000 });
     await bob.getByRole('button', { name: 'Accept call', exact: true }).waitFor({ state: 'visible', timeout: 45_000 });
     expect(events.filter(([name]) => SIGNAL.includes(name)).length).toBeGreaterThan(firstSends);
     await bob.getByRole('button', { name: 'Accept call', exact: true }).click();
