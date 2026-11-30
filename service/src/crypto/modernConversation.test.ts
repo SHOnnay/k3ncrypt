@@ -3,7 +3,18 @@ import { generateKeyPairSync, sign as ed25519Sign, webcrypto } from 'crypto';
 import type { SecureStorage, TransportManager, EncryptedEnvelope } from '../core/contracts';
 import type { VodozemacAccountHandle } from '../identity/vodozemacIdentity';
 import type { VodozemacSessionHandle } from '../core/vodozemacCryptoSession';
-import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, type SignedModernInvitation } from './modernConversation';
+import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, staleTabLease, type SignedModernInvitation } from './modernConversation';
+
+it('treats a tab lease that is not refreshed as a closed tab, and a refreshed one as a live tab', () => {
+    // K3-206: after a reload or a killed tab, the old lease lingers up to 15 s and must not block the new page.
+    const now = 1_000_000;
+    const lease = `other-tab:${now + 10_000}`;
+    expect(staleTabLease(lease, lease, 'me', now)).toBe('stale');
+    expect(staleTabLease(lease, `other-tab:${now + 15_000}`, 'me', now)).toBe('live');
+    expect(staleTabLease(lease, null, 'me', now)).toBe('stale');
+    expect(staleTabLease(lease, `other-tab:${now - 1}`, 'me', now)).toBe('stale');
+    expect(staleTabLease(lease, `me:${now + 15_000}`, 'me', now)).toBe('stale');
+});
 import { publishVodozemacBundle, fetchVodozemacBundle, claimVodozemacOneTimeKey, renewVodozemacBundle, fetchAuthenticatedRoutingIdentity, replenishAuthenticatedPrekeys } from '../api/prekeys';
 import { AuthenticatedCallSignalTransport } from '../calls/authenticatedTransport';
 import { SecureStorageDeviceLifecyclePersistence } from '../devices/runtime';
@@ -1186,7 +1197,7 @@ it('keeps a fallback tab lease for the conversation lifetime and releases it on 
     } finally {
         Object.assign(globalThis, { window: previousWindow, localStorage: previousStorage });
     }
-});
+}, 20_000);
 
 it('does not lock a shared vault when switching saved conversations', async () => {
     const storage = new Storage();

@@ -138,6 +138,19 @@ const parseSessionAudit = (bytes: ArrayBuffer | undefined): SessionAudit | undef
     return value;
 };
 const TAB_LEASE_MS = 15_000;
+/** One refresh period of a live tab, plus margin. */
+export const STALE_LEASE_WATCH_MS = TAB_LEASE_MS / 3 + 1_000;
+
+/**
+ * Another tab's lease seen twice, STALE_LEASE_WATCH_MS apart: 'live' only if it was refreshed (another tab really holds
+ * the conversation); unchanged, expired or gone means the tab is dead and this tab may take over.
+ */
+export const staleTabLease = (first: string | null, second: string | null, self: string, now: number): 'live' | 'stale' => {
+    if (!second) return 'stale';
+    const [owner, expires] = second.split(':');
+    if (owner === self || !(Number(expires) > now)) return 'stale';
+    return second !== first ? 'live' : 'stale';
+};
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const strictMessageDecoder = new TextDecoder('utf-8', { fatal: true });
@@ -2305,7 +2318,14 @@ export class ModernConversation {
         const now = Date.now();
         const current = browser.localStorage.getItem(key);
         const [owner, expires] = current?.split(':') ?? [];
-        if (owner && owner !== this.tabOwnerId && Number(expires) > now) throw new Error('This secure conversation is active in another tab.');
+        if (owner && owner !== this.tabOwnerId && Number(expires) > now) {
+            // A live tab refreshes its lease every TAB_LEASE_MS / 3; a tab that closed without its unload handler (reload,
+            // crash, killed mobile tab) leaves a lease that never moves. Watch it once before refusing.
+            await new Promise((resolve) => setTimeout(resolve, STALE_LEASE_WATCH_MS));
+            if (staleTabLease(current, browser.localStorage.getItem(key), this.tabOwnerId, Date.now()) === 'live') {
+                throw new Error('This secure conversation is active in another tab.');
+            }
+        }
         if (this.fallbackLeaseKey !== key) {
             browser.localStorage.setItem(key, `${this.tabOwnerId}:${now + TAB_LEASE_MS}`);
             this.fallbackLeaseKey = key;
