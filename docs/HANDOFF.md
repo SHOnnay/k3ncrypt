@@ -1,16 +1,16 @@
-# K3NCRYPT handoff — 2026-11-29
+# K3NCRYPT handoff — 2026-11-30
 
 **Start here (10 lines)**
 1. Product: private 1:1 E2EE messages and calls for family. Android is primary (private repo `android/n1`), web plus relay are second (public repo, release line `beta-now`).
-2. Production runs `d5ff885` (B6) on Render Free, with call wake and the multiplexed relay on. The owner's phone runs A7.5 (`0.1.0-beta.35-a7.5`).
+2. Production runs `2b3941d` (B7) on Render Free in Singapore, with the database on Atlas Singapore (since 2026-11-30; Mumbai kept as rollback). The owner's phone runs A7.7 (`0.1.0-beta.37-a7.7`).
 3. A7.3+: app lock is off by default. The vault opens only on an unlocked phone. The chat list draws in about 0.7–1.0 s.
 4. Calls (2026-11-29): **6/6 answered calls connected on the same Wi-Fi** [physical device] [production], 10–21 s from Answer. Mobile data is untested, and the target of under 5 s is not met.
 5. Fixed and live: setup after a late Answer has its own 30 s (B5/A7.4); a second call is answered busy; an undecryptable stored message is quarantined as a visible marker instead of blocking the chat (B6/A7.5, confirmed on the phone).
-6. Remaining slowness: each signal waits about 1.2 s for the relay, which checks the one-time proof, both devices and room ownership against the database. Also, the web takes about 7 s from receiving accept to sending its offer.
+6. Database round trip ~2 ms (was ~60 ms in Mumbai); relay checks run together (1 round trip per call signal). Unlock to connected: 2.1 s (was 4.7 s). Delivered still showed after 7–10 s on A7.6 (full history reload, fixed in A7.7, not re-measured).
 7. The connection helper (Cloudflare STUN) is on by default. The TURN fallback is built but off until the owner adds `K3NCRYPT_TURN_KEY_ID` and `K3NCRYPT_TURN_API_TOKEN` in Render.
 8. Keep-alive: the uptime workflow ran only 4 times in 24 h (GitHub drops scheduled runs); the owner's UptimeRobot every 5 min keeps the relay awake.
-9. Next: signalling speed (web offer delay first), mobile-data calls (needs TURN), vault safety net, lock-mode switch test on a separate test build, chat-screen split, backup v1, U2.
-10. Never press "They match", never touch real contacts, no money changes, no public APK, no domain change. Only the owner pushes, after the pre-push word check. Evidence labels are required.
+9. Next: re-measure messages and 5 calls on A7.7, the phone→web 3.3 s, the composer before join, TURN and mobile data, vault safety net, lock-mode switch test, chat-screen split, backup v1, U2.
+10. Never press "They match", never touch real contacts, no money changes, no domain change. The public Android beta (v0.1.0-beta.37) was approved by the owner on 2026-11-30. Only the owner pushes, after the pre-push word check.
 
 ---
 
@@ -118,6 +118,33 @@
 - Start `adb logcat` to a file before any owner phone test: the phone's log buffer only lasts about a day.
 - Opus for crypto, trust, authorisation, revocation, wire format and calls. Sonnet for UI, docs, tests and infrastructure.
 - Never claim "working" before the right evidence label exists.
+
+## Speed sprint and public beta prep (2026-11-30)
+- **Database moved to Atlas Singapore** (`k3ncrypt-sg`, M0, AWS ap-southeast-1), next to Render Singapore. Copied in a real maintenance window: 1,394 docs, counts matched, indexes migrated.
+  - The Mumbai cluster is kept as rollback (`rollback-db.ps1`). Ask the owner before deleting it, on or after 2026-12-07.
+  - The first attempt silently failed to redeploy, so it never actually switched. `move-db.ps1` now verifies the deploy commit, that maintenance is really on (`/` answers 503), and that the ready time drops after the switch.
+- **B7 live on `2b3941d`**: relay authorization reads run together. A call signal needs 1 database round trip (was about 10); a room join needs about 4–5 (was about 25). No cache; the revocation test covers the batched paths. Rollback `d5ff885`.
+- **Measured** [physical device] [production]:
+
+| Measure | Before | After DB move | After B7 / A7.7 |
+|---|---|---|---|
+| Database round trip from the relay | ~60 ms | ~2 ms | ~2 ms |
+| Unlock (cold start) → relay connected | 4.7 s | 2.1 s | not re-measured |
+| Message phone → web received | – | – | 3.3 s |
+| Message phone → Delivered shown | – | 9 s | 7.7–10.3 s on A7.6 (median 10.1) |
+| Call Answer → Connected | 10–21 s | – | not measured (owner away) |
+
+- **Why Delivered took 7–10 s:** after the web accepted, the phone decrypted its whole history twice (2.2 s + 1.3 s) before showing it. A7.7 reads the one message and updates it in place; not yet re-measured (the phone locked).
+- **Web endless resend** to a removed contact: a stored message is now resent at most 6 times (5 s to 1 h apart, to recover a lost receipt), then stays sent.
+- **Update channel:** `GET /api/version` returns `{latest, minimum, downloadUrl, sha256}` from `backend/config/androidRelease.json` and logs nothing. A7.7 checks it at most once a day, shows an "Update available" banner, and shows a blocking screen below the minimum. The minimum is also enforced from the last saved answer when offline.
+- **A7.7** (`0.1.0-beta.37-a7.7`, Android `12847e0`) is installed and on the Desktop. APK sha256 `77afdeecd7cac992715a20558dcf10451d8ffd95ea68d05a0182492de1f37348`.
+- **Public beta:** pre-release `v0.1.0-beta.37` on SHOnnay/k3ncrypt and the landing page Download button (`main` `d22283b`), once pushed and released.
+- **Open:**
+  - 5-call test on the same Wi-Fi (target under 5 s);
+  - message timing re-measured on A7.7 (target under 1 s);
+  - phone→web 3.3 s before the web receives;
+  - the composer before the room is joined;
+  - TURN secrets; mobile data.
 
 ## Session 2026-11-29 (B5, B6, A7.4, A7.5, owner call test)
 - **B5 live on `3f735bb`** [production]: setup after Answer gets its own 30 s instead of what was left of the 60 s invite. Backup 1,407 docs. Rollback `81b1ca5`.
