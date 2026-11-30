@@ -1,0 +1,136 @@
+# K3NCRYPT backlog: epics and stories
+
+Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on 2026-11-30 (changes listed at the end).
+
+- **Estimates:** agent working days (1 day is about one long agent session). Calendar time is longer where a story needs the owner's phone or a decision.
+- **Status:** To do · In progress · Built, awaiting phone · Done (with the evidence label named).
+- **Phone checks** are collected in `docs/PHONE_TEST_QUEUE.md` and run in one session.
+- **Models:** Opus for crypto, trust, authorisation, wire format and calls; Sonnet for UI, docs, tests and infrastructure.
+
+## Timeline summary
+
+| Phase | Epics | Agent days | Calendar (realistic) |
+|---|---|---|---|
+| Public beta, solid | E1, E2, E3 | 9–12 | ~2–3 weeks |
+| Friendly beta (WhatsApp-like feel) | E4, E7, E8 | 10–13 | +2–3 weeks |
+| Production-grade beta | E5, E6, E9 | 11–14 | +2–3 weeks |
+| v1.0 | E10, E11 | 8–11 + external assessment | +2–3 weeks |
+| **Total** | | **38–50** | **~8–12 weeks** |
+
+**Order:** E1 → E2 → E3 → E4 → E7 → E8 → E5 → E6 → E9 → E10 → E11. Stories that need no phone keep moving while phone checks wait in the queue.
+
+---
+
+## E1: Ship the public beta
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-101 | Release B8 (version endpoint + web resend cap) | gate green, health/ready 200, rollback named | [production] | **Done** [two-browser E2E] [production]: live on `660896d`, gate green on `ee801fa`, rollback `2b3941d`, `/api/version` serves A7.7 |
+| K3-102 | Public pre-release v0.1.0-beta.37 | APK + SHA-256 match the build; notes list the limits | [production] | **Done** [production]: published, downloaded asset hashes to `77afdeec…7348` |
+| K3-103 | Landing download | button, version and SHA-256 live; install guide works on a fresh phone | [production] [physical device] | Page **done** [production] (`d22283b`); fresh-phone install **awaiting a second phone** (the owner's phone has real data and is not wiped) |
+| K3-104 | Re-measure message timing on A7.7 | 5 each way, median and worst | [physical device] [production] | **Built, awaiting phone** (adb-only); web→phone needs K3-206 first |
+| K3-105 | 5-call test, same Wi-Fi | 5/5 connect, Answer→Connected reported | [physical device] | **Built, awaiting phone** (owner taps Answer) |
+| K3-106 | TURN + calls off the home network | relay mints credentials; ≥3/3 calls connect from another network | [physical device] [production] | **Blocked on owner:** two Cloudflare values in Render; owner has no mobile data, so "other network" = another Wi-Fi |
+
+## E2: Speed: feels instant (4–5 days)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-201 | Message send path (3.3 s tap → web received) | send→received under 1 s with both online; stage timings logged | [physical device] [production] | To do |
+| K3-202 | Composer usable before the room is joined | type and send at once; "Sending…" flushes on join; no lost or duplicated message | [unit test] [physical device] | To do |
+| K3-203 | Call connect under 5 s | web prepares media and the offer while ringing; 5/5 under 5 s same Wi-Fi | [physical device] | To do (one round trip per signal already live in B7) |
+| K3-204 | Unlock→connected under 1.5 s | parallel joins and proof prefetch; measured (2.1 s now, was 4.7 s) | [physical device] | To do |
+| K3-205 | Chat-screen split (2,500-line screen) | no frame over 32 ms opening a chat; <5% janky frames | [physical device] | To do |
+| K3-206 | Web loading bug ("Needs attention" after reload, chat won't open) | reload opens the chat directly; E2E test | [two-browser E2E] | To do (also blocks the web→phone timing harness) |
+| K3-207 | Delivered receipt without a full history reload (A7.7) | Delivered within 1 s of the web accepting | [physical device] | **Built, awaiting phone** |
+
+## E3: Safety: never lose data (5–6 days, Opus)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-301 | Vault safety net before any migration | encrypted snapshot, verified readable, kept until a later launch confirms; restore path tested | [unit test] [physical device] | To do |
+| K3-302 | Lock-mode switch on a separate test-ID build | switch with writes in flight loses nothing (both directions) | [physical device] | To do (needs a test-ID build; enabling app lock needs the owner's fingerprint) |
+| K3-303 | Backup v1: 24-word recovery key, identity kit, encrypted history export | spec + fixtures shared web/Kotlin, then build | [unit test] | To do |
+| K3-304 | Restore flow | restore on a wiped (test) phone; contacts stay checked; sessions fresh | [physical device] | To do (needs a second phone or the test-ID build) |
+| K3-305 | Lost-phone drill and docs | drill passes; plain-language "what is never recoverable" | [physical device] | To do |
+| K3-306 | Why 2 stored messages never decrypted (quarantined 2026-11-29) | root cause found or ruled out from code and logs; regression test | [unit test] | To do (the ciphertexts are gone: permanently rejected, so analysis only) |
+
+## E4: UI U2: WhatsApp-level friendliness (6–8 days)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-401 | U2 design proposal (HTML, Slate Trust style) | chat, contacts, settings, calls, onboarding; motion timings; owner picks | owner pick | To do |
+| K3-402 | Chat screen: bubbles, date separators, ticks, attachments, empty states | matches the pick; <5% jank | [physical device] | To do |
+| K3-403 | Contacts: A–Z, search, invite, checked badge, local photos | — | [physical device] | To do |
+| K3-404 | Settings: profile card, icons, every real setting | no dead rows | [physical device] | To do |
+| K3-405 | Call history (U1b), vault-only | removing a contact clears its calls; call back only checked contacts | [unit test] [physical device] | To do |
+| K3-406 | Onboarding for family: invite + "They match" explained simply (Bangla/English) | a new user finishes without help | [physical device] | To do |
+| K3-407 | Web equivalents (U1c) | parity with Android for the above | [two-browser E2E] | To do |
+
+## E7: Domain and web trust (2 days, needs decision)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-701 | Choose and buy the domain | owner's decision | — | Blocked on owner |
+| K3-702 | Move relay + web to the domain before web users exist | DNS, TLS, Android base URL (new APK + update channel), plan; Render kept as rollback | [production] | To do |
+| K3-703 | Web client on its own origin with a published build hash | hash shown in Settings > About | [production] | To do |
+
+## E8: Privacy and metadata (2 days, Opus)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-801 | Metadata check: what the relay, logs and DB keep | a "who knows what" table that matches reality | [read code] [production] | To do |
+| K3-802 | No IP logging; TTL deletion of rooms/devices/links | — | [integration test] | To do |
+| K3-803 | "Always relay calls" verified with TURN | — | [physical device] | Blocked by K3-106 |
+| K3-804 | Privacy policy + USER_PRIVACY_GUIDE in plain words | linked from the landing page | — | To do |
+
+## E5: Messaging parity (5–7 days)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-501 | Schema v2 + padding, reader-first | fixtures shared web/Kotlin; unknown kinds fall back | [unit test] | To do |
+| K3-502 | Replies | cross-client | [physical device] | To do |
+| K3-503 | Reactions | cross-client | [physical device] | To do |
+| K3-504 | Voice notes (60 s) | round trip | [physical device] | To do |
+| K3-505 | Delete for everyone / edit (optional) | — | [physical device] | To do |
+| K3-506 | Android mid-call mic-loss notice | — | [physical device] | To do |
+
+## E6: Scale: more than 8 chats (4–5 days, Opus)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-601 | Close the multiplexed reconnect gap | mux specs green | [two-browser E2E] | To do |
+| K3-602 | Android multiplexed client (one socket) | 15 contacts work | [physical device] | To do |
+| K3-603 | Production rollout behind a flag | 7 days clean, rollback rehearsed | [production] | To do |
+
+## E9: Ops and release quality (2–3 days)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-901 | Replace firebase-admin with the direct FCM HTTP API | 0 moderate audit findings | [integration test] | To do |
+| K3-902 | Identifier-free monitoring + metrics token | UptimeRobot (owner, every 5 min) + metrics token set | [production] | Partly done: UptimeRobot by owner; metrics token not set |
+| K3-903 | Docs trimmed to ~10 living files, rest archived; SECURITY.md | — | — | To do |
+| K3-904 | Release-key ceremony + offline copy; 2FA on all accounts | written checklist done | — | To do (owner actions) |
+| K3-905 | Hosting decision: stay Free / Starter / Oracle VM | decision + migration rehearsal if moving | [production] | Blocked on owner (move-db.ps1 now proven for the DB) |
+| K3-906 | Delete the test accounts and the Mumbai cluster | after the owner's OK; Mumbai not before 2026-12-07 | [production] | Waiting (ask on 2026-12-07) |
+
+## E10: Groups (v1.0) (7–10 days, Opus)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-1001 | Group design: pairwise fan-out ≤12, signed membership log | design approved by the owner | owner | To do |
+| K3-1002 | Create, add, leave, remove | membership verified locally | [unit test] | To do |
+| K3-1003 | Group messages + attachments (encrypt once, fan out the key) | — | [physical device] | To do |
+| K3-1004 | Group check rule ("3 of 5 checked"; files need all checked) | — | [physical device] | To do |
+
+## E11: Before wider release (external)
+| ID | Story | Acceptance | Status |
+|---|---|---|---|
+| K3-1101 | Independent security assessment (university / Matrix community / public "break it") | written findings closed | To do |
+| K3-1102 | Wider-release checklist from the design document §8 | all boxes ticked | To do |
+
+---
+
+## Changes from the advisor's draft (2026-11-30)
+1. **Status column added**; E1 statuses set from production: K3-101 and K3-102 Done, K3-103 page Done.
+2. **K3-103:** "works on a fresh phone" needs a second phone. The owner's phone holds real data and is never wiped.
+3. **K3-104:** web→phone timing depends on K3-206; the web test client can't open its chat after a reload.
+4. **K3-106:** the owner has no mobile data, so "mobile-data calls" becomes "calls from another network". It also needs the two Cloudflare values in Render first.
+5. **K3-203:** "≤1 round trip per signal" is already live (B7): 1 between phones, 2 between web and phone. The open work is the web preparing media and its offer while ringing.
+6. **K3-204:** baseline updated to 2.1 s (was 4.7 s before the Singapore database).
+7. **K3-207 added:** the Delivered receipt fix in A7.7 needs its own phone check.
+8. **K3-302, K3-304:** need a test-ID build (or a second phone). Enabling app lock needs the owner's fingerprint.
+9. **K3-306:** the two ciphertexts were permanently rejected and are gone, so this is analysis only.
+10. **K3-702:** a domain move also needs a new APK base URL, pushed through the update channel.
+11. **K3-902, K3-905, K3-906:** UptimeRobot is done by the owner; the database move tooling is proven; Mumbai stays until at least 2026-12-07.
+12. **E1–E3 estimates** raised by one day each for the phone-queue round trips. Wording adjusted to the public repo's pre-push word list.
