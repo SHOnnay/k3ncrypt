@@ -1,22 +1,24 @@
 # Phone test queue
 
-Every check that needs the owner's physical phone. When the owner connects:
+Every check that needs the owner's physical phone, run in one session. Order:
 1. The agent runs the adb-only steps first: screen kept awake during them, `adb shell svc power stayon false` afterwards.
 2. Then the agent gives one numbered checklist of the steps that need the owner's hands.
 3. Results go into `docs/BACKLOG.md` with evidence labels, and finished items leave this file.
 
-Never: press "They match", touch real chats, or tap Answer by adb.
+Never: press "They match", touch real chats, tap Answer by adb, or install, run or remove test code in `com.k3ncrypt.app`.
 
-| # | Story | Check | Steps | Record | Hands? |
-|---|---|---|---|---|---|
-| 1 | K3-207, K3-201 | Exact phone→web message timing | Build with a receipt log line; tap Send by coordinates; read send/receipt times from the log | ms tap→web received, web accepted→Delivered | adb only |
-| 2 | K3-204 | Unlock→connected after parallel joins | 3 cold starts | ms per run | adb only |
-| 3 | K3-301 | Vault safety copy on a real Keystore | Separate test-ID build only, never `com.k3ncrypt.app`. Blocked: the build guard allows device instrumentation only on a disposable emulator (owner decision). | pass/fail | adb only |
+| # | Story | Check | Steps | Record | Hands? | Pass |
+|---|---|---|---|---|---|---|
+| 1 | K3-301 | Vault safety copy on a real Keystore | `sh k3ncrypt-secrets/testid-run.sh` (installs only `com.k3ncrypt.app.vaulttest` + its tests, refuses any other package, uninstalls both after) | pass/fail; `com.k3ncrypt.app` still installed | adb only | test passes; zero data loss; real app untouched |
+| 2 | K3-302 | Lock-mode switch both ways with writes in flight | same script, `LockSwitchDeviceTest` | pass/fail; written vs refused counts | adb only | every acknowledged write reads back; no unreadable record |
+| 3 | A7.8 | Install the release candidate over A7.7 | `adb install -r Desktop\K3NCRYPT-A7.8-rc.apk`; open the app | version 0.1.0-beta.38-a7.8, chats and checks intact | adb only (phone unlocked) | opens with no prompt, chats intact |
+| 4 | K3-204 | Unlock → relay connected on A7.8 | `connect-timing.sh` ×3 | ms per run | adb only | ≤1.5 s each |
+| 5 | K3-201, K3-207 | Phone → web, tap to Delivered | `msg-exact.sh` (5 messages, phone clock) | ms tap→stored, tap→Delivered | adb only | Delivered median ≤1 s |
+| 6 | K3-104 | Web → phone, until Delivered | `webpeer.cjs sendmany 5` | ms per message | adb only | median ≤2 s |
+| 7 | K3-202 | Send while the room is still joining | Owner: kill the app, open it, open the test chat and type and Send at once (within about 1 s) | message shows "Sending…" then Sent/Delivered; no duplicate | **owner's hands** | goes out once, nothing lost |
+| 8 | K3-205 | Jank opening a chat (after the split is built) | `jank-open.sh "K3 Test Caller" 8` + `jank-summary.sh` | % janky frames, frames >32 ms | adb only | below 18.5%, fewer than 9 frames >32 ms |
+| 9 | K3-105 | 5 answered calls, same Wi-Fi, A7.8 | web test account calls 5 times | connected, seconds from Answer | **owner taps Answer** | 5/5, ≤3 s each |
 
-## Session 2026-11-30 results
-- **5 calls, same Wi-Fi, B9:** 5/5 connected, 3 s each from Answer [physical device] [production].
-- **Web→phone messages:** median 1.62 s, worst 1.74 s.
-- **Unlock→connected:** 1.85 / 1.99 / 2.97 s.
-- **Phone→web:** web received ≤3.0 s after the tap command; Delivered ≤4.4 s after the web accepted. Both include tooling delay.
+Item 8 waits until K3-205 is built. Items 7 and 9 need the owner, about 8 minutes together.
 
-**Current size:** 3 items, about 10 minutes; none need the owner's hands.
+**Current size:** 9 items (8 ready), about 40 minutes; 2 need the owner's hands.
