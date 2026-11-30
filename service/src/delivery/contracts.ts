@@ -27,6 +27,8 @@ export interface PendingDeliveryEnvelope {
     readonly envelope: EncryptedEnvelope;
     relayId?: string;
     sentAt?: number;
+    /** Resends after the relay already stored it (to recover a lost receipt); bounded, persisted with the outbox. */
+    storedResends?: number;
 }
 
 export interface DeliveryRetryWork<T extends PendingDeliveryEnvelope> {

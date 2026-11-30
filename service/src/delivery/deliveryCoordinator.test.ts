@@ -1,5 +1,5 @@
 import type { EncryptedEnvelope } from '../core/contracts';
-import { DeliveryCoordinator } from './deliveryCoordinator';
+import { DeliveryCoordinator, STORED_RESEND_DELAYS_MS } from './deliveryCoordinator';
 import type { DeliveryPathAdapter } from './contracts';
 import { RelayPathAdapter } from '../transports/relayPathAdapter';
 
@@ -26,6 +26,21 @@ describe('relay-only DeliveryCoordinator', () => {
 
         await expect(coordinator.submit(envelope)).rejects.toBe(failure);
         expect(sendEnvelope).toHaveBeenCalledTimes(1);
+    });
+
+    it('resends a stored message a bounded number of times, then never again (removed contact: no endless loop)', async () => {
+        let now = 20_000;
+        const sendEnvelope = jest.fn().mockResolvedValue({ id: 'stored-id', timestamp: 1 });
+        const coordinator = new DeliveryCoordinator(new RelayPathAdapter({ sendEnvelope }), () => now);
+        const stored: { envelope: typeof envelope; relayId?: string; sentAt?: number; storedResends?: number; clientId: string } =
+            { envelope, relayId: 'stored-id', sentAt: now, clientId: 'to-removed-contact' };
+        // The old rule resent every 5 s forever: about 720 sends per hour. Simulate a whole day in 5 s steps.
+        for (let step = 0; step < (24 * 3600) / 5; step += 1) {
+            now += 5_000;
+            await coordinator.retry({ pending: [stored], skip: () => false, beforeSubmit: async () => undefined, persist: async () => undefined });
+        }
+        expect(sendEnvelope).toHaveBeenCalledTimes(STORED_RESEND_DELAYS_MS.length);
+        expect(stored.storedResends).toBe(STORED_RESEND_DELAYS_MS.length);
     });
 
     it('keeps existing retry throttling, skip behavior, and the same saved ciphertext', async () => {
