@@ -392,6 +392,10 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           if (callSupportConversation.current === conversation) void callNegotiator.current?.end(session.callId).catch(() => undefined);
           clearCallMedia();
         }
+        // K3-203: warm up media, the connection and TURN while the other side rings; the accept then only needs the offer.
+        if (session.state === 'inviting' && callSupportConversation.current === conversation) {
+          void callNegotiator.current?.prepareOutgoing(session).catch(() => undefined);
+        }
         if (session.state === 'accepted' && !locallyAcceptedCalls.current.delete(session.callId)) {
           const negotiator = callSupportConversation.current === conversation ? callNegotiator.current : undefined;
           if (negotiator) void negotiator.prepareOutgoing(session).then(() => negotiator.beginOffer(session.callId).catch(async (error: unknown) => {

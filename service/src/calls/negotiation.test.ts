@@ -100,6 +100,22 @@ describe('production WebRTC negotiation boundary', () => {
     expect(test.connection.addStream).toHaveBeenCalledWith(stream);
   });
 
+  it('K3-203: the caller prepares media and the connection while inviting, and sends the offer only after accept', async () => {
+    const test = setup();
+    test.setCurrent({ ...test.current(), state: 'inviting' });
+    await test.negotiator.prepareOutgoing(test.current());
+    expect(test.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(test.transport.connect).toHaveBeenCalledTimes(1);
+    expect(test.calls.sendMediaSignal).not.toHaveBeenCalled();
+
+    test.setCurrent({ ...test.current(), state: 'accepted' });
+    await test.negotiator.prepareOutgoing(test.current());
+    await test.negotiator.beginOffer('call-1');
+    expect(test.transport.connect).toHaveBeenCalledTimes(1);
+    expect(test.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(test.calls.sendMediaSignal).toHaveBeenCalledWith('call-1', 'connect', 'offer', expect.objectContaining({ type: 'offer' }));
+  });
+
   it('does not prepare outgoing media while the invitation is still ringing', async () => {
     const test = setup();
     test.setCurrent({ ...test.current(), state: 'ringing' });

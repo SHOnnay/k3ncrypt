@@ -63,7 +63,9 @@ export class ProductionCallNegotiator {
     try { await this.calls.assertVerifiedContact?.(); return stream; }
     catch (error) { this.media.release(); throw error; }
   }
-  async prepareOutgoing(session: CallSession, kind: CaptureKind = session.mediaMode === 'video' ? 'camera' : 'microphone'): Promise<void> { await this.prepare(session, kind, ['accepted', 'connecting']); }
+  // K3-203: the caller pressed Call, so its media, connection and TURN may be prepared while the other phone rings;
+  // the offer itself is still created only after the accept.
+  async prepareOutgoing(session: CallSession, kind: CaptureKind = session.mediaMode === 'video' ? 'camera' : 'microphone'): Promise<void> { await this.prepare(session, kind, ['inviting', 'accepted', 'connecting']); }
   async acceptIncoming(session: CallSession, kind: CaptureKind = session.mediaMode === 'video' ? 'camera' : 'microphone'): Promise<void> { await this.prepare(session, kind, ['ringing']); }
   getStreams(callId: string): { local?: MediaStream; remote?: MediaStream } { return { local: this.localStreams.get(callId), remote: this.remoteStreams.get(callId) }; }
   onMediaUpdate(listener: (value: CallMediaUpdate) => void): () => void { this.mediaListeners.add(listener); return () => this.mediaListeners.delete(listener); }
