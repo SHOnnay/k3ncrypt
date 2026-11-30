@@ -119,6 +119,17 @@
 - Opus for crypto, trust, authorisation, revocation, wire format and calls. Sonnet for UI, docs, tests and infrastructure.
 - Never claim "working" before the right evidence label exists.
 
+## Public beta live and backlog started (2026-11-30, later)
+- **B8 live on `660896d`** [production]: `/api/version` and the web resend cap. Rollback `2b3941d`.
+- **Public pre-release `v0.1.0-beta.37`** [production]: the APK's SHA-256 matches. The landing page download is live (`d22283b`).
+- The backlog lives in `docs/BACKLOG.md` (statuses) and phone checks in `docs/PHONE_TEST_QUEUE.md` (5 items, 1 needs the owner's hands).
+- **Built since (not released):**
+  - K3-206 web reload after a dead tab (`e0911e5`) [two-browser E2E];
+  - K3-203 web caller prepares media while ringing (`f342da6`) [unit test];
+  - K3-301 vault safety copy (Android `615e71a`) [unit test];
+  - K3-306 analysis.
+- **Safety rule:** device tests that touch the vault run only in a separate test-ID build (Keystore keys are per package).
+
 ## Speed sprint and public beta prep (2026-11-30)
 - **Database moved to Atlas Singapore** (`k3ncrypt-sg`, M0, AWS ap-southeast-1), next to Render Singapore. Copied in a real maintenance window: 1,394 docs, counts matched, indexes migrated.
   - The Mumbai cluster is kept as rollback (`rollback-db.ps1`). Ask the owner before deleting it, on or after 2026-12-07.
