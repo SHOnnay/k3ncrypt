@@ -5,6 +5,7 @@ import chatController from './messaging';
 import { createProductionAttachmentRouter } from './attachments/production';
 import { createProductionFileRouter } from './attachments/files';
 import operationsController from './operations';
+import versionController from './version';
 import { apiRateLimit } from '../middleware/apiRateLimit';
 import deviceTrustController from './deviceTrust';
 import networkMembershipController from './networkMembership';
@@ -16,6 +17,7 @@ router.get("/", async (req: Request, res: Response) => {
 });
 
 router.use(operationsController);
+router.use('/version', apiRateLimit, versionController);
 router.use(apiRateLimit);
 
 router.use("/chat", chatController);
