@@ -14,6 +14,11 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 | 3 | Bugged | Owner re-check against the reference | avatars (square, two letters, reference colours); chat bubbles and composer prompt; lowercase tabs with accent bar; names in Martian Mono; call screen (ring, step log, 3-column controls, end-call bar) | one line each | **owner** | after 1 | owner OK |
 | 4 | U2 calls | Call end-to-end (Light and Bugged) | phone calls the web test peer (adb taps our own Call button only, never Answer); Loudspeaker on/off; web side leaves | back in the chat with "Call ended · m:ss"; Calls-tab row; Bugged call log shows real times | adb + web peer | phone idle | yes |
 | 5 | Restore fix (`b02a6c3`) | Identity restore after resume | normal use over hours | any welcome screen | **owner, passive** | ongoing | never |
+| 6 | Backup v1 | Device round-trip on the test-ID build | build with `-Pk3ncryptDebugIdSuffix=.vaulttest`; run `BackupRoundTripDeviceTest` with argument `backup_round_trip=true` | pass/fail | adb only | any time the phone is connected | pass: records restored, no sessions, safety copy dropped |
+| 7 | Backup v1 | Back up on the real app (no restore) | Settings › Backup › Create recovery key (write the words), confirm 3 words, choose a folder, Back up now | two files in the folder; "Last backup" shows the time | **owner** | after RC9 install | both files present; nothing else changed |
+| 8 | K3-304/305 | Lost-phone drill | ONLY on a wiped test phone or the test-ID build, never the real app: install, Restore from backup with the folder and the 24 words | contacts still checked; history present; first message each way works after "Secure session renewed" | **owner** + test phone | after K3-307 sending is on | all yes |
+| 9 | K3-106 | 5 calls on mobile data | when a SIM with data is available: phone on mobile data, web on Wi-Fi; 5 calls | connected count, seconds to connect | **owner** | when the SIM is available | ≥3/5 without TURN tells us if TURN is needed |
+| 10 | K3-307 | Repair end-to-end (after the send switch is on) | test accounts only: force an undecryptable message (test hook), watch the note | note shown; later messages decrypt; contact still checked | adb + web peer | next release | yes |
 
 ## Session 2026-11-30 (evening) results
 - **K3-301:** passed 4/4 runs [physical device, test-ID build].
@@ -48,4 +53,4 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
   - the shadow paint is cached.
 - **Connect regression (1.8 s):** the new call-history load read the vault at unlock, alongside the connect path. It is moved to after the relay connects (or after 3 s). This is a hypothesis: it was not measured, because the phone disconnected before the stage comparison.
 
-**Current size:** 5 items; run 1 first, as soon as the phone is connected.
+**Current size:** 10 items. Order: 1 (RC8 measure), 6, then the look-overs (2, 3, 7), 4, 5 passive, 8–10 later.
