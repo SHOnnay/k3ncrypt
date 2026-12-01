@@ -53,4 +53,14 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
   - the shadow paint is cached.
 - **Connect regression (1.8 s):** the new call-history load read the vault at unlock, alongside the connect path. It is moved to after the relay connects (or after 3 s). This is a hypothesis: it was not measured, because the phone disconnected before the stage comparison.
 
-**Current size:** 10 items. Order: 1 (RC8 measure), 6, then the look-overs (2, 3, 7), 4, 5 passive, 8–10 later.
+## Session 2026-12-01 (unattended, owner away)
+- **RC8** (installed over the app, data kept): jank 18.34% / 21.06%, frames >32 ms 43 / 47; unlock → connected 1.68 / 1.39 / 1.91 s [physical device] [production].
+- **RC9 first build crashed on start** (a K3-307 listener list declared below `init`; every build since `d71cf1b`). Found by adb, fixed (`3610814`, regression test that fails without the fix), reinstalled within minutes; nothing released [physical device].
+- **RC9 jank** 20.51% / 21.46% (55 / 49 frames >32 ms). Root cause: `IdentityAndConversationScreen` exceeds the ART compiler limit and runs interpreted → K3-205 split [physical device].
+- **Call end-to-end (RC10/RC11)**: connected (web: Incoming → Connecting → Connected); Bugged call log showed real steps (reached 0.1 s, secured 2.1 s, audio 4.0 s); Loudspeaker on/off tapped; phone End → back in the chat, no Dismiss; "Call ended · 0:27 · 4:20 PM" visible after the scroll fix; Calls › All "Today · Voice · 0:27" with call back; Missed: "No missed calls" [physical device] [production]. Two bugs found and fixed on the way: calls ending after the Activity was gone were not recorded (`90d4349`); a note after the last message was below the fold (`7a5c26d`).
+- **Backup round-trip (test-ID build only)**: OK (1 test); real app lastUpdateTime identical before/after; test packages removed [physical device, test-ID build].
+- **Restore-after-resume log**: no data. The timing script clears the log buffer (`logcat -c`), so the owner's normal-use history was lost; from now on the log is copied before any timing run. Stays passive.
+- **Unlock → connected on RC11**: 2.14 s, then two misses within 12 s when the app was force-stopped every ~14 s (likely the relay's per-device socket limit while old sockets time out; unconfirmed); a run 45 s later: 1.83 s [physical device] [production].
+- RC11 left installed (sha `db1dc4d7…3876`), app on the chat list, stay-awake reset.
+
+**Current size:** owner look-overs (U2, Bugged), item 7 (real backup), lost-phone drill and repair e2e after K3-308, mobile-data calls when a SIM is available, restore log (passive).
