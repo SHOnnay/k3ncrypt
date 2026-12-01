@@ -93,6 +93,8 @@ export interface ChatContextType {
   profileDisplayName: string;
   accountState: 'checking' | 'new' | 'locked' | 'ready';
   sessionError?: string;
+  /** K3-307: a quiet note in the open chat ("Secure session renewed"). Never a trust change. */
+  sessionNote?: string;
   sessionHealth: 'healthy' | 'unhealthy' | 'renewal-pending';
   syncStatus: 'unavailable' | 'recovering' | 'ready' | 'blocked';
   privacyPreferences: PrivacyPreferences;

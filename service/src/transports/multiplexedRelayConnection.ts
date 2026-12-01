@@ -55,6 +55,7 @@ export class MultiplexedRelayConnection {
     this.socket.on('mux-peer-subscription', (payload: unknown) => this.acceptPeerSubscription(payload));
     this.socket.on('mux-delivery-status', (payload: unknown) => this.acceptDeliveryStatus(payload));
     this.socket.on('mux-room-suspended', (payload: unknown) => { void this.acceptRoomSuspended(payload); });
+    this.socket.on('mux-session-repair-requested', (payload: unknown) => this.acceptSessionRepairRequested(payload));
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibilityChange);
     if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
   }
@@ -450,6 +451,38 @@ export class MultiplexedRelayConnection {
     } catch { return []; } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
+  /** K3-307 room handlers for the peer's content-free "fresh session" request. */
+  private readonly sessionRepairHandlers = new Map<string, () => void>();
+  public onSessionRepairRequested(roomId: string, handler: () => void): void { this.sessionRepairHandlers.set(roomId, handler); }
+
+  private acceptSessionRepairRequested(payload: unknown): void {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    const body = payload as Record<string, unknown>;
+    if (Object.keys(body).sort().join('\0') !== ['connectionGeneration', 'roomId', 'subscriptionNonce', 'version'].sort().join('\0') ||
+        body.version !== MUX_RELAY_PROTOCOL_VERSION || typeof body.roomId !== 'string') return;
+    const room = this.rooms.get(body.roomId);
+    if (!room || body.connectionGeneration !== this.socket.id || body.connectionGeneration !== this.authenticatedGeneration || body.subscriptionNonce !== room.nonce) return;
+    try { this.sessionRepairHandlers.get(room.roomId)?.(); } catch { /* best effort */ }
+  }
+
+  /** K3-307: content-free request for a fresh session over this room's subscription. Never throws. */
+  public async requestSessionRepair(roomId: string, timeoutMs = 4_000): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const room = this.requireRoom(roomId);
+      await this.ensureAuthenticated();
+      const generation = this.socket.id;
+      if (!generation || generation !== this.authenticatedGeneration || !room.nonce || !room.expiresAt || room.expiresAt <= Date.now() || !this.proofProvider) return false;
+      const proof = await this.proofProvider.acquire('relay:signal', { conversationId: room.roomId, routingAddress: room.localRoutingAddress,
+        peerRoutingAddress: room.peerRoutingAddress, connectionGeneration: generation });
+      const response = await Promise.race([
+        this.emitAck('mux-session-repair-request', { version: MUX_RELAY_PROTOCOL_VERSION, roomId: room.roomId, ...proof, proofOperation: 'relay:signal' }),
+        new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
+      ]);
+      return response?.status === 'ok' && response.roomId === room.roomId && (response as Record<string, unknown>).forwarded === true;
+    } catch { return false; } finally { if (timer !== undefined) clearTimeout(timer); }
+  }
+
   private async acceptRoomSuspended(payload: unknown): Promise<void> {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
     const body = payload as Record<string, unknown>;
@@ -624,6 +657,8 @@ export class MultiplexedRoomTransportManager implements TransportManager, Transp
     return this.connection.requestCallWake(this.roomId, kind, wakeId, timeoutMs);
   }
   public requestCallRelay(timeoutMs?: number): Promise<CallRelayIceServer[]> { return this.connection.requestCallRelay(this.roomId, timeoutMs); }
+  public requestSessionRepair(timeoutMs?: number): Promise<boolean> { return this.connection.requestSessionRepair(this.roomId, timeoutMs); }
+  public onSessionRepairRequested(handler: () => void): void { this.connection.onSessionRepairRequested(this.roomId, handler); }
   public waitForPeerJoin(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void } { return this.connection.waitForPeerJoin(this.roomId, timeoutMs); }
   public connectionState(): TransportConnectionState { return this.connection.connectionState(); }
   public capabilities() { return { envelopes: true, blobs: false, localOnly: false }; }

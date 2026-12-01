@@ -159,6 +159,29 @@ export class SocketIoRelayTransport implements Transport {
         } catch { return 'unknown'; } finally { if (timer !== undefined) clearTimeout(timer); }
     }
 
+    /** K3-307: content-free request for a fresh session from the other participant of this room. Never throws. */
+    public async requestSessionRepair(timeoutMs = 4_000): Promise<boolean> {
+        const desired = this.desiredConversation;
+        if (!desired || !this.proofProvider || !this.socket.connected) return false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const carrier = await this.proofProvider.acquire('relay:signal', { conversationId: desired.conversationId });
+            if (!carrier) return false;
+            const response = await Promise.race([
+                this.emitWithAck<{ status?: string; forwarded?: boolean }>('session-repair-request', { version: 1, ...carrier, proofOperation: 'relay:signal' }),
+                new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
+            ]);
+            return response?.status === 'ok' && response.forwarded === true;
+        } catch { return false; } finally { if (timer !== undefined) clearTimeout(timer); }
+    }
+
+    private sessionRepairHandler?: () => void;
+    /** K3-307: the relay forwards the peer's request as an empty event; the conversation decides what to do. */
+    public onSessionRepairRequested(handler: () => void): void {
+        if (!this.sessionRepairHandler) this.socket.on('session-repair-requested', () => { try { this.sessionRepairHandler?.(); } catch { /* best effort */ } });
+        this.sessionRepairHandler = handler;
+    }
+
     /** Short-lived TURN servers for a call in this room ([] when the relay has none or on any failure). */
     public async requestCallRelay(timeoutMs = 4_000): Promise<CallRelayIceServer[]> {
         const desired = this.desiredConversation;

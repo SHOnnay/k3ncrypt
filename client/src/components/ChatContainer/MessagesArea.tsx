@@ -10,7 +10,7 @@ import { decideScroll, isNearBottom, messageKeys } from '../../product/messageLi
 import './MessagesArea.css';
 
 export const MessagesArea: React.FC = () => {
-  const { messages, channelHash } = useChat();
+  const { messages, channelHash, sessionNote } = useChat();
   const areaRef = useRef<HTMLElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
@@ -54,6 +54,7 @@ export const MessagesArea: React.FC = () => {
           {messages.map((message, index) => (
             <MessageBubble key={keys[index]} message={message} />
           ))}
+          {sessionNote ? <p className="session-note" role="status" data-testid="session-note">{sessionNote}</p> : null}
           <div ref={messagesEndRef} />
         </>
       )}

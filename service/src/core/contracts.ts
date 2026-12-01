@@ -114,6 +114,10 @@ export interface Transport {
     requestCallRelay?(timeoutMs?: number): Promise<CallRelayIceServer[]>;
     /** Resolves true when the peer joins the room, false on timeout or cancel. */
     waitForPeerJoin?(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void };
+    /** K3-307: asks the other participant for a fresh session (content-free). True when the relay forwarded it. Never throws. */
+    requestSessionRepair?(timeoutMs?: number): Promise<boolean>;
+    /** K3-307: called when the other participant asks this device for a fresh session (content-free). */
+    onSessionRepairRequested?(handler: () => void): void;
 }
 
 /** Chooses among transports without creating or resetting cryptographic state. */

@@ -166,6 +166,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [profileDisplayName, setProfileDisplayNameState] = useState('You');
   const [accountState, setAccountState] = useState<'checking' | 'new' | 'locked' | 'ready'>('checking');
   const [sessionError, setSessionError] = useState<string>();
+  const [sessionNote, setSessionNote] = useState<string>();
   const [sessionHealth, setSessionHealth] = useState<'healthy' | 'unhealthy' | 'renewal-pending'>('healthy');
   const [syncStatus, setSyncStatus] = useState<'unavailable' | 'recovering' | 'ready' | 'blocked'>('unavailable');
   const [privacyPreferences, setPrivacyPreferences] = useState<PrivacyPreferences>(readPrivacyPreferences);
@@ -648,6 +649,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     let profileFingerprint: string | undefined;
     let receivedPeerProfile = false;
     const scheduleProfile = () => { window.setTimeout(() => { void shareProfile(conversation, secureVault, profileFingerprint).catch(() => undefined); }, 0); };
+    // K3-307: the automatic repair shows one quiet note in this chat; checked status is untouched.
+    conversation.onSessionRepaired((note) => { if (selectedConversation.current === conversation) setSessionNote(note); });
     conversation.onSessionHealthUpdate((health) => {
       if (selectedConversation.current !== conversation) return;
       setSessionHealth(health);
@@ -2013,6 +2016,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     profileDisplayName,
     accountState,
     sessionError,
+    sessionNote,
     sessionHealth,
     syncStatus,
     privacyPreferences,

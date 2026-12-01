@@ -79,6 +79,17 @@ export class VodozemacRuntime {
     public get activeSessionId(): string | undefined { return this.session?.sessionId(); }
 
     /**
+     * K3-307: drops the in-memory session so a verified fresh pre-key session can replace it. The durable session
+     * record is replaced by the caller's single CAS; if that fails the caller restores the old session.
+     */
+    public retireActiveSession(): void {
+        this.requireState('active', 'persisted');
+        this.session?.destroy();
+        this.session = undefined;
+        this.state = 'identity-restored';
+    }
+
+    /**
      * Narrow application boundary for authenticated call composition. The
      * opaque session adapter is returned only while the modern session is
      * active; its identity/account handles and persistence keys never leave

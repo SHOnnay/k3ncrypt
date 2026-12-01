@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign as ed25519Sign, webcrypto } from 'crypto';
 import type { SecureStorage, TransportManager, EncryptedEnvelope } from '../core/contracts';
 import type { VodozemacAccountHandle } from '../identity/vodozemacIdentity';
 import type { VodozemacSessionHandle } from '../core/vodozemacCryptoSession';
+import { sessionRepairRollout } from './sessionRepair';
 import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, staleTabLease, type SignedModernInvitation } from './modernConversation';
 
 it('treats a tab lease that is not refreshed as a closed tab, and a refreshed one as a live tab', () => {
@@ -2421,4 +2422,112 @@ it('rejects a changed durable peer identity instead of replacing the existing pi
     const restored = new ModernConversation(storage, loader, fakeTransport().transport);
     try { await expect(restored.connect(room, key(9), remoteAddress, await remoteCommitment())).rejects.toThrow('pinned contact'); expect(await storage.read('contact-identity', remoteAddress)).toEqual(pin); }
     finally { await restored.close(false); }
+});
+
+describe('K3-307 automatic session repair (receiver)', () => {
+    beforeAll(() => { sessionRepairRollout.sendRequests = true; });
+    afterAll(() => { sessionRepairRollout.sendRequests = false; });
+    it('reader-first: this release sends no request while the rollout switch is off', async () => {
+        sessionRepairRollout.sendRequests = false;
+        try {
+            const { conversation, requestSessionRepair } = await establishedChecked();
+            poisonedCiphertext = 'poisoned';
+            try {
+                await receiveDecision(conversation, envelope('poisoned-lost', 1), remoteAddress);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                expect(requestSessionRepair).not.toHaveBeenCalled();
+            } finally { poisonedCiphertext = undefined; await conversation.close(); }
+        } finally { sessionRepairRollout.sendRequests = true; }
+    });
+    const envelope = (ciphertext: string, messageType: 0 | 1): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1',
+        data: { version: 1, olmMessage: JSON.stringify({ version: 1, message_type: messageType, ciphertext }) } });
+    const establishedChecked = async () => {
+        jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
+        jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
+        jest.mocked(claimVodozemacOneTimeKey).mockResolvedValue(bundle.oneTimeKeys[0]);
+        const storage = new Storage();
+        const initial = new ModernConversation(storage, loader, fakeTransport().transport);
+        await initial.connect(room, key(9), remoteAddress, await remoteCommitment());
+        await initial.send('establish the existing session');
+        await initial.acceptDelivery('relay-1');
+        await initial.verifyContact(true);
+        await initial.close();
+        const received: string[] = [];
+        const notes: string[] = [];
+        const fake = fakeTransport();
+        const requestSessionRepair = jest.fn(async () => true);
+        Object.assign(fake.transport, { requestSessionRepair, onSessionRepairRequested: () => undefined });
+        const conversation = new ModernConversation(storage, loader, fake.transport);
+        await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage, received));
+        conversation.onSessionRepaired((note) => notes.push(note));
+        return { storage, conversation, received, notes, requestSessionRepair };
+    };
+
+    it('a dropped first message asks for repair, the fresh session from the same checked key is accepted, and later messages decrypt', async () => {
+        const { conversation, received, notes, requestSessionRepair } = await establishedChecked();
+        poisonedCiphertext = 'poisoned';
+        try {
+            await expect(receiveDecision(conversation, envelope('poisoned-lost', 1), remoteAddress)).resolves.toEqual({ outcome: 'retryable' });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(requestSessionRepair).toHaveBeenCalledTimes(1);
+            const before = inboundSessionCreations;
+            await expect(receiveDecision(conversation, envelope('poisoned-fresh-prekey', 0), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+            expect(inboundSessionCreations).toBe(before + 1);
+            expect(notes).toEqual(['Secure session renewed']);
+            expect(await conversation.getContact()).toMatchObject({ verification: 'verified', changeStatus: 'unchanged' });
+            await expect(receiveDecision(conversation, envelope('good-after-repair', 1), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+            expect(received).toEqual(['android first message', 'restored established message']);
+        } finally { poisonedCiphertext = undefined; await conversation.close(); }
+    });
+
+    it('a fresh session signed by a different identity key goes to review, never auto-accepted', async () => {
+        const { conversation, notes } = await establishedChecked();
+        poisonedCiphertext = 'poisoned';
+        try {
+            await receiveDecision(conversation, envelope('poisoned-lost', 1), remoteAddress);
+            const otherSigner = generateKeyPairSync('ed25519');
+            jest.mocked(fetchVodozemacBundle).mockResolvedValue({ ...bundle, identity: { curve25519: key(11), ed25519: rawEd25519Public(otherSigner) } });
+            const before = inboundSessionCreations;
+            await expect(receiveDecision(conversation, envelope('poisoned-fresh-prekey', 0), remoteAddress))
+                .resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'identity-changed' });
+            expect(inboundSessionCreations).toBe(before);
+            expect(notes).toEqual([]);
+        } finally { poisonedCiphertext = undefined; await conversation.close(); }
+    });
+
+    it('without an open window (no undecryptable message first) a fresh session is not adopted', async () => {
+        const { conversation, notes } = await establishedChecked();
+        poisonedCiphertext = 'poisoned';
+        try {
+            const before = inboundSessionCreations;
+            await expect(receiveDecision(conversation, envelope('poisoned-fresh-prekey', 0), remoteAddress)).resolves.toEqual({ outcome: 'retryable' });
+            expect(inboundSessionCreations).toBe(before);
+            expect(notes).toEqual([]);
+        } finally { poisonedCiphertext = undefined; await conversation.close(); }
+    });
+});
+
+describe('K3-307 automatic session repair (sender honours the request)', () => {
+    it('retires the session for a checked contact so the next message starts a fresh pre-key session; refuses an unchecked contact', async () => {
+        jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
+        jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
+        jest.mocked(claimVodozemacOneTimeKey).mockResolvedValue(bundle.oneTimeKeys[0]);
+        const storage = new Storage();
+        const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
+        await conversation.connect(room, key(9), remoteAddress, await remoteCommitment());
+        await conversation.send('establish the existing session');
+        await conversation.acceptDelivery('relay-1');
+        await expect(conversation.honourSessionRepairRequest()).resolves.toBe(false); // not checked yet
+        await conversation.verifyContact(true);
+        const notes: string[] = [];
+        conversation.onSessionRepaired((note) => notes.push(note));
+        const outboundBefore = outboundSessionCreations;
+        await expect(conversation.honourSessionRepairRequest()).resolves.toBe(true);
+        expect(conversation.hasEstablishedSession()).toBe(false);
+        expect(notes).toEqual(['Secure session renewed']);
+        await conversation.send('first message on the fresh session');
+        expect(outboundSessionCreations).toBe(outboundBefore + 1);
+        expect(await conversation.getContact()).toMatchObject({ verification: 'verified', changeStatus: 'unchanged' });
+        await conversation.close();
+    });
 });
