@@ -10,7 +10,7 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 
 /** Called ONLY after existing authenticated room admission. This pointer never authorizes a relay operation. */
 export type RouteRejectReason = 'not-current' | 'device-inactive' | 'epoch-mismatch' | 'no-registration' | 'room-missing' | 'room-closed' |
-  'control-mismatch' | 'no-prekey' | 'routing-proof-mismatch' | 'prekey-identity-invalid' | 'signing-key-mismatch' | 'fingerprint-mismatch' |
+  'control-mismatch' | 'no-prekey' | 'routing-proof-mismatch' | 'prekey-identity-invalid' | 'verification-key-mismatch' | 'fingerprint-mismatch' |
   'route-limit' | 'concurrent-update' | 'trust-changed';
 
 /** `onReject` receives a fixed reason code only (no ids) so a silently missing wake route can be diagnosed from relay logs. */
@@ -32,7 +32,7 @@ export async function captureAdmittedWakeRoute(db: Db, input: AdmittedWakeRoute,
   if (!publication) return reject('no-prekey');
   if (!equalHash(hash(`k3ncrypt-prekey-renewal-v1\0${input.routingProof}`), publication.renewalProofHash)) return reject('routing-proof-mismatch');
   if (!identity || !/^[A-Za-z0-9_-]{43}$/.test(identity.curve25519 ?? '')) return reject('prekey-identity-invalid');
-  if (identity.ed25519 !== device.verificationKeyReference) return reject('signing-key-mismatch');
+  if (identity.ed25519 !== device.verificationKeyReference) return reject('verification-key-mismatch');
   const digest = createHash('sha256').update(`k3ncrypt:vodozemac-identity:v1\0${identity.curve25519}\0${identity.ed25519}`).digest('base64url').toUpperCase();
   const fingerprint = `K3 ${digest.match(/.{1,4}/g)!.join(' ')}`;
   if (fingerprint !== device.deviceIdentityReference) return reject('fingerprint-mismatch');
