@@ -9,7 +9,6 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 
 | # | Story | Check | Steps | Record | Hands? | When | Pass |
 |---|---|---|---|---|---|---|---|
-| 1 | Build | Install the latest build over the app (data kept) | local RC install script, name U2-rc7 | sha, "Success" | adb | first, before every other item | opens with chats intact |
 | 2 | K3-205 | Chat-open jank on step 2 (`b9b4e41`) | phone idle and plugged; `jank-open.sh "K3 Test Caller" 8` then `jank-over32.sh`; twice (second is warm) | % janky, frames >32 ms, 99th | adb only | after 1 | <5% janky and 0 frames >32 ms (RC3: 10.5%, 36). If not met: Perfetto trace of 3 opens, attach |
 | 3 | U2 | Owner look-over, Light and Dark | fonts; bars; chat list; avatars AV2-A (both themes); logo = avatar size; chat header; mute dialog; wallpaper + picker; Contact info; boot; Contacts (+ and ⋯, A–Z, search); Calls tab (All / Missed); Settings (profile card, tiles, switches, each page opens); search (names + messages, highlight, recent, empty) | one line per item | **owner** | after 1 | owner OK per item |
 | 4 | Bugged | Owner look-over | Settings › Appearance › Bugged; then boot after unlock (log lines are real: fingerprint, keystore, vault ms, chats, relay); chats; a chat; a call; cursor block/line/underscore; accents Cobalt/Amber/Cyan; boot log and dot matrix switches; back to Light and Dark (must look exactly as before) | one line per item | **owner** | after 3 | owner OK |
@@ -34,5 +33,11 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - **Jank on RC3:** 10.53% janky (was 18.5% at baseline, 13.4% on RC2); 36 frames >32 ms; still not met [physical device].
 - **K3-204 unlock → connected:** 1.52 / 1.48 / 1.42 s, so 2 of 3 runs meet ≤1.5 s [physical device] [production].
 - **RC4 call:** connected; Mute, Loudspeaker and End shown; no route picker without a headset (correct) [physical device] [production]. The return to the chat was not seen, because the owner was using the phone.
+
+## Session 2026-12-01 results
+- **RC7 installed** over the app, data kept (sha `832ef978…b22ac`) [physical device].
+- **K3-205 jank on RC7:** 14.06% / 13.84% janky, 56 / 47 frames over 32 ms, 99th 85 / 77 ms. Missed, and worse than RC3 (10.5%, 36) [physical device]. A Perfetto trace of 3 opens was taken (15.6 MB, kept locally, not in the repo) and is not yet analysed.
+- **K3-204 unlock → connected:** 1.77 / 1.79 / 1.90 s; chat list 0.85–0.99 s. Over 1.5 s, slower than RC3 [physical device] [production].
+- **Restore fix:** the log shows one successful restore (57 ms) and no failures; it stays passive.
 
 **Current size:** 7 items; 2 need the owner (look-overs), 1 passive. Run in the order of the "When" column.
