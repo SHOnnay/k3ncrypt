@@ -278,7 +278,9 @@ const connectionListener = (socket: CustomSocket, io) => {
   onSafe(socket, "chat-join", async (data: any, ack: Ack) => {
     if (!controlEventLimiter.consume(socket.id)) { ack({ error: 'Rate limit exceeded.' }); return; } // M3e
     if (socket.muxConnectionGeneration) { ack({ error: 'Legacy room join is unavailable on a multiplexed connection.' }); return; }
-    const rejectJoin = (error: string, code: string) => { countJoinRejection(code); ack(process.env.NODE_ENV === 'production' ? { error } : { error, code }); };
+    // Production hides rejection codes, except 'routing-authorization': it is only reachable after the room-control check
+    // passed, and it tells the device that this address is no longer its own, so the chat needs a new invitation.
+    const rejectJoin = (error: string, code: string) => { countJoinRejection(code); ack(process.env.NODE_ENV === 'production' && code !== 'routing-authorization' ? { error } : { error, code }); };
     const { userID, channelID, controlCapability, routingProof, deviceAuthorizationProof, proofNonce, protocolFeatures } = data || {};
     const parsedFeatures = parseProtocolFeatures(protocolFeatures);
     if (!data || typeof data !== 'object' || Array.isArray(data) ||

@@ -286,6 +286,7 @@ suite('durable optional wakes on disposable Mongo', () => {
   });
   // --- B11 durable route ownership: ownership does not depend on pre-key publication expiry. ---
   const adoptOwnership = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    process.env.K3NCRYPT_DURABLE_ROUTING = 'true';
     const device = (await new MongoDeviceTrustStore(db).read(f.input.account, f.input.device))!;
     return new RoutingOwnershipStore(db, client).adopt(f.room, f.address, f.input.routingProof, device, Date.now() + 30_000);
   };
@@ -304,6 +305,15 @@ suite('durable optional wakes on disposable Mongo', () => {
     expect(reasons).toEqual([]);
     expect(await validWakeRoute(db, f.row, [routeKey(f.room, f.address)])).toBe(true);
     expect(await callWakeRecipientOwned(db, f.room, f.address, f.row)).toBe(true);
+  });
+
+  test('with durable routing switched off, owned rooms get no wake route and no call wake', async () => {
+    const f = await fixture(); await adoptOwnership(f); await db.collection(PUSH_ROUTES).deleteMany({});
+    process.env.K3NCRYPT_DURABLE_ROUTING = 'false';
+    try {
+      expect(await captureAdmittedWakeRoute(db, f.input)).toBe(false);
+      expect(await callWakeRecipientOwned(db, f.room, f.address, f.row)).toBe(false);
+    } finally { process.env.K3NCRYPT_DURABLE_ROUTING = 'true'; }
   });
 
   test("a removed contact's route stays revoked even if a fresh publication appears", async () => {

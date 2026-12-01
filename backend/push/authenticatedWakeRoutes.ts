@@ -3,7 +3,7 @@ import type { Db } from 'mongodb';
 import { MongoDeviceTrustStore } from '../security/durableDeviceTrust';
 import type { PushRow } from './privateWake';
 import { ownerKey, PUSH_ROUTES, routeKey, type RouteDocument } from './durableWakeStore';
-import { hasOwnerRecord, readCurrentOwner } from '../security/routingOwnership';
+import { durableRoutingEnabled, hasOwnerRecord, readCurrentOwner } from '../security/routingOwnership';
 
 export type AdmittedWakeRoute = { account: string; device: string; epoch: number; room: string; address: string; control: string; routingProof: string; current: () => boolean };
 const equalHash = (actual: string, expected: unknown): boolean => typeof expected === 'string' && /^[a-f0-9]{64}$/.test(expected) && timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'));
@@ -36,6 +36,8 @@ export async function captureAdmittedWakeRoute(db: Db, input: AdmittedWakeRoute,
   if (!equalHash(hash(input.control), room.controlCapabilityHash)) return reject('control-mismatch');
   let fingerprint: string;
   if (await hasOwnerRecord(db, input.room, input.address)) {
+    // Same switch as admission: with durable routing off, owned rooms admit nobody, so they get no wake route either.
+    if (!durableRoutingEnabled()) return reject('owner-inactive');
     // Durable ownership (B11): bound to the proven device, independent of pre-key publication expiry. A tombstone
     // (removed contact) or an owner on another or revoked device never yields a route.
     const owner = await readCurrentOwner(db, input.room, input.address);

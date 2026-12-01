@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import type { Db } from 'mongodb';
 import { maintenanceModeEnabled } from '../operations/maintenanceGate';
 import { registrationsForRoute, validWakeRoute } from './authenticatedWakeRoutes';
-import { hasOwnerRecord, readCurrentOwner } from '../security/routingOwnership';
+import { durableRoutingEnabled, hasOwnerRecord, readCurrentOwner } from '../security/routingOwnership';
 import { routeKey, wakeSchemaReady } from './durableWakeStore';
 import { MongoPushStore, pushConfigured, sendFcm, type PushRow, type WakePayload } from './privateWake';
 import { WakeDispatcher, emptyWakeCounters, type WakeCounters } from './wakeDispatcher';
@@ -79,6 +79,7 @@ export const privateCallWakeCounters = (db: Db): Readonly<WakeCounters> => dispa
  */
 export const callWakeRecipientOwned = async (db: Db, room: string, recipient: string, row: Pick<PushRow, 'accountIdentityReference' | 'deviceId' | 'trustEpoch' | 'deviceIdentityReference'>): Promise<boolean> => {
   if (await hasOwnerRecord(db, room, recipient)) {
+    if (!durableRoutingEnabled()) return false; // owned rooms admit nobody with durable routing off (review finding 2)
     const owner = await readCurrentOwner(db, room, recipient);
     return !!owner && owner.accountIdentityReference === row.accountIdentityReference && owner.deviceId === row.deviceId &&
       owner.deviceEpoch === row.trustEpoch && owner.identityReference === row.deviceIdentityReference;
@@ -94,7 +95,8 @@ export const requestCallWake = (db: Db | undefined, input: CallWakeRequest): voi
 
 async function run(db: Db, input: CallWakeRequest): Promise<void> {
   // Fixed reason codes only (no ids): a call that does not ring must be explainable from the relay log.
-  const drop = (reason: string): void => { console.log('call_wake_dropped', { kind: input.kind, reason }); };
+  // Rate-limited rings are not logged: the limiter exists so abuse costs nothing, including log volume.
+  const drop = (reason: string): void => { if (reason !== 'rate-limited') console.log('call_wake_dropped', { kind: input.kind, reason }); };
   const now = Date.now();
   const callerKey = hashKey(input.callerAccount, input.callerDevice);
   const targetRoute = routeKey(input.room, input.recipient);
