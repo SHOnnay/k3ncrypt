@@ -4,7 +4,7 @@ Status: spec + fixtures + Android build (2026-12-01). Web backup is not in v1.
 
 ## What the person gets
 - **A recovery key of 24 words**, created once on the phone from the system random generator. It is never derived from the passphrase, the phone PIN or anything typed. Shown once; the person writes it down; the app asks for 3 of the words back before it counts as saved.
-- **An identity kit** (`k3ncrypt-identity-kit.k3b`): the account and device identity, the pinned contacts and their checked state. It is small and changes rarely.
+- **An identity kit** (`k3ncrypt-identity-kit-YYYYMMDD-HHMM.k3b`, a new dated file each time; older kits are never overwritten): the account and device identity, the pinned contacts and their checked state. It is small and changes rarely.
 - **An encrypted history export** (`k3ncrypt-history-YYYYMMDD-HHMM.k3b`): messages, call history, nicknames, mutes and unread counts.
 - Both files go to a **folder the person chooses** (Android's folder picker). The app never uploads them. Nothing goes to K3NCRYPT servers.
 - **Restore on a fresh install**: "Restore from backup" on the welcome screen. Pick the folder, type the 24 words, then the identity kit and the newest history file are restored. Contacts are still checked (same identity keys), and sessions are fresh (see below).
@@ -17,7 +17,7 @@ Status: spec + fixtures + Android build (2026-12-01). Web backup is not in v1.
 5. Your app lock, fingerprint and screenshot settings (set them again on the new phone).
 
 ## Format (fixtures in `android/app/src/test/resources/backup-v1/`)
-- **Words**: a fixed list of 256 words (`BackupWords.kt`, unique, 4–8 letters, the first 4 letters of each word are unique). 23 words carry 184 random bits; the 24th word is a checksum: byte 0 of SHA-256 over the 23 entropy bytes. A typo is caught before any decryption.
+- **Words**: a fixed list of 256 words (`BackupWords.kt`, unique, 4–8 letters, the first 4 letters of each word are unique). 23 words carry 184 random bits; the 24th word is a checksum: byte 0 of SHA-256 over the 23 entropy bytes. Most typos are caught at once; about 1 in 256 passes the checksum and is then refused by the file's authentication (GCM), so a wrong word never opens a backup.
 - **Key**: `archiveKey = HKDF-SHA256(ikm = 23 entropy bytes, salt = "K3NCRYPT/backup/v1", info = "archive-key", 32 bytes)`. No slow KDF is needed: the input is 184 random bits, not a password.
 - **File**: `"K3B1"` magic ‖ 1-byte kind (1 = identity kit, 2 = history) ‖ 12-byte random nonce ‖ AES-256-GCM(archiveKey, nonce, plaintext, aad = magic ‖ kind). The plaintext is UTF-8 JSON: `{ "version": 1, "kind": "...", "createdAt": ms, "records": [ { "ns": "...", "id": "...", "v": base64url } ] }`.
 - **Records**: the vault records opened with the phone's Keystore key, then sealed again under the archive key. On restore they are sealed with the new phone's Keystore key. Raw Keystore material never leaves the phone.
@@ -34,6 +34,10 @@ Olm sessions are never exported (owner rule). After the records are restored:
 4. **Dependency:** restore needs K3-307 *sending* switched on. It ships in the same release that turns `sendRequests` on, after the reader-first release.
 
 ## Safety
+- Showing the words, making a key and exporting each need the phone's fingerprint or screen lock again (an unlocked phone in someone else's hand is not enough). The words screen is never captured; word fields use no autocorrect or keyboard learning.
+- A new key is kept only in memory until the person types back 3 of its words; leaving the page discards it.
+- "Restore from backup" appears only in the release that turns K3-307 requests on (a restored phone needs them for fresh sessions).
+- Restore writes everything (records, the archive key, the "ask for fresh sessions" marker) in one transaction inside the safety copy; an unreadable result is rolled back; a failed rollback is reported, never hidden.
 - **Before restore**, the vault safety copy (`VaultSnapshot`, K3-301) is taken and verified. If any step fails, the vault is put back from it.
 - Restore is refused if the vault already holds an identity (no silent overwrite).
 - The archive is authenticated (GCM). The kind byte and the magic are in the AAD; a history file cannot be passed off as a kit.
