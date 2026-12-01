@@ -76,4 +76,12 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - [ ] Same screens in Light, Dark and Bugged look right.
 - [ ] Lost-phone drill: queued for after K3-308 (not started).
 
+## Session 2026-12-01 (night) — call/message wake regression
+- Reproduced [physical device] [production]: web → phone call, app in background and killed+locked: no ring, no notification; message to killed app: no wake.
+- Cause 1 (fixed in A8.2, `android/n1`): background chats never renewed their pre-key publication (7-day relay TTL); the relay records a chat's wake route only while that publication is live. After the fix every saved chat renews daily [physical device]: one more room got a live publication and a route at once.
+- Cause 2 (fixed in A8.2): 4 of 6 background rooms never joined (peer bundle 404/403 aborted the join).
+- Cause 3 (NOT fixed, needs a decision): those same 4 rooms are older rooms without durable routing ownership whose publication already expired; the relay rejects their join ("Rejected unauthorized routing identity") and cannot be renewed. These chats are cut off until re-invited or a repair path exists.
+- [ ] After B11 + A8.2: 5 calls app killed + screen locked, 5 with app in background (target 10/10 ring) — only in rooms that still have a route.
+- [ ] Read relay `call_wake_dropped` / `push_route_capture_rejected` counts after the run.
+
 **Current size:** owner look-overs (U2, Bugged), item 7 (real backup), lost-phone drill and repair e2e after K3-308, mobile-data calls when a SIM is available, restore log (passive).
