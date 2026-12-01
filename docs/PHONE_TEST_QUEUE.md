@@ -9,12 +9,11 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 
 | # | Story | Check | Steps | Record | Hands? | When | Pass |
 |---|---|---|---|---|---|---|---|
-| 2 | K3-205 | Chat-open jank on step 2 (`b9b4e41`) | phone idle and plugged; `jank-open.sh "K3 Test Caller" 8` then `jank-over32.sh`; twice (second is warm) | % janky, frames >32 ms, 99th | adb only | after 1 | <5% janky and 0 frames >32 ms (RC3: 10.5%, 36). If not met: Perfetto trace of 3 opens, attach |
-| 3 | U2 | Owner look-over, Light and Dark | fonts; bars; chat list; avatars AV2-A (both themes); logo = avatar size; chat header; mute dialog; wallpaper + picker; Contact info; boot; Contacts (+ and ⋯, A–Z, search); Calls tab (All / Missed); Settings (profile card, tiles, switches, each page opens); search (names + messages, highlight, recent, empty) | one line per item | **owner** | after 1 | owner OK per item |
-| 4 | Bugged | Owner look-over | Settings › Appearance › Bugged; then boot after unlock (log lines are real: fingerprint, keystore, vault ms, chats, relay); chats; a chat; a call; cursor block/line/underscore; accents Cobalt/Amber/Cyan; boot log and dot matrix switches; back to Light and Dark (must look exactly as before) | one line per item | **owner** | after 3 | owner OK |
-| 5 | U2 calls | Call end-to-end | phone calls the web test peer (`call-ui-check.sh`; adb taps our own Call button only, never Answer); Loudspeaker on/off; web side leaves | back in the chat with "Call ended · m:ss"; a Calls-tab row; Missed filter | adb + web peer | phone idle | yes / yes / yes |
-| 6 | Restore fix (`b02a6c3`) | Identity restore after resume | normal use over several hours: lock the phone, come back, open the app | any "could not be restored" or welcome screen | **owner, passive** | ongoing | never the welcome screen |
-| 7 | K3-204 | Unlock → connected | `connect-timing.sh` ×3 | RELAY_CONNECTION ms | adb only | after 1 | ≤1.5 s (last: 1.52 / 1.48 / 1.42) |
+| 1 | RC8 | Install + measure | local RC8 measure script: installs RC8 over the app (data kept), 2 jank passes of 8 opens, 3 cold starts with every stage | sha; % janky, frames >32 ms; RELAY_CONNECTION and each stage | adb only, phone idle | first | jank <5% and 0 frames >32 ms; connect ≤1.5 s. If missed: new trace of 3 opens |
+| 2 | U2 | Owner re-check of the changed items | avatars multicolour (Light and Dark); no check in chat header; Contacts shows only "Not checked" in warning colour; Settings opens on its main page after another tab; search: floating field, back arrow cancels, X clears, swipe-back closes search (app stays), results line up with chat rows | one line each | **owner** | after 1 | owner OK |
+| 3 | Bugged | Owner re-check against the reference | avatars (square, two letters, reference colours); chat bubbles and composer prompt; lowercase tabs with accent bar; names in Martian Mono; call screen (ring, step log, 3-column controls, end-call bar) | one line each | **owner** | after 1 | owner OK |
+| 4 | U2 calls | Call end-to-end (Light and Bugged) | phone calls the web test peer (adb taps our own Call button only, never Answer); Loudspeaker on/off; web side leaves | back in the chat with "Call ended · m:ss"; Calls-tab row; Bugged call log shows real times | adb + web peer | phone idle | yes |
+| 5 | Restore fix (`b02a6c3`) | Identity restore after resume | normal use over hours | any welcome screen | **owner, passive** | ongoing | never |
 
 ## Session 2026-11-30 (evening) results
 - **K3-301:** passed 4/4 runs [physical device, test-ID build].
@@ -40,4 +39,13 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - **K3-204 unlock → connected:** 1.77 / 1.79 / 1.90 s; chat list 0.85–0.99 s. Over 1.5 s, slower than RC3 [physical device] [production].
 - **Restore fix:** the log shows one successful restore (57 ms) and no failures; it stays passive.
 
-**Current size:** 7 items; 2 need the owner (look-overs), 1 passive. Run in the order of the "When" column.
+## Session 2026-12-01 (trace) findings
+- **Trace of 3 opens on RC7:** analysed with Perfetto trace_processor v59.1 (official, sha256 checked). There were 5 long frames, one per open or back, up to 65 ms each. Each had ~30 ms of recomposition and ~30 ms of draw recording on the main thread.
+- **Cause of the draw time:** every icon (delivery ticks, avatar Marks, row icons) had its own vector painter, which rasterises on the CPU at its first draw, on every chat open.
+- **Fixed in `7f332f4`:**
+  - icons are rasterised once per process and size;
+  - the avatar Mark is drawn directly;
+  - the shadow paint is cached.
+- **Connect regression (1.8 s):** the new call-history load read the vault at unlock, alongside the connect path. It is moved to after the relay connects (or after 3 s). This is a hypothesis: it was not measured, because the phone disconnected before the stage comparison.
+
+**Current size:** 5 items; run 1 first, as soon as the phone is connected.
