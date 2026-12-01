@@ -1,5 +1,11 @@
 # K3NCRYPT handoff — 2026-11-30
 
+**Status 2026-12-02** — wake regression root cause and B11 + A8.3.
+- Cause: a device's wake route (and, in never-owned rooms, its whole admission) depended on its 7-day pre-key publication; background chats never renewed it. Chats left unopened a week lost call and message wakes; 4 older rooms are cut off for good.
+- A8.2/A8.3 (`android/n1` `e888cfb`, installed): every saved chat renews daily, joins even if the peer's publication expired, and a chat the relay refuses for good shows "Needs a new invitation" (brave inc, chrome, ammu; plus the test caller). Per-chat beta logs removed.
+- B11 (`beta-now` `3c670e5`): wake routes and call wakes follow durable route ownership. Integration tests: offline 30 days keeps routes (fails on old code), removed contact stays revoked, unproven device cannot claim. No migration; backup taken; runbook `docs/releases/RELAY_RELEASE_RUNBOOK.md`.
+- Open: independent review pending; 90-day wake routes need an FCM-off schema migration (routes are 30 days, refreshed every join); `backend/api/prekeys.test.ts` has one failure that predates this work.
+
 **BIG RUN status (2026-12-01, late)** — Android `android/n1` `40e9193`, web `beta-now` `a270a42`, both unpushed.
 - Done: Dark glow fix (`92f260d`); theme lock (`e68ee59`): 13 screens × Light/Dark/Bugged Paparazzi goldens, gate = `testDebugUnitTest verifyPaparazziDebug`; all old goldens re-recorded after the Dark fix; A8 built (`0.1.0-beta.39`, sha256 `379943cb…2ca377`), `/api/version` + release notes committed; WhatsApp-style back (`e1d56e8`); Invite someone (`65727d6`); A8.1 phone build installed (sha256 `acfa1c90…08c8c5`, not published).
 - Waiting on the owner: push both repos, create GitHub pre-release `v0.1.0-beta.39` with the A8 APK, then run `scripts/update-site-download.sh` on `main`.
