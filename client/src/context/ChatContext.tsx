@@ -167,6 +167,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [accountState, setAccountState] = useState<'checking' | 'new' | 'locked' | 'ready'>('checking');
   const [sessionError, setSessionError] = useState<string>();
   const [sessionNote, setSessionNote] = useState<string>();
+  const [turnConfigured, setTurnConfigured] = useState(false);
   const [sessionHealth, setSessionHealth] = useState<'healthy' | 'unhealthy' | 'renewal-pending'>('healthy');
   const [syncStatus, setSyncStatus] = useState<'unavailable' | 'recovering' | 'ready' | 'blocked'>('unavailable');
   const [privacyPreferences, setPrivacyPreferences] = useState<PrivacyPreferences>(readPrivacyPreferences);
@@ -448,6 +449,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const webrtc = getRuntimeConfig().webrtc;
       const preferences = privacyPreferencesRef.current;
       const relay = preferences.connectionHelper ? await callRelayForCall(conversation) : [];
+      // TURN stays off until the relay is configured; only a real turn:/turns: server counts.
+      setTurnConfigured(relay.some((server) => [server.urls].flat().some((url) => typeof url === 'string' && /^turns?:/.test(url))));
       return callIceConfig(webrtc.iceServers, preferences.connectionHelper, webrtc.connectionHelper, relay, preferences.alwaysRelayCalls, webrtc.iceTransportPolicy);
     });
     modernCallCompositionRef.current = receiver.composition;
@@ -2017,6 +2020,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     accountState,
     sessionError,
     sessionNote,
+    turnConfigured,
     sessionHealth,
     syncStatus,
     privacyPreferences,

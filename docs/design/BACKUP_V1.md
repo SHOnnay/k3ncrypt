@@ -1,0 +1,45 @@
+# Backup v1 (K3-303 / K3-304) — spec
+
+Status: spec + fixtures + Android build (2026-12-01). Web backup is not in v1.
+
+## What the person gets
+- **A recovery key of 24 words**, created once on the phone from the system random generator. It is never derived from the passphrase, the phone PIN or anything typed. Shown once; the person writes it down; the app asks for 3 of the words back before it counts as saved.
+- **An identity kit** (`k3ncrypt-identity-kit.k3b`): the account and device identity, the pinned contacts and their checked state. It is small and changes rarely.
+- **An encrypted history export** (`k3ncrypt-history-YYYYMMDD-HHMM.k3b`): messages, call history, nicknames, mutes and unread counts.
+- Both files go to a **folder the person chooses** (Android's folder picker). The app never uploads them. Nothing goes to K3NCRYPT servers.
+- **Restore on a fresh install**: "Restore from backup" on the welcome screen. Pick the folder, type the 24 words, then the identity kit and the newest history file are restored. Contacts are still checked (same identity keys), and sessions are fresh (see below).
+
+## Never recoverable (shown in plain words in Settings › Backup)
+1. Messages and calls after the last history export.
+2. Anything, if both the 24 words and the backup files are lost. Nobody, including K3NCRYPT, can open a backup without the words.
+3. Files people sent you (only the encrypted link is kept; the file itself expires on the server after 24 hours).
+4. Messages that were still waiting to be sent when the backup was made (they are not resent after a restore, to avoid duplicates).
+5. Your app lock, fingerprint and screenshot settings (set them again on the new phone).
+
+## Format (fixtures in `android/app/src/test/resources/backup-v1/`)
+- **Words**: a fixed list of 256 words (`BackupWords.kt`, unique, 4–8 letters, the first 4 letters of each word are unique). 23 words carry 184 random bits; the 24th word is a checksum: byte 0 of SHA-256 over the 23 entropy bytes. A typo is caught before any decryption.
+- **Key**: `archiveKey = HKDF-SHA256(ikm = 23 entropy bytes, salt = "K3NCRYPT/backup/v1", info = "archive-key", 32 bytes)`. No slow KDF is needed: the input is 184 random bits, not a password.
+- **File**: `"K3B1"` magic ‖ 1-byte kind (1 = identity kit, 2 = history) ‖ 12-byte random nonce ‖ AES-256-GCM(archiveKey, nonce, plaintext, aad = magic ‖ kind). The plaintext is UTF-8 JSON: `{ "version": 1, "kind": "...", "createdAt": ms, "records": [ { "ns": "...", "id": "...", "v": base64url } ] }`.
+- **Records**: the vault records opened with the phone's Keystore key, then sealed again under the archive key. On restore they are sealed with the new phone's Keystore key. Raw Keystore material never leaves the phone.
+
+| Kit (identity) | History | Never exported |
+|---|---|---|
+| account, pickle-key, state, address, profile, profile-published-v1, conversation, conversation-active, contact-verification-v1, contact-nickname, room-message-floor-v1, conversation-removed-v1, removal-outbox-v1 | message, outbound-message, outbound-delivery-state-v1, inbound-digest, inbound-envelope-id-v1, inbound-delivery, join-introduction-seen-v1, room-event-v1, product-call-history, product-muted-chats, product-muted-until, product-unread | session, session-archive, session-renewal-arm, session-repair-state, outbox, outbound-relay-id-v1, inbound-failure-v1, push-token, prekey-publication, routing-prekey-renewal-v1, lifecycle, identity-checkpoint, vault-snapshot-v1, unlock-grace-v1, ui-chat-list, local-invitation-v2, invitation-dismissed-v1, join-introduction-v2 |
+
+## Sessions are fresh after a restore
+Olm sessions are never exported (owner rule). After the records are restored:
+1. The phone publishes a **fresh pre-key set** (new one-time keys), replacing the old ones. Contacts can only start sessions with keys this restored account really holds.
+2. It sends a **K3-307 repair request** to each contact (content-free). A checked contact's phone honours it: it drops its old session and starts a fresh pre-key session, signed by the same identity key the restored phone already has pinned, so it is accepted as a first session.
+3. The chat shows the quiet "Secure session renewed" note. Checked status never changes.
+4. **Dependency:** restore needs K3-307 *sending* switched on. It ships in the same release that turns `sendRequests` on, after the reader-first release.
+
+## Safety
+- **Before restore**, the vault safety copy (`VaultSnapshot`, K3-301) is taken and verified. If any step fails, the vault is put back from it.
+- Restore is refused if the vault already holds an identity (no silent overwrite).
+- The archive is authenticated (GCM). The kind byte and the magic are in the AAD; a history file cannot be passed off as a kit.
+- The archive key is kept on the phone only as a Keystore-sealed vault record (`backup-key-v1`), so later exports need no words. "Create a new recovery key" replaces it; older backups then need the old words.
+
+## Not in v1 (follow-ups)
+- Automatic scheduled exports (v1 exports when the person taps "Back up now").
+- Web backup and restore.
+- Lost-phone drill (K3-304 acceptance on a second phone): queued for the phone.

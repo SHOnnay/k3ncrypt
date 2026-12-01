@@ -95,6 +95,8 @@ export interface ChatContextType {
   sessionError?: string;
   /** K3-307: a quiet note in the open chat ("Secure session renewed"). Never a trust change. */
   sessionNote?: string;
+  /** True once the relay has handed out a real TURN server; "Always relay calls" is hidden until then. */
+  turnConfigured?: boolean;
   sessionHealth: 'healthy' | 'unhealthy' | 'renewal-pending';
   syncStatus: 'unavailable' | 'recovering' | 'ready' | 'blocked';
   privacyPreferences: PrivacyPreferences;
