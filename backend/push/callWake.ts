@@ -79,7 +79,7 @@ export const privateCallWakeCounters = (db: Db): Readonly<WakeCounters> => dispa
  */
 export const callWakeRecipientOwned = async (db: Db, room: string, recipient: string, row: Pick<PushRow, 'accountIdentityReference' | 'deviceId' | 'trustEpoch' | 'deviceIdentityReference'>): Promise<boolean> => {
   if (await hasOwnerRecord(db, room, recipient)) {
-    if (!durableRoutingEnabled()) return false; // owned rooms admit nobody with durable routing off (review finding 2)
+    if (!durableRoutingEnabled()) return false; // owned rooms admit nobody with durable routing off (independent check, finding 2)
     const owner = await readCurrentOwner(db, room, recipient);
     return !!owner && owner.accountIdentityReference === row.accountIdentityReference && owner.deviceId === row.deviceId &&
       owner.deviceEpoch === row.trustEpoch && owner.identityReference === row.deviceIdentityReference;

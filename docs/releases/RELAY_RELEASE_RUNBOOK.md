@@ -1,6 +1,6 @@
 # Relay release runbook (B-releases)
 
-Owner-operated: the owner pushes and deploys. Commands are PowerShell; helpers live in `C:\Users\onnoy\k3ncrypt-secrets`.
+Owner-operated: the owner pushes and deploys. Commands are PowerShell; `<helpers>` below is the private helpers folder on the owner's PC (see the private docs repo).
 
 ## Which kind of release is this?
 
@@ -15,9 +15,9 @@ A change to the push route validator (`device_push_routes_v1`) counts as a migra
 
 1. Word check and tests: `scripts/test-mongo.ps1` and the unit tests green.
 2. Backup (read-only, prints a sha256 and document counts; the URI is never printed):
-   `powershell -File C:\Users\onnoy\k3ncrypt-secrets\backup.ps1`
+   `powershell -File <helpers>\backup.ps1`
 3. Push `beta-now`, then deploy that commit:
-   `powershell -File C:\Users\onnoy\k3ncrypt-secrets\render.ps1 deploy <commit>` and `... render.ps1 wait`
+   `powershell -File <helpers>\render.ps1 deploy <commit>` and `... render.ps1 wait`
 4. Check `/api/health` and `/api/ready` return 200, and `/api/version` returns the expected Android build.
 5. Name the rollback commit in HANDOFF before you start; rolling back is `render.ps1 deploy <rollback>`.
 
