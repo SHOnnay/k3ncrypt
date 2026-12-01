@@ -7,6 +7,17 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 - **Phone checks** are collected in `docs/PHONE_TEST_QUEUE.md` and run in one session.
 - **Models:** Opus for crypto, trust, authorisation, wire format and calls; Sonnet for UI, docs, tests and infrastructure.
 
+## 2026-12-01 BIG RUN additions
+
+| ID | Story | Status |
+|---|---|---|
+| U2-D1 | Dark: reference glow behind messages | Built, awaiting phone (`92f260d`) [unit test] |
+| T-LOCK | Theme regression lock: 13 screens × Light/Dark/Bugged snapshots | Done (`e68ee59`, `65727d6`) [unit test] |
+| A8 | Release 0.1.0-beta.39 | Built and committed; waits for the owner's push and GitHub pre-release |
+| NAV-1 | WhatsApp-style back (search → level up → Chats → exit) | Built, awaiting phone (`e1d56e8`) [unit test] |
+| INV-1 | Invite someone: chooser + three-step intro, three themes | Built, awaiting phone (`65727d6`) [unit test] |
+| E12 | Notifications (names-only/full preview, Reply, call-only key) as A9 | To do |
+
 ## Timeline summary
 
 | Phase | Epics | Agent days | Calendar (realistic) |

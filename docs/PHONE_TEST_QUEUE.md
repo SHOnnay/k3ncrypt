@@ -68,4 +68,12 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - **K3-205 split (A8-rc1)**: compiler-limit warning gone; jank 12.7% / 13.7% / 13.2%, frames >32 ms 37 / 40 / 41 [physical device].
 - **Quick restarts**: 4 restarts ~14 s apart with `am start -W`: all connected (1.94 / 2.18 / 1.89 s, 4th connecting). Earlier misses were the script's `monkey` launch not starting the app. Beta builds now log connection stages to catch the one unexplained 20.5 s failure [physical device] [production].
 
+## Session 2026-12-01 (BIG RUN) — owner checks on A8.1 (installed, `40e9193`)
+- [ ] Dark: soft blue glow at the top of an open chat; chat list and other screens unchanged.
+- [ ] Back from Contacts / Calls / Settings → Chats; back from a Settings page → Settings; back on Chats home leaves the app.
+- [ ] Back with search open closes search first (chat list and inside a chat); back with the mute dialog or long-press sheet open closes it first.
+- [ ] Add someone (+): three choices; Invite someone → three steps → Create invitation → QR/link shown as before; Scan opens the camera; Paste shows the field. Back from a step → the choices.
+- [ ] Same screens in Light, Dark and Bugged look right.
+- [ ] Lost-phone drill: queued for after K3-308 (not started).
+
 **Current size:** owner look-overs (U2, Bugged), item 7 (real backup), lost-phone drill and repair e2e after K3-308, mobile-data calls when a SIM is available, restore log (passive).

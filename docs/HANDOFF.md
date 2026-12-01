@@ -1,5 +1,10 @@
 # K3NCRYPT handoff — 2026-11-30
 
+**BIG RUN status (2026-12-01, late)** — Android `android/n1` `40e9193`, web `beta-now` `a270a42`, both unpushed.
+- Done: Dark glow fix (`92f260d`); theme lock (`e68ee59`): 13 screens × Light/Dark/Bugged Paparazzi goldens, gate = `testDebugUnitTest verifyPaparazziDebug`; all old goldens re-recorded after the Dark fix; A8 built (`0.1.0-beta.39`, sha256 `379943cb…2ca377`), `/api/version` + release notes committed; WhatsApp-style back (`e1d56e8`); Invite someone (`65727d6`); A8.1 phone build installed (sha256 `acfa1c90…08c8c5`, not published).
+- Waiting on the owner: push both repos, create GitHub pre-release `v0.1.0-beta.39` with the A8 APK, then run `scripts/update-site-download.sh` on `main`.
+- Not started: E12 notifications + call-only key (A9), K3-308 authenticated repair, jank work (<5%).
+
 **Start here (10 lines, updated 2026-12-01)**
 1. Product: private 1:1 E2EE messages and calls for family. Android is primary (private repo `android/n1`), web plus relay are second (public repo, release line `beta-now`).
 2. Production runs B10 (`198c1e2`, relay self keep-alive every 10 min ±60 s; rollback `02211f4`) on Render Free Singapore, database Atlas Singapore. The GitHub "Uptime check" Action is disabled; logs since B10 show no cold start, only the B10 deploy start at 12:13Z.
