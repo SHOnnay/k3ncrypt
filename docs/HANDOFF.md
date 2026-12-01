@@ -2,8 +2,8 @@
 
 **Status 2026-12-02** — wake regression root cause and B11 + A8.3.
 - Cause: a device's wake route (and, in never-owned rooms, its whole admission) depended on its 7-day pre-key publication; background chats never renewed it. Chats left unopened a week lost call and message wakes; 4 older rooms are cut off for good.
-- A8.2/A8.3 (`android/n1` `e888cfb`, installed): every saved chat renews daily, joins even if the peer's publication expired, and a chat the relay refuses for good shows "Needs a new invitation" (brave inc, chrome, ammu; plus the test caller). Per-chat beta logs removed.
-- B11 (`beta-now` `3c670e5`): wake routes and call wakes follow durable route ownership. Integration tests: offline 30 days keeps routes (fails on old code), removed contact stays revoked, unproven device cannot claim. No migration; backup taken; runbook `docs/releases/RELAY_RELEASE_RUNBOOK.md`.
+- A8.2/A8.3 (`android/n1` head, installed): every saved chat renews daily, joins even if the peer's publication expired, and a chat the relay refuses for good shows "Needs a new invitation" (brave inc, chrome, ammu; plus the test caller). Per-chat beta logs removed.
+- B11 (`beta-now` head): wake routes and call wakes follow durable route ownership. Integration tests: offline 30 days keeps routes (fails on old code), removed contact stays revoked, unproven device cannot claim. No migration; backup taken; runbook `docs/releases/RELAY_RELEASE_RUNBOOK.md`.
 - Open: 90-day wake routes need an FCM-off schema migration (routes are 30 days, refreshed every join); `backend/api/prekeys.test.ts` has one failure that predates this work.
 
 **BIG RUN status (2026-12-01, late)** — Android `android/n1` `40e9193`, web `beta-now` `a270a42`, both unpushed.
