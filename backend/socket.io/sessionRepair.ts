@@ -17,7 +17,11 @@ export class SessionRepairLimiter {
     const now = this.now();
     const recent = (this.sent.get(key) ?? []).filter((at) => now - at < HOUR_MS);
     if (recent.length >= RELAY_REPAIR_MAX_PER_HOUR) { this.sent.set(key, recent); return false; }
-    if (!this.sent.has(key) && this.sent.size >= MAX_KEYS) return false;
+    if (!this.sent.has(key) && this.sent.size >= MAX_KEYS) {
+      // Independent check finding 8: drop pairs whose last forward is over an hour old before refusing anyone.
+      for (const [k, times] of this.sent) if (!times.some((at) => now - at < HOUR_MS)) this.sent.delete(k);
+      if (this.sent.size >= MAX_KEYS) return false;
+    }
     recent.push(now);
     this.sent.set(key, recent);
     return true;

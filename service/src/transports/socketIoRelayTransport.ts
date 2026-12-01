@@ -178,7 +178,10 @@ export class SocketIoRelayTransport implements Transport {
     private sessionRepairHandler?: () => void;
     /** K3-307: the relay forwards the peer's request as an empty event; the conversation decides what to do. */
     public onSessionRepairRequested(handler: () => void): void {
-        if (!this.sessionRepairHandler) this.socket.on('session-repair-requested', () => { try { this.sessionRepairHandler?.(); } catch { /* best effort */ } });
+        if (!this.sessionRepairHandler) this.socket.on('session-repair-requested', (payload?: { roomId?: unknown }) => {
+            if (payload?.roomId !== undefined && payload.roomId !== this.desiredConversation?.conversationId) return; // finding 9
+            try { this.sessionRepairHandler?.(); } catch { /* best effort */ }
+        });
         this.sessionRepairHandler = handler;
     }
 

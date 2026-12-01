@@ -1,4 +1,4 @@
-import { REPAIR_MAX_PER_HOUR, REPAIR_WINDOW_MS, afterRepair, decideRepair, emptyRepairState, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState } from './sessionRepair';
+import { sessionRepairRollout, REPAIR_MAX_PER_HOUR, REPAIR_WINDOW_MS, afterRepair, decideRepair, emptyRepairState, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState } from './sessionRepair';
 
 const checked = { verification: 'verified', changeStatus: 'unchanged', identityId: 'fp-a' };
 const t0 = 1_800_000_000_000;
@@ -42,4 +42,8 @@ describe('K3-307 session repair rules', () => {
         expect(isPreKeyWire(JSON.stringify({ version: 1, message_type: 0, ciphertext: 'x' }))).toBe(true);
         expect(isPreKeyWire(JSON.stringify({ version: 1, message_type: 1, ciphertext: 'x' }))).toBe(false);
     });
+});
+
+it('this release honours no request and sends none (both switch on together next release)', () => {
+    expect(sessionRepairRollout).toEqual({ sendRequests: false, honourRequests: false });
 });

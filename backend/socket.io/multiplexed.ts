@@ -252,7 +252,7 @@ export const forwardSessionRepair = async (roomId: string, sender: string, recip
   }
   const legacy = legacyRoomOwner(roomId, recipient, io);
   if (!legacy || !await activeBoundDevice(legacy) || legacyRoomOwner(roomId, recipient, io) !== legacy) return false;
-  legacy.emit('session-repair-requested', {});
+  legacy.emit('session-repair-requested', { roomId });
   return true;
 };
 

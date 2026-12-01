@@ -2495,6 +2495,21 @@ describe('K3-307 automatic session repair (receiver)', () => {
         } finally { poisonedCiphertext = undefined; await conversation.close(); }
     });
 
+    it('a fresh session delivered twice never opens its own window (independent check finding 3)', async () => {
+        const { conversation, notes, requestSessionRepair } = await establishedChecked();
+        poisonedCiphertext = 'poisoned';
+        try {
+            const before = inboundSessionCreations;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                await receiveDecision(conversation, envelope('poisoned-fresh-prekey', 0), remoteAddress);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(inboundSessionCreations).toBe(before);
+            expect(requestSessionRepair).not.toHaveBeenCalled();
+            expect(notes).toEqual([]);
+        } finally { poisonedCiphertext = undefined; await conversation.close(); }
+    });
+
     it('without an open window (no undecryptable message first) a fresh session is not adopted', async () => {
         const { conversation, notes } = await establishedChecked();
         poisonedCiphertext = 'poisoned';

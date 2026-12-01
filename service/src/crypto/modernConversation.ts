@@ -72,7 +72,7 @@ const MAX_SEEN = 1024;
 const REPLAY_SEGMENT_CAPACITY = 256;
 type SessionAudit = {
     version: 1;
-    classification: 'unused-outbound' | 'retired-unused-outbound' | 'session-with-message-history' | 'active-established' | 'legacy-unclassified';
+    classification: 'unused-outbound' | 'retired-unused-outbound' | 'retired-for-repair' | 'session-with-message-history' | 'active-established' | 'legacy-unclassified';
     direction?: 'outbound' | 'inbound';
     origin?: 'join' | 'first-message';
 };
@@ -131,7 +131,7 @@ const parseSessionAudit = (bytes: ArrayBuffer | undefined): SessionAudit | undef
     if (!bytes) return undefined;
     const value = JSON.parse(decoder.decode(bytes)) as SessionAudit;
     if (!value || value.version !== 1 ||
-        !['unused-outbound', 'retired-unused-outbound', 'session-with-message-history', 'active-established', 'legacy-unclassified'].includes(value.classification) ||
+        !['unused-outbound', 'retired-unused-outbound', 'retired-for-repair', 'session-with-message-history', 'active-established', 'legacy-unclassified'].includes(value.classification) ||
         (value.direction !== undefined && value.direction !== 'outbound' && value.direction !== 'inbound') ||
         (value.origin !== undefined && value.origin !== 'join' && value.origin !== 'first-message')) {
         throw new Error('Conversation session audit record is invalid.');
@@ -553,7 +553,7 @@ export class ModernConversation {
             finally { this.connecting = false; }
         }, true);
         const activeTransport = this.transport.activeTransport();
-        activeTransport?.onSessionRepairRequested?.(() => { void this.honourSessionRepairRequest().catch(() => false); });
+        activeTransport?.onSessionRepairRequested?.(() => { if (sessionRepairRollout.honourRequests) void this.honourSessionRepairRequest().catch(() => false); });
         if (this.sessionHealth !== 'unhealthy' && activeTransport && 'requestMailboxReplay' in activeTransport && typeof activeTransport.requestMailboxReplay === 'function') await activeTransport.requestMailboxReplay();
         return details;
     }
@@ -1717,7 +1717,7 @@ export class ModernConversation {
 
     private async cleanupRetiredSession(conversationId: string): Promise<void> {
         const audit = parseSessionAudit(await this.storage.read(SESSION_AUDIT_RECORD, conversationId));
-        if (audit?.classification !== 'retired-unused-outbound') return;
+        if (audit?.classification !== 'retired-unused-outbound' && audit?.classification !== 'retired-for-repair') return;
         await this.storage.delete('vodozemac-session', conversationId);
         await this.storage.delete(SESSION_AUDIT_RECORD, conversationId);
     }
@@ -1978,7 +1978,9 @@ export class ModernConversation {
                         return true;
                     }
                 }
-                if (undecryptable) void this.requestRepairAfterUndecryptable();
+                // Independent check finding 3: a pre-key message never opens a window for itself (only a broken
+                // message on the established session does), so a fresh session can never authorise its own replacement.
+                if (undecryptable && !isPreKeyWire(wireText)) void this.requestRepairAfterUndecryptable();
                 if (undecryptable && await this.quarantineUndecryptable(m1, seenBytes, seen, legacyDigest, m1ReplayState)) {
                     this.lastInboundFailureCategory = 'quarantined-undecryptable';
                     throw new PermanentInboundRejection('authenticated-invalid', 'An undecryptable message was replaced by a visible marker.');
@@ -2030,7 +2032,10 @@ export class ModernConversation {
             return true;
         } catch (error) {
             try { await this.runtime.restoreSession(this.roomId, priorSessionId); } catch { /* stays quarantined; next open restores */ }
-            throw error;
+            // Independent check finding 7: a pre-key that does not establish (e.g. not from the pinned key, which vodozemac
+            // refuses) is counted like any undecryptable message, so it cannot block the room for the whole window.
+            if (error instanceof PermanentInboundRejection) throw error;
+            return false;
         }
     }
 
@@ -2073,7 +2078,7 @@ export class ModernConversation {
             const changed = await this.storage.compareAndSwapRecords!([
                 { recordType: 'conversation-protocol', recordId: this.roomId!, expected: modeBytes, next: asBytes(nextMode) },
                 { recordType: SESSION_AUDIT_RECORD, recordId: this.roomId!, expected: auditBytes,
-                    next: asBytes({ version: 1, classification: 'retired-unused-outbound', direction: 'outbound', origin: 'join' } satisfies SessionAudit) },
+                    next: asBytes({ version: 1, classification: 'retired-for-repair', direction: 'outbound', origin: 'join' } satisfies SessionAudit) },
                 { recordType: SESSION_REPAIR_RECORD, recordId: this.roomId!, expected: stateBytes, next: encodeRepairState(afterRepair(state, now)) },
             ]);
             if (!changed) return false;

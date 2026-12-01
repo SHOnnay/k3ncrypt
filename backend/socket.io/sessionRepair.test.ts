@@ -12,3 +12,12 @@ describe('session repair forwarding limit', () => {
     expect(limiter.allow('room-a', 'alice')).toBe(true);
   });
 });
+
+it('prunes pairs older than an hour instead of refusing new senders once full', () => {
+  let now = 1_000_000;
+  const limiter = new SessionRepairLimiter(() => now);
+  for (let i = 0; i < 10_000; i += 1) expect(limiter.allow(`room-${i}`, 'sender')).toBe(true);
+  expect(limiter.allow('room-new', 'sender')).toBe(false);
+  now += 60 * 60_000 + 1;
+  expect(limiter.allow('room-new', 'sender')).toBe(true);
+});

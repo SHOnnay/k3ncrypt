@@ -16,7 +16,10 @@ export const SESSION_RENEWED_NOTE = 'Secure session renewed';
  * Reader-first rollout (owner rule): this release understands and honours repair requests and accepts verified
  * fresh sessions, but does not SEND requests. The next release turns this on once both clients understand it.
  */
-export const sessionRepairRollout = { sendRequests: false };
+export const sessionRepairRollout = { sendRequests: false, honourRequests: false };
+// Independent check (2026-12-01), finding 4: a request cannot be authenticated, so in this release only a relay could
+// trigger it. Honouring ships switched off with sending and turns on together with it (next release), with the old
+// session kept for inbound messages. Accepting a verified fresh session inside an open window stays on.
 const HOUR_MS = 60 * 60_000;
 
 export interface SessionRepairState {
