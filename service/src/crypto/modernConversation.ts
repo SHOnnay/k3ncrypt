@@ -1964,7 +1964,7 @@ export class ModernConversation {
             } catch (error) {
                 const undecryptable = !firstSession && error instanceof VodozemacBoundaryError && error.code === 'INVALID_CIPHERTEXT';
                 // K3-307: a fresh pre-key session from this contact, inside an open repair window, signed by the same
-                // checked identity key, replaces the broken one. A different key goes to identity-change review.
+                // checked identity key, replaces the broken one. A different key goes to the identity-change check.
                 if (undecryptable && priorSessionId && isPreKeyWire(wireText)) {
                     const repaired = await this.tryRepairInbound(senderAddress, wireText, priorSessionId, (identity, fingerprint, update) => {
                         firstSession = true; bundle = { ...(bundle ?? {}), identity } as typeof bundle; senderFingerprint = fingerprint; repairUpdate = update;

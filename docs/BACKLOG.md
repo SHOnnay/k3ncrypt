@@ -29,7 +29,7 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 | K3-103 | Landing download | button, version and SHA-256 live; install guide works on a fresh phone | [production] [physical device] | Page **done** [production] (`d22283b`); fresh-phone install **awaiting a second phone** (the owner's phone has real data and is not wiped) |
 | K3-104 | Re-measure message timing on A7.7 | 5 each way, median and worst | [physical device] [production] | **Partly done** [physical device] [production] 2026-11-30: web→phone 5 messages median 1.62 s, worst 1.74 s (in-browser timer). Phone→web: web received ≤3.0 s after the tap command; exact timing needs a receipt log line (my tap and screen reads add up to ~2.5 s). |
 | K3-105 | 5-call test, same Wi-Fi | 5/5 connect, Answer→Connected reported | [physical device] | **Done** [physical device] [production]: 5/5 on B9 at 3 s; 5/5 on A7.8 at 3.5/4/3/4/4 s (owner count), web 2–4 s. |
-| K3-106 | TURN + calls off the home network | relay mints credentials; ≥3/3 calls connect from another network | [physical device] [production] | **Blocked on owner:** two Cloudflare values in Render; owner has no mobile data, so "other network" = another Wi-Fi |
+| K3-106 | TURN + calls off the home network | relay mints credentials; ≥3/3 calls connect from another network | [physical device] [production] | **Parked**: TURN built but off (Cloudflare needs a card). "Always relay calls" hidden until a TURN server exists (`6be888b`, web `5a2811c`). 5-call mobile-data test queued for when a SIM with data is available. |
 
 ## E2: Speed: feels instant (4–5 days)
 | ID | Story | Acceptance | Evidence | Status |
@@ -47,8 +47,8 @@ Advisor draft of 2026-11-30, checked against the code, HANDOFF and production on
 |---|---|---|---|---|
 | K3-301 | Vault safety net before any migration | encrypted snapshot, verified readable, kept until a later launch confirms; restore path tested | [unit test] [physical device] | **Done** [unit test] [physical device, test-ID build] 2026-11-30: `VaultSnapshotDeviceTest` passed 4/4 runs; real app untouched. |
 | K3-302 | Lock-mode switch on a separate test-ID build | switch with writes in flight loses nothing (both directions) | [physical device] | **Done** [physical device, test-ID build] 2026-11-30. The test first found a real bug: a write in flight landed sealed with the old key, and the switch's check caught it (nothing lost). Fixed in `2608cbb` (writes fail closed for the whole switch, in-flight writes drain, leftovers resealed); then 3/3 passes, every acknowledged write read back, nothing unreadable. |
-| K3-303 | Backup v1: 24-word recovery key, identity kit, encrypted history export | spec + fixtures shared web/Kotlin, then build | [unit test] | To do |
-| K3-304 | Restore flow | restore on a wiped (test) phone; contacts stay checked; sessions fresh | [physical device] | To do (needs a second phone or the test-ID build) |
+| K3-303 | Backup v1: 24-word recovery key, identity kit, encrypted history export | spec + fixtures shared web/Kotlin, then build | [unit test] | **Built** [unit test] (fixtures from an independent implementation) [build only], Android `0f14209`; spec `docs/design/BACKUP_V1.md`; independent check pending; device round-trip test queued. Web backup not in v1. |
+| K3-304 | Restore flow | restore on a wiped (test) phone; contacts stay checked; sessions fresh | [physical device] | **Built** [unit test] [build only]: restore on the welcome screen inside the safety copy; sessions fresh via K3-307 (needs sending on). Drill on a wiped test phone queued. |
 | K3-305 | Lost-phone drill and docs | drill passes; plain-language "what is never recoverable" | [physical device] | To do |
 | K3-306 | Why 2 stored messages never decrypted (quarantined 2026-11-29) | root cause found or ruled out from code and logs; regression test | [unit test] | **Done (likely cause, not provable)** [read code] [unit test]: both failed at decrypt of a normal (type 1) Olm message on the existing session, so not a new session's pre-key message (that would be "session-renewal-not-authorized"). Most likely the sender started a new session whose pre-key message never reached the phone or was refused, so its later normal messages can't open with the phone's older session. Type 1 messages carry no session id, and the ciphertexts are gone, so it can't be proven. Protection: the quarantine and its web/Android tests. Follow-up idea (E5): a "session reset" notice so the sender re-establishes. |
 | K3-307 | Session repair (Opus) | when a message can't be decrypted because a session's first message never arrived, the receiver sends a content-free "re-establish" signal, the sender starts a fresh session and resends its undelivered messages; identity changes still go to the owner for checking; rate-limited; tested with a dropped first message on web and Android | [unit test] [two-browser E2E] | **In progress.** Approved 2026-11-30 with limits: same checked, unchanged identity key only (else identity-change check); window ≤5 min after an undecryptable message; max 3 repairs per contact per hour; reader-first relay event; quiet "Secure session renewed" note, no badge change.
@@ -120,6 +120,37 @@ Release order: relay + (a) and (c) first (reader-first), then (b) one release la
 | K3-1002 | Create, add, leave, remove | membership verified locally | [unit test] | To do |
 | K3-1003 | Group messages + attachments (encrypt once, fan out the key) | — | [physical device] | To do |
 | K3-1004 | Group check rule ("3 of 5 checked"; files need all checked) | — | [physical device] | To do |
+
+## E12: Notifications and answering (4–6 days, Opus)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-1201 | Lock screen shows "Name sent a message" | name from a local cache on the phone (never in the push); no text on a locked phone | [physical device] | To do |
+| K3-1202 | Unlocked phone: full WhatsApp-style preview, decrypted on the device, plus Reply | preview only after local decryption from a checked contact; Reply sends end-to-end encrypted | [physical device] | To do |
+| K3-1203 | Setting: names only / full preview | default names only; stored locally | [unit test] [physical device] | To do |
+| K3-1204 | Push stays content-free | relay payload has no name, text or sender id; guard test on the relay | [integration test] | To do |
+| K3-1205 | Answer calls from CHECKED, unchanged contacts without unlocking, via a call-only key | the call-only key opens nothing but call signalling; the message vault stays locked; guard tests that messages, contacts and history cannot be read with it | [unit test] [physical device] | To do |
+
+## E13: Safety location (design only; owner decides after reading)
+| ID | Story | Acceptance | Evidence | Status |
+|---|---|---|---|---|
+| K3-1301 | Design: opt-in, time-limited, end-to-end encrypted live location with chosen checked contacts | written design with the privacy trade-offs (what the relay sees, battery, stop rules) | owner reads it | To do |
+| K3-1302 | Design: offline store-and-forward trail | trail encrypted on the phone; sent when back online; deleted after the time limit | owner reads it | To do |
+| K3-1303 | Design: optional emergency SMS with encrypted location | what an SMS can and cannot protect, said plainly; who can open the link | owner reads it | To do |
+
+## Drift from the design plan (2026-12-01)
+Where the product today differs from the plan this backlog came from, and where each fix sits in the order:
+| Drift | Today | Plan | Fix (order) |
+|---|---|---|---|
+| Domain | relay and web on k3ncrypt.onrender.com | own domain before web users exist | K3-701/702, blocked on the owner's domain choice; must come before family uses the web app |
+| Web client origin | web app served from the relay's origin; no published build hash | own origin, build hash shown in Settings › About | K3-703, right after the domain |
+| Android connections | one socket per chat; 8 chats at once at most | one multiplexed socket | K3-601/602/603 (E6), after backup and K3-307 sending |
+| Relay metadata | IP logging and TTL deletion not yet checked against reality | "who knows what" table; no IP logs; TTL deletion | K3-801/802 (E8), next after E6 |
+| Calls off the home network | TURN built but off (Cloudflare needs a card) | TURN for strict networks; "Always relay calls" | K3-106 / K3-803, when a TURN provider without a card or a small VM is chosen |
+| Push provider | firebase-admin library on the relay | direct FCM HTTP API | K3-901 (E9) |
+| Backup | Android only (v1) | both clients | web backup after E12 |
+| Session repair | reader-first: requests not yet sent | automatic repair on | turn sendRequests on in the next release (both clients) |
+| Presence ("Active now") | not built | opt-in, end-to-end encrypted, never stored | after K3-501 schema v2 (needs a new message kind, reader-first) |
+| Outside security check | none yet | independent assessment before wider release | K3-1101 (E11), last |
 
 ## E11: Before wider release (external)
 | ID | Story | Acceptance | Status |

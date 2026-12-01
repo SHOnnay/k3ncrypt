@@ -2480,7 +2480,7 @@ describe('K3-307 automatic session repair (receiver)', () => {
         } finally { poisonedCiphertext = undefined; await conversation.close(); }
     });
 
-    it('a fresh session signed by a different identity key goes to review, never auto-accepted', async () => {
+    it('a fresh session signed by a different identity key goes to the identity-change check, never auto-accepted', async () => {
         const { conversation, notes } = await establishedChecked();
         poisonedCiphertext = 'poisoned';
         try {

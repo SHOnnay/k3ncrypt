@@ -4,7 +4,7 @@
  * - A repair is requested only after an undecryptable message from a contact that is checked and unchanged.
  * - A fresh pre-key session from that contact is accepted automatically only while a repair window is open
  *   (at most 5 minutes after that undecryptable message), only when it is signed by the SAME identity key that was
- *   checked (unchanged), and at most 3 times per contact per hour. Anything else goes to identity-change review.
+ *   checked (unchanged), and at most 3 times per contact per hour. Anything else goes to the identity-change check.
  * - The request is content-free; nothing about the message is sent.
  */
 export const SESSION_REPAIR_RECORD = 'conversation-session-repair';

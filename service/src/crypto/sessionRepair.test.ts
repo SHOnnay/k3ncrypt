@@ -16,7 +16,7 @@ describe('K3-307 session repair rules', () => {
         const open = onUndecryptable(emptyRepairState(), checked, t0).next;
         expect(decideRepair(open, checked, 'fp-other', t0 + 1)).toBe('different-key');
         expect(decideRepair(open, { ...checked, verification: 'unverified' }, 'fp-a', t0 + 1)).toBe('not-eligible');
-        expect(decideRepair(open, { ...checked, changeStatus: 'changed-pending-review' }, 'fp-a', t0 + 1)).toBe('not-eligible');
+        expect(decideRepair(open, { ...checked, changeStatus: 'changed' }, 'fp-a', t0 + 1)).toBe('not-eligible');
         expect(onUndecryptable(emptyRepairState(), { ...checked, verification: 'unverified' }, t0).send).toBe(false);
     });
 
