@@ -9,35 +9,48 @@ const equalHash = (actual: string, expected: unknown): boolean => typeof expecte
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 /** Called ONLY after existing authenticated room admission. This pointer never authorizes a relay operation. */
-export async function captureAdmittedWakeRoute(db: Db, input: AdmittedWakeRoute): Promise<boolean> {
-  if (!input.current()) return false;
+export type RouteRejectReason = 'not-current' | 'device-inactive' | 'epoch-mismatch' | 'no-registration' | 'room-missing' | 'room-closed' |
+  'control-mismatch' | 'no-prekey' | 'routing-proof-mismatch' | 'prekey-identity-invalid' | 'signing-key-mismatch' | 'fingerprint-mismatch' |
+  'route-limit' | 'concurrent-update' | 'trust-changed';
+
+/** `onReject` receives a fixed reason code only (no ids) so a silently missing wake route can be diagnosed from relay logs. */
+export async function captureAdmittedWakeRoute(db: Db, input: AdmittedWakeRoute, onReject: (reason: RouteRejectReason) => void = () => {}): Promise<boolean> {
+  const reject = (reason: RouteRejectReason): false => { onReject(reason); return false; };
+  if (!input.current()) return reject('not-current');
   const now = Date.now(); const trust = new MongoDeviceTrustStore(db);
   const device = await trust.read(input.account, input.device);
-  if (!device || device.state !== 'active' || device.trustEpoch !== input.epoch) return false;
+  if (!device || device.state !== 'active') return reject('device-inactive');
+  if (device.trustEpoch !== input.epoch) return reject('epoch-mismatch');
   const registration = await db.collection<PushRow>('device_push_tokens_v1').findOne({ accountIdentityReference: input.account, deviceId: input.device, trustEpoch: input.epoch, deviceIdentityReference: device.deviceIdentityReference, registrationVersion: { $exists: true } });
-  if (!registration) return false;
+  if (!registration) return reject('no-registration');
   const publication = await db.collection('prekey_bundles').findOne({ channel: input.room, address: input.address, expiresAt: { $gt: new Date(now) } });
   const room = await db.collection('links').findOne({ hash: input.room });
   const identity = publication?.bundle?.identity as { curve25519?: string; ed25519?: string } | undefined;
-  if (!room || room.deleted || room.expired || !equalHash(hash(input.control), room.controlCapabilityHash) ||
-      !publication || !equalHash(hash(`k3ncrypt-prekey-renewal-v1\0${input.routingProof}`), publication.renewalProofHash) ||
-      !identity || !/^[A-Za-z0-9_-]{43}$/.test(identity.curve25519 ?? '') || identity.ed25519 !== device.verificationKeyReference) return false;
+  if (!room) return reject('room-missing');
+  if (room.deleted || room.expired) return reject('room-closed');
+  if (!equalHash(hash(input.control), room.controlCapabilityHash)) return reject('control-mismatch');
+  if (!publication) return reject('no-prekey');
+  if (!equalHash(hash(`k3ncrypt-prekey-renewal-v1\0${input.routingProof}`), publication.renewalProofHash)) return reject('routing-proof-mismatch');
+  if (!identity || !/^[A-Za-z0-9_-]{43}$/.test(identity.curve25519 ?? '')) return reject('prekey-identity-invalid');
+  if (identity.ed25519 !== device.verificationKeyReference) return reject('signing-key-mismatch');
   const digest = createHash('sha256').update(`k3ncrypt:vodozemac-identity:v1\0${identity.curve25519}\0${identity.ed25519}`).digest('base64url').toUpperCase();
   const fingerprint = `K3 ${digest.match(/.{1,4}/g)!.join(' ')}`;
-  if (fingerprint !== device.deviceIdentityReference || !input.current()) return false;
+  if (fingerprint !== device.deviceIdentityReference) return reject('fingerprint-mismatch');
+  if (!input.current()) return reject('not-current');
   const id = ownerKey(input.account, input.device); const rows = db.collection<RouteDocument>(PUSH_ROUTES);
   const previous = await rows.findOne({ _id: id });
   const routes = previous?.trustEpoch === device.trustEpoch && previous.deviceIdentityReference === fingerprint ? previous.routes.filter((route) => route.validUntil.getTime() > now) : [];
   const key = routeKey(input.room, input.address);
-  if (!routes.some((route) => route.key === key) && routes.length >= 32) return false;
+  if (!routes.some((route) => route.key === key) && routes.length >= 32) return reject('route-limit');
   const next = routes.filter((route) => route.key !== key);
   next.push({ key, room: input.room, routingAddress: input.address, identityReference: fingerprint, verifiedAt: new Date(now), validUntil: new Date(now + 30 * 24 * 60 * 60_000) });
   const revision = randomUUID();
   const doc: RouteDocument = { _id: id, accountIdentityReference: input.account, deviceId: input.device, deviceIdentityReference: fingerprint, trustEpoch: device.trustEpoch, revision, routes: next, updatedAt: new Date(now), expiresAt: new Date(Math.max(...next.map((route) => route.validUntil.getTime()))) };
   const current = await trust.read(input.account, input.device);
-  if (!input.current() || !current || current.state !== 'active' || current.trustEpoch !== device.trustEpoch || current.deviceIdentityReference !== fingerprint) return false;
+  if (!input.current()) return reject('not-current');
+  if (!current || current.state !== 'active' || current.trustEpoch !== device.trustEpoch || current.deviceIdentityReference !== fingerprint) return reject('trust-changed');
   if (previous) {
-    if (!(await rows.replaceOne({ _id: id, revision: previous.revision }, doc)).modifiedCount) return false;
+    if (!(await rows.replaceOne({ _id: id, revision: previous.revision }, doc)).modifiedCount) return reject('concurrent-update');
   } else { await rows.insertOne(doc); }
   // A concurrent revocation may leave an inert old pointer, never valid notification authority.
   return true;

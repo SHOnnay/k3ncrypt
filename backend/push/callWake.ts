@@ -74,31 +74,34 @@ export const privateCallWakeCounters = (db: Db): Readonly<WakeCounters> => dispa
 
 /** Fire-and-forget. Never throws, never awaited by signalling. */
 export const requestCallWake = (db: Db | undefined, input: CallWakeRequest): void => {
-  if (!db || !callWakeEnabled()) return;
-  void run(db, input).catch(() => dispatcherFor(db).lookupFailed());
+  if (!db || !callWakeEnabled()) { console.log('call_wake_dropped', { kind: input.kind, reason: 'disabled' }); return; }
+  void run(db, input).catch((error: unknown) => { console.log('call_wake_dropped', { kind: input.kind, reason: 'error', error: error instanceof Error ? error.name : 'unknown' }); dispatcherFor(db).lookupFailed(); });
 };
 
 async function run(db: Db, input: CallWakeRequest): Promise<void> {
+  // Fixed reason codes only (no ids): a call that does not ring must be explainable from the relay log.
+  const drop = (reason: string): void => { console.log('call_wake_dropped', { kind: input.kind, reason }); };
   const now = Date.now();
   const callerKey = hashKey(input.callerAccount, input.callerDevice);
   const targetRoute = routeKey(input.room, input.recipient);
   const pairKey = hashKey(callerKey, targetRoute);
   if (input.kind === 'ring') {
     // Caller-side limits first, before any database read, so abuse cannot cause database load.
-    if (!limiter.admitCaller(callerKey, now) || !limiter.admitPair(pairKey, now)) return;
+    if (!limiter.admitCaller(callerKey, now) || !limiter.admitPair(pairKey, now)) return drop('rate-limited');
     rememberRing(input.wakeId, pairKey, now); // recorded at request time so a quick cancel is not lost to the send race
   } else {
     const ring = sentRings.get(input.wakeId);
-    if (!ring || ring.pair !== pairKey) return;      // only the caller of a real ring may cancel it, once
+    if (!ring || ring.pair !== pairKey) return drop('cancel-unknown');     // only the caller of a real ring may cancel it, once
     sentRings.delete(input.wakeId);
   }
-  if (inFlight >= IN_FLIGHT_MAX) return;
+  if (inFlight >= IN_FLIGHT_MAX) return drop('busy');
   inFlight++;
   try {
-    if (!await wakeSchemaReady(db)) return;
+    if (!await wakeSchemaReady(db)) return drop('schema-not-ready');
     const rows = await registrationsForRoute(db, input.room, input.recipient);
     const row = rows[0];
-    if (!row || (row.accountIdentityReference === input.callerAccount && row.deviceId === input.callerDevice)) return;
+    if (!row) return drop('no-route');
+    if (row.accountIdentityReference === input.callerAccount && row.deviceId === input.callerDevice) return drop('self');
     const store = new MongoPushStore(db);
     const authorized = async (): Promise<boolean> => {
       if (!callWakeEnabled() || !row.registrationVersion) return false;
@@ -109,12 +112,13 @@ async function run(db: Db, input: CallWakeRequest): Promise<void> {
       return !!await db.collection('prekey_bundles').findOne({ channel: input.room, address: input.recipient, expiresAt: { $gt: new Date() } }, { projection: { _id: 1 } });
     };
     const data = callWakePayload(input.kind === 'ring' ? 'call' : 'call-cancel', input.wakeId, now);
-    await dispatcherFor(db).dispatch(row as PushRow, {
+    const result = await dispatcherFor(db).dispatch(row as PushRow, {
       data,
       authorized,
       // The target and global budgets are spent only on a send that is already authorised (rings only; a cancel must not be starved).
       beforeSend: async () => input.kind === 'cancel' || (limiter.admitTarget(row._id, Date.now()) && limiter.admitGlobal(Date.now())),
       allowed: callWakeEnabled,
     });
+    console.log('call_wake_result', { kind: input.kind, result });
   } finally { inFlight--; }
 }

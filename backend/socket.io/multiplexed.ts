@@ -657,7 +657,7 @@ export const registerMultiplexedRelay = (socket: CustomSocket, io: MuxServer): v
       recordAdmittedPushRoute(db.getDatabase(), { account: socket.accountIdentityReference, device: socket.deviceId, epoch: socket.deviceTrustEpoch,
         room: roomId, address: routingAddress, control: body.controlCapability as string, routingProof: body.routingProof as string,
         current: () => locallyOwnsSubscription(socket, admission.next) });
-    }
+    } else console.log('push_route_capture_skipped', { reason: 'no-device-auth', transport: 'mux' });
   }, ack, 'Room subscription rejected.'));
 
   onSafe(socket, 'mux-unsubscribe', (payload: unknown, ack: Ack) => enqueue(socket, async () => {

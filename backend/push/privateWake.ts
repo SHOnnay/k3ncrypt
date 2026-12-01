@@ -162,10 +162,14 @@ export const startPrivateWakeWorker = (db: Db): (() => void) => {
 };
 export const durableWakeCounters = (db: Db) => runtimes.get(db)?.snapshot();
 export const recordAdmittedPushRoute = (db: Db | undefined, input: AdmittedWakeRoute): void => {
-  if (!db || !pushConfigured() || pending >= 32) return;
+  if (!db || !pushConfigured() || pending >= 32) { console.log('push_route_capture_skipped', { reason: !db ? 'no-db' : !pushConfigured() ? 'push-off' : 'busy' }); return; }
   pending++;
-  void (async () => { if (await wakeSchemaReady(db) && !await captureAdmittedWakeRoute(db, input)) dispatcherFor(db).lookupRejected(); })()
-    .catch(() => { dispatcherFor(db).lookupFailed(); }).finally(() => { pending--; });
+  void (async () => {
+    if (!await wakeSchemaReady(db)) { console.log('push_route_capture_skipped', { reason: 'schema-not-ready' }); return; }
+    if (!await captureAdmittedWakeRoute(db, input, (reason) => console.log('push_route_capture_rejected', { reason }))) dispatcherFor(db).lookupRejected();
+  })()
+    .catch((error: unknown) => { console.log('push_route_capture_failed', { error: error instanceof Error ? error.name : 'unknown' }); dispatcherFor(db).lookupFailed(); })
+    .finally(() => { pending--; });
 };
 /** Called after successful persistence only. Never awaited by mail insertion or sender acceptance. */
 export const notifyEncryptedMailboxStored = (db: Db, room: unknown, recipient: unknown, id?: unknown): void => {
