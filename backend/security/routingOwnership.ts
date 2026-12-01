@@ -25,6 +25,30 @@ const matchesDevice = (owner: RoutingOwner, device: DeviceLifecycleRecord): bool
   owner.deviceEpoch === device.trustEpoch && owner.identityReference === device.deviceIdentityReference &&
   owner.verificationKeyReference === device.verificationKeyReference;
 
+/**
+ * The active owner of (room, address) whose device is still active with the same epoch, identity and verification key.
+ * Durable: it does not depend on pre-key publication expiry (that only limits new-session setup). One snapshot read.
+ */
+export const readCurrentOwner = async (database: Db, channel: string, address: string): Promise<RoutingOwner | undefined> => {
+  const record = await database.collection<RoutingRoom>(LINK_COLLECTION).aggregate<RoutingOwner>([
+    { $match: { hash: channel, deleted: { $ne: true }, expired: { $ne: true } } },
+    { $unwind: '$routingOwners' },
+    { $match: { 'routingOwners.address': address, 'routingOwners.state': 'active' } },
+    { $lookup: { from: 'device_lifecycle', let: { owner: '$routingOwners' }, pipeline: [
+      { $match: { $expr: { $and: [
+        { $eq: ['$accountIdentityReference', '$$owner.accountIdentityReference'] }, { $eq: ['$deviceId', '$$owner.deviceId'] },
+        { $eq: ['$state', 'active'] }, { $eq: ['$trustEpoch', '$$owner.deviceEpoch'] },
+        { $eq: ['$deviceIdentityReference', '$$owner.identityReference'] }, { $eq: ['$verificationKeyReference', '$$owner.verificationKeyReference'] },
+      ] } } }, { $project: { _id: 1 } },
+    ], as: 'authorizedDevice' } },
+    { $match: { 'authorizedDevice.0': { $exists: true } } }, { $replaceWith: '$routingOwners' },
+  ], { readPreference: 'primary', readConcern: { level: 'snapshot' }, maxTimeMS: 5000 }).next();
+  return record ?? undefined;
+};
+/** True when (room, address) has any owner record, active or tombstone: the publication then never authorises anything. */
+export const hasOwnerRecord = async (database: Db, channel: string, address: string): Promise<boolean> =>
+  !!await database.collection<RoutingRoom>(LINK_COLLECTION).findOne({ hash: channel, 'routingOwners.address': address }, { projection: { _id: 1 } });
+
 /** Two durable slots per room, including tombstones. No positive authorization cache. */
 export class RoutingOwnershipStore {
   constructor(private readonly database: Db, private readonly client: MongoClient, private readonly now: () => number = Date.now) {}
@@ -32,22 +56,7 @@ export class RoutingOwnershipStore {
     return this.database.collection<RoutingRoom>(LINK_COLLECTION).findOne({ hash: channel }, { session, readPreference: 'primary', maxTimeMS: 5000 });
   }
   /** One snapshot command checks room, owner and device together on the primary. */
-  async current(channel: string, address: string): Promise<RoutingOwner | undefined> {
-    const record = await this.database.collection<RoutingRoom>(LINK_COLLECTION).aggregate<RoutingOwner>([
-      { $match: { hash: channel, deleted: { $ne: true }, expired: { $ne: true } } },
-      { $unwind: '$routingOwners' },
-      { $match: { 'routingOwners.address': address, 'routingOwners.state': 'active' } },
-      { $lookup: { from: 'device_lifecycle', let: { owner: '$routingOwners' }, pipeline: [
-        { $match: { $expr: { $and: [
-          { $eq: ['$accountIdentityReference', '$$owner.accountIdentityReference'] }, { $eq: ['$deviceId', '$$owner.deviceId'] },
-          { $eq: ['$state', 'active'] }, { $eq: ['$trustEpoch', '$$owner.deviceEpoch'] },
-          { $eq: ['$deviceIdentityReference', '$$owner.identityReference'] }, { $eq: ['$verificationKeyReference', '$$owner.verificationKeyReference'] },
-        ] } } }, { $project: { _id: 1 } },
-      ], as: 'authorizedDevice' } },
-      { $match: { 'authorizedDevice.0': { $exists: true } } }, { $replaceWith: '$routingOwners' },
-    ], { readPreference: 'primary', readConcern: { level: 'snapshot' }, maxTimeMS: 5000 }).next();
-    return record ?? undefined;
-  }
+  async current(channel: string, address: string): Promise<RoutingOwner | undefined> { return readCurrentOwner(this.database, channel, address); }
   private deadline(until: number): void { if (!Number.isFinite(until) || until <= this.now()) deny(); }
   private async transact<T>(run: (session: ClientSession) => Promise<T>): Promise<T> {
     const session = this.client.startSession();

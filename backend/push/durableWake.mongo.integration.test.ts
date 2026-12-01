@@ -7,6 +7,8 @@ import { canonicalPushEvent, MongoPushStore, PrivatePushRegistry, tokenHash, wak
 import { applyWakeSchema, DurableWakeStore, PUSH_ROUTES, WAKE_SLOTS, routeKey, wakeSchemaReady, type Slot } from './durableWakeStore';
 import { captureAdmittedWakeRoute, validWakeRoute } from './authenticatedWakeRoutes';
 import { DurableWakeRuntime } from './durableWakeRuntime';
+import { callWakeRecipientOwned } from './callWake';
+import { readCurrentOwner, RoutingOwnershipStore } from '../security/routingOwnership';
 import { WakeDispatcher, type WakeProvider } from './wakeDispatcher';
 import type { BootstrapRequest, DeviceProofRequest } from '../../service/src/devices/trustProtocol';
 
@@ -282,6 +284,65 @@ suite('durable optional wakes on disposable Mongo', () => {
     await expect(db.collection(PUSH_ROUTES).updateOne({ deviceId: f.row.deviceId }, { $set: { routes: [doc.routes[0], doc.routes[0]] } })).rejects.toThrow();
     await expect(db.collection(PUSH_ROUTES).updateOne({ deviceId: f.row.deviceId }, { $set: { 'routes.0.validUntil': new Date(doc.routes[0].verifiedAt.getTime() + 31 * 24 * 60 * 60_000) } })).rejects.toThrow();
   });
+  // --- B11 durable route ownership: ownership does not depend on pre-key publication expiry. ---
+  const adoptOwnership = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    const device = (await new MongoDeviceTrustStore(db).read(f.input.account, f.input.device))!;
+    return new RoutingOwnershipStore(db, client).adopt(f.room, f.address, f.input.routingProof, device, Date.now() + 30_000);
+  };
+  const thirtyDaysOffline = async () => {
+    // What 30 days without reconnecting leaves behind: the 7-day publication is gone and old route pointers are stale.
+    await db.collection('prekey_bundles').deleteMany({});
+    await db.collection(PUSH_ROUTES).deleteMany({});
+  };
+
+  test('a device offline 30 days reconnects and keeps its chat route, wake route and call wake', async () => {
+    const f = await fixture(); await adoptOwnership(f); await thirtyDaysOffline();
+    expect(await readCurrentOwner(db, f.room, f.address)).toMatchObject({ deviceId: f.row.deviceId, state: 'active' });
+    // Before B11 this was false ('no-prekey'): the reconnect could not restore the wake route.
+    const reasons: string[] = [];
+    expect(await captureAdmittedWakeRoute(db, f.input, (r) => reasons.push(r))).toBe(true);
+    expect(reasons).toEqual([]);
+    expect(await validWakeRoute(db, f.row, [routeKey(f.room, f.address)])).toBe(true);
+    expect(await callWakeRecipientOwned(db, f.room, f.address, f.row)).toBe(true);
+  });
+
+  test("a removed contact's route stays revoked even if a fresh publication appears", async () => {
+    const f = await fixture(); await adoptOwnership(f);
+    const device = (await new MongoDeviceTrustStore(db).read(f.input.account, f.input.device))!;
+    await new RoutingOwnershipStore(db, client).revoke(f.room, f.address, f.input.routingProof, device, Date.now() + 30_000);
+    await db.collection(PUSH_ROUTES).deleteMany({});
+    const reasons: string[] = [];
+    expect(await captureAdmittedWakeRoute(db, f.input, (r) => reasons.push(r))).toBe(false);
+    expect(reasons).toEqual(['owner-inactive']);
+    expect(await callWakeRecipientOwned(db, f.room, f.address, f.row)).toBe(false);
+    // The fixture's publication is still live: the tombstone wins and the slot cannot be adopted again.
+    await expect(adoptOwnership(f)).rejects.toThrow();
+    expect(await captureAdmittedWakeRoute(db, f.input)).toBe(false);
+  });
+
+  test('an unproven device cannot claim a route', async () => {
+    const alice = await fixture(), mallory = await fixture();
+    const malloryDevice = (await new MongoDeviceTrustStore(db).read(mallory.input.account, mallory.input.device))!;
+    const store = new RoutingOwnershipStore(db, client);
+    // Right routing proof but another device: the publication's identity is not Mallory's.
+    await expect(store.adopt(alice.room, alice.address, alice.input.routingProof, malloryDevice, Date.now() + 30_000)).rejects.toThrow();
+    // Wrong routing proof for Alice's own device.
+    const aliceDevice = (await new MongoDeviceTrustStore(db).read(alice.input.account, alice.input.device))!;
+    await expect(store.adopt(alice.room, alice.address, mallory.input.routingProof, aliceDevice, Date.now() + 30_000)).rejects.toThrow();
+    // Expired proof deadline.
+    await expect(store.adopt(alice.room, alice.address, alice.input.routingProof, aliceDevice, Date.now() - 1)).rejects.toThrow();
+    // After Alice adopts, Mallory's admission cannot capture Alice's route or pass call wake as Alice's recipient.
+    await adoptOwnership(alice); await db.collection(PUSH_ROUTES).deleteMany({});
+    const reasons: string[] = [];
+    expect(await captureAdmittedWakeRoute(db, { ...mallory.input, room: alice.room, address: alice.address, control: alice.input.control, routingProof: alice.input.routingProof }, (r) => reasons.push(r))).toBe(false);
+    expect(reasons).toEqual(['owner-other-device']);
+    expect(await callWakeRecipientOwned(db, alice.room, alice.address, mallory.row)).toBe(false);
+    // A revoked device loses the route immediately.
+    await db.collection('device_lifecycle').updateOne({ deviceId: alice.row.deviceId }, { $set: { state: 'revoked', trustEpoch: 2 } });
+    expect(await readCurrentOwner(db, alice.room, alice.address)).toBeUndefined();
+    expect(await callWakeRecipientOwned(db, alice.room, alice.address, alice.row)).toBe(false);
+  });
+
   test('repeated start creates one loop and stop cancels its timer without provider access', async () => {
     const h = runtime(jest.fn(async () => {}), () => false);
     const run = jest.spyOn(h.worker, 'runOnce');

@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import type { Db } from 'mongodb';
 import { maintenanceModeEnabled } from '../operations/maintenanceGate';
 import { registrationsForRoute, validWakeRoute } from './authenticatedWakeRoutes';
+import { hasOwnerRecord, readCurrentOwner } from '../security/routingOwnership';
 import { routeKey, wakeSchemaReady } from './durableWakeStore';
 import { MongoPushStore, pushConfigured, sendFcm, type PushRow, type WakePayload } from './privateWake';
 import { WakeDispatcher, emptyWakeCounters, type WakeCounters } from './wakeDispatcher';
@@ -72,6 +73,19 @@ const dispatcherFor = (db: Db): WakeDispatcher => {
 };
 export const privateCallWakeCounters = (db: Db): Readonly<WakeCounters> => dispatchers.get(db)?.snapshot() ?? emptyWakeCounters();
 
+/**
+ * B11: the recipient's durable owner must still be the registered device (a removed contact leaves a tombstone, a revoked
+ * device fails the lookup). Pre-key expiry no longer matters. A never-owned room still needs a live publication.
+ */
+export const callWakeRecipientOwned = async (db: Db, room: string, recipient: string, row: Pick<PushRow, 'accountIdentityReference' | 'deviceId' | 'trustEpoch' | 'deviceIdentityReference'>): Promise<boolean> => {
+  if (await hasOwnerRecord(db, room, recipient)) {
+    const owner = await readCurrentOwner(db, room, recipient);
+    return !!owner && owner.accountIdentityReference === row.accountIdentityReference && owner.deviceId === row.deviceId &&
+      owner.deviceEpoch === row.trustEpoch && owner.identityReference === row.deviceIdentityReference;
+  }
+  return !!await db.collection('prekey_bundles').findOne({ channel: room, address: recipient, expiresAt: { $gt: new Date() } }, { projection: { _id: 1 } });
+};
+
 /** Fire-and-forget. Never throws, never awaited by signalling. */
 export const requestCallWake = (db: Db | undefined, input: CallWakeRequest): void => {
   if (!db || !callWakeEnabled()) { console.log('call_wake_dropped', { kind: input.kind, reason: 'disabled' }); return; }
@@ -108,8 +122,7 @@ async function run(db: Db, input: CallWakeRequest): Promise<void> {
       const active = await store.readActive(row.accountIdentityReference, row.deviceId);
       if (!active || active.state !== 'active' || active.trustEpoch !== row.trustEpoch || active.deviceIdentityReference !== row.deviceIdentityReference) return false;
       if (!await store.isCurrent(row) || !await validWakeRoute(db, row, [targetRoute])) return false;
-      // A removed contact stops renewing its pre-key publication; without a live one the route no longer counts.
-      return !!await db.collection('prekey_bundles').findOne({ channel: input.room, address: input.recipient, expiresAt: { $gt: new Date() } }, { projection: { _id: 1 } });
+      return callWakeRecipientOwned(db, input.room, input.recipient, row);
     };
     const data = callWakePayload(input.kind === 'ring' ? 'call' : 'call-cancel', input.wakeId, now);
     const result = await dispatcherFor(db).dispatch(row as PushRow, {
