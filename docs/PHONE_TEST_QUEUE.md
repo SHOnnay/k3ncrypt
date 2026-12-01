@@ -63,4 +63,9 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - **Unlock → connected on RC11**: 2.14 s, then two misses within 12 s when the app was force-stopped every ~14 s (likely the relay's per-device socket limit while old sockets time out; unconfirmed); a run 45 s later: 1.83 s [physical device] [production].
 - RC11 left installed (sha `db1dc4d7…3876`), app on the chat list, stay-awake reset.
 
+## Session 2026-12-01 (evening)
+- Phone log copied before every timing run (`logs/phone-*.log`).
+- **K3-205 split (A8-rc1)**: compiler-limit warning gone; jank 12.7% / 13.7% / 13.2%, frames >32 ms 37 / 40 / 41 [physical device].
+- **Quick restarts**: 4 restarts ~14 s apart with `am start -W`: all connected (1.94 / 2.18 / 1.89 s, 4th connecting). Earlier misses were the script's `monkey` launch not starting the app. Beta builds now log connection stages to catch the one unexplained 20.5 s failure [physical device] [production].
+
 **Current size:** owner look-overs (U2, Bugged), item 7 (real backup), lost-phone drill and repair e2e after K3-308, mobile-data calls when a SIM is available, restore log (passive).
