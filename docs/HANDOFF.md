@@ -6,10 +6,10 @@
 3. The owner's phone last ran U2 **RC6** (`958a92e`). Since then (not on the phone): AV2-A avatars, Settings ST-A, K3-205 step 2, the Bugged theme (`2d7b0cf`). Build RC7 with the local RC install script (name U2-rc7). None of this is released; v0.1.0-beta.37 is the public beta.
 4. Measured on A7.8 [physical device] [production]: calls 5/5 connected, 3–4 s; phone→Delivered median 0.93 s; web→phone median 1.50 s; unlock→connected 1.42–1.66 s; K3-202 queued send works; K3-301 and K3-302 pass on the test-ID build.
 5. K3-205: RC7 measured worse (14% janky, ~50 frames >32 ms). The trace showed per-icon CPU rasterisation in draw; fixed in `7f332f4`. RC8 (Desktop, sha `05e70d54…baa6`) is built, but not installed or measured; the phone disconnected. Connect regression 1.8 s: call-history load deferred (hypothesis, unmeasured).
-6. K3-307 built on relay, web and Android, reader-first (requests not sent until the next release). Backup v1 built on Android (spec `docs/design/BACKUP_V1.md`); restore needs K3-307 sending on. Independent check of both diffs run before release.
+6. K3-307 done for the reader-first release on relay, web and Android: verified fresh sessions accepted inside a 5-minute window; requests and honouring both off until K3-308 turns them on together. Backup v1 export done on Android (`docs/design/BACKUP_V1.md`); restore hidden until K3-308. An independent check of both diffs was run (12 findings; fixed or moved to K3-308).
 7. U2: picks in `docs/design/U2-decisions.md`. Built on Android: type scale, bars, chat list, header, mute dialog, wallpaper, call screen and history, Contacts, Calls tab, search, Settings ST-A, avatars, Bugged. Not built: presence (protocol), web U2 (K3-407), wake-only calls in the history.
 8. The call-wake gate flake is fixed (`05d0854`: the unlock is awaited apart from the ring; 3/3 passes).
-9. Unpushed: web `7541c44`, `5a2811c`, `8defde0` (+docs); Android K3-307 `d71cf1b`, backup `0f14209`, TURN `6be888b`, tests. TURN parked (card needed); "Always relay calls" hidden until a TURN server exists.
+9. Unpushed: web up to `03ae3b0` (K3-307 web, fixes, TURN hide, docs); Android up to `c6ff97c` (K3-307, backup, TURN, fixes). E12 notifications not started.
 10. Never press "They match", never touch real contacts, no money changes, no domain change, no APK publishing. Only the owner pushes, after the pre-push word check.
 
 ---
