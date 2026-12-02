@@ -11,6 +11,10 @@ import { RowDelivery } from './RowDelivery';
 import { currentMuteChoice, muteStatusLabel } from '../../product/mutedChats';
 import { useTheme } from '../../theme/ThemeContext';
 import { MuteDialog } from './MuteDialog';
+import { useChatSearch } from './useChatSearch';
+import { SearchResults, optionId, searchItems, type SearchItem } from './SearchResults';
+import { groupedSearch, sharedSearchIndex } from '../../product/messageSearch';
+import { requestMessageFocus } from '../../product/messageFocus';
 import './ChatListScreen.css';
 
 type Filter = 'all' | 'unread' | 'muted';
@@ -48,6 +52,10 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
   const [filter, setFilter] = useState<Filter>('all');
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [activeIndex, setActiveIndex] = useState(-1);
+  useEffect(() => { const timer = window.setTimeout(() => { setDebounced(query); setActiveIndex(-1); }, 120); return () => window.clearTimeout(timer); }, [query]);
+  const search = useChatSearch(searching);
   const [menuOpen, setMenuOpen] = useState(false);
   const [muteTarget, setMuteTarget] = useState<string>();
   const muteOpener = useRef<HTMLElement | null>(null);
@@ -77,17 +85,42 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
   const nameOf = (conversation: typeof conversations[number]) => contactDisplayName(conversation.label, conversation.roomId, conversation.remoteDisplayName, conversation.localNickname);
   const unreadTotal = Object.values(unreadCounts).reduce((sum, value) => sum + value, 0);
   const mutedSet = new Set(mutedChats);
-  const needle = query.trim().toLocaleLowerCase();
   const rows = ordered.filter((conversation) => {
     const unread = unreadCounts[conversation.roomId] ?? 0;
-    if (!searching && filter === 'unread' && unread === 0) return false;
-    if (!searching && filter === 'muted' && !mutedSet.has(conversation.roomId)) return false;
-    return !searching || !needle || nameOf(conversation).toLocaleLowerCase().includes(needle);
+    if (filter === 'unread' && unread === 0) return false;
+    if (filter === 'muted' && !mutedSet.has(conversation.roomId)) return false;
+    return true;
   });
-  // Messages are only held for the open chat, so message search covers that chat; it never reads other chats.
-  const openConversation = groups.chats.find((conversation) => conversation.roomId === channelHash);
-  const messageHits = searching && needle && openConversation ? messages.filter((message) => message.text.toLocaleLowerCase().includes(needle)).slice(-20).reverse() : [];
+  // Search: names and message text, on this device only (in-memory index of local history; cleared on lock).
+  const results = useMemo(() => {
+    if (!searching || !debounced.trim()) return undefined;
+    const people = groups.chats.map((conversation) => ({ roomId: conversation.roomId, name: nameOf(conversation),
+      hasHistory: !!chatList[conversation.roomId] || sharedSearchIndex.countFor(conversation.roomId) > 0 || (conversation.roomId === channelHash && messages.length > 0) }));
+    return groupedSearch(debounced, people, sharedSearchIndex);
+  // search.version changes when the index does.
+  }, [searching, debounced, groups.chats, chatList, channelHash, messages.length, search.version]);
   const time = (date?: Date) => bugged ? clockRowTime(date, now) : relativeRowTime(date, now);
+  const hitTime = (at: number) => { const date = new Date(at); return bugged || date.toDateString() !== now.toDateString() ? clockRowTime(date, now) : new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date); };
+  const nameFor = (roomId: string) => { const item = groups.chats.find((conversation) => conversation.roomId === roomId); return item ? nameOf(item) : 'Contact'; };
+  const items = results ? searchItems(results, nameFor, (roomId) => rowEntry(roomId, { channelHash, latest, chatList })?.preview ?? 'No messages yet', hitTime) : undefined;
+  const flat: SearchItem[] = items ? [...items.chats, ...items.messages, ...items.contacts] : [];
+  const closeSearch = () => { setSearching(false); setQuery(''); setDebounced(''); setActiveIndex(-1); };
+  const activate = (item: SearchItem) => {
+    if (item.kind === 'message') requestMessageFocus(item.roomId, item.messageId);
+    onOpenConversation(item.roomId);
+  };
+  const onSearchKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') { event.preventDefault(); if (query) { setQuery(''); setDebounced(''); setActiveIndex(-1); } else closeSearch(); return; }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!flat.length) return;
+      event.preventDefault();
+      const next = event.key === 'ArrowDown' ? (activeIndex + 1) % flat.length : (activeIndex <= 0 ? flat.length - 1 : activeIndex - 1);
+      setActiveIndex(next);
+      document.getElementById(optionId(next))?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (event.key === 'Enter' && flat.length) { event.preventDefault(); activate(flat[Math.max(0, activeIndex)]); }
+  };
 
   return (
     <main className="u2-chats" aria-label="Chats">
@@ -107,16 +140,19 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
         {!searching && !bugged && <button type="button" className="u2-icon-button" aria-label="Search chats" onClick={() => setSearching(true)}><U2Icon name="search" size={20} /></button>}
       </header>
       {searching && <div className="u2-searchbar" role="search">
-        <button type="button" className="u2-icon-button u2-icon-button--plain" aria-label="Close search" onClick={() => { setSearching(false); setQuery(''); }}><U2Icon name="back" size={18} /></button>
-        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search names and messages" aria-label="Search names and messages" />
-        {query && <button type="button" className="u2-icon-button u2-icon-button--plain" aria-label="Clear search" onClick={() => setQuery('')}><U2Icon name="close" size={16} /></button>}
+        <button type="button" className="u2-icon-button u2-icon-button--plain" aria-label="Close search" onClick={closeSearch}><U2Icon name="back" size={18} /></button>
+        <span className="u2-searchbar__prompt" aria-hidden="true">&gt;</span>
+        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onSearchKey} placeholder={bugged ? 'grep_' : 'Search names and messages'} aria-label="Search names and messages"
+          role="combobox" aria-expanded={!!items} aria-controls="u2-search-results" aria-autocomplete="list" aria-activedescendant={activeIndex >= 0 && activeIndex < flat.length ? optionId(activeIndex) : undefined} autoComplete="off" spellCheck={false} enterKeyHint="search" />
+        {query && <button type="button" className="u2-icon-button u2-icon-button--plain" aria-label="Clear search" onClick={() => { setQuery(''); setDebounced(''); setActiveIndex(-1); }}><U2Icon name="close" size={16} /></button>}
       </div>}
       {bugged && !searching && <div className="u2-chips" role="group" aria-label="Filter chats">
         <button type="button" className={filter === 'all' ? 'selected' : ''} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>all</button>
         <button type="button" className={filter === 'unread' ? 'selected' : ''} aria-pressed={filter === 'unread'} onClick={() => setFilter('unread')}>unread{unreadTotal > 0 ? ` ${unreadTotal}` : ''}</button>
         <button type="button" className={filter === 'muted' ? 'selected' : ''} aria-pressed={filter === 'muted'} onClick={() => setFilter('muted')}>muted</button>
       </div>}
-      <ul className="u2-rows">
+      {searching && <SearchResults query={debounced} groups={items ?? { chats: [], messages: [], contacts: [] }} messageTotal={results?.messages.total ?? 0} loading={search.loading} activeIndex={activeIndex} onActivate={activate} onHover={setActiveIndex} />}
+      {!searching && <ul className="u2-rows">
         {rows.map((conversation) => {
           const unread = unreadCounts[conversation.roomId] ?? 0;
           const muted = mutedSet.has(conversation.roomId);
@@ -129,7 +165,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
               <Avatar label={name} size="medium" />
               <span className="u2-row__copy">
                 <span className="u2-row__top">
-                  <span className="u2-row__name"><Highlight text={name} query={searching ? query : ''} />{muted && <U2Icon name="notifications" size={13} title="Muted" className="u2-row__muted" />}</span>
+                  <span className="u2-row__name">{name}{muted && <U2Icon name="notifications" size={13} title="Muted" className="u2-row__muted" />}</span>
                   <time className="u2-row__time" dateTime={entry ? new Date(entry.at).toISOString() : undefined}>{entry ? time(new Date(entry.at)) : ''}</time>
                 </span>
                 <span className="u2-row__bottom">
@@ -140,12 +176,8 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
             </button>
           </li>;
         })}
-      </ul>
-      {messageHits.length > 0 && <section className="u2-hits" aria-label="Messages">
-        <h2>Messages</h2>
-        <ul>{messageHits.map((message) => <li key={message.id}><button type="button" onClick={() => onOpenConversation(openConversation!.roomId)}><strong>{nameOf(openConversation!)}</strong><span><Highlight text={message.text} query={query} /></span></button></li>)}</ul>
-      </section>}
-      {rows.length === 0 && messageHits.length === 0 && <p className="u2-empty" role="status">{searching ? 'No matches.' : filter === 'unread' ? 'Nothing unread.' : filter === 'muted' ? 'No muted chats.' : 'No chats yet. Invite someone to start.'}</p>}
+      </ul>}
+      {!searching && rows.length === 0 && <p className="u2-empty" role="status">{filter === 'unread' ? 'Nothing unread.' : filter === 'muted' ? 'No muted chats.' : 'No chats yet. Invite someone to start.'}</p>}
       {!bugged && !searching && <button type="button" className="u2-fab" aria-label="New conversation" onClick={onNewConversation}><U2Icon name="add" size={22} /></button>}
       {muteTarget && setChatMuted && (() => {
         const target = groups.chats.find((item) => item.roomId === muteTarget);

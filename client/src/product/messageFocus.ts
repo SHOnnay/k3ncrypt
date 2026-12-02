@@ -5,7 +5,13 @@
 const WINDOW_MS = 15_000;
 let pending: { roomId: string; messageId: string; until: number } | undefined;
 
-export const requestMessageFocus = (roomId: string, messageId: string, now = Date.now()): void => { pending = { roomId, messageId, until: now + WINDOW_MS }; };
+const listeners = new Set<() => void>();
+/** The chat view listens, because it can stay mounted behind the list and would not re-render on its own. */
+export const onMessageFocusRequest = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+export const requestMessageFocus = (roomId: string, messageId: string, now = Date.now()): void => {
+  pending = { roomId, messageId, until: now + WINDOW_MS };
+  listeners.forEach((listener) => listener());
+};
 /** The message id waiting for this chat, if any. */
 export const pendingMessageFocus = (roomId: string, now = Date.now()): string | undefined => {
   if (pending && now >= pending.until) pending = undefined;

@@ -43,8 +43,8 @@ test('Bugged filter chips use unread and muted data and line up with the avatars
 test('search covers names and the open chat messages; mute dialog sets a timed mute', async ({ page }) => {
   await openHarness(page, 'paper', listState);
   await page.getByRole('button', { name: 'Search chats' }).click();
-  await page.getByRole('textbox', { name: 'Search names and messages' }).fill('mi');
-  await expect(page.locator('.u2-row')).toHaveCount(1);
+  await page.getByRole('combobox', { name: 'Search names and messages' }).fill('mi');
+  await expect(page.locator('.u2-hit--chat')).toHaveCount(1);
   await expect(page).toHaveScreenshot('chat-list-search-light.png');
   await page.getByRole('button', { name: 'Close search' }).click();
   await page.locator('.u2-row').first().click({ button: 'right' });

@@ -82,6 +82,8 @@ export class MessageSearchIndex {
   }
 
   hasRoom(roomId: string): boolean { return this.rooms.has(roomId); }
+  /** Searchable messages held for one chat. */
+  countFor(roomId: string): number { return this.rooms.get(roomId)?.length ?? 0; }
   dropRoom(roomId: string): void { this.rooms.delete(roomId); }
   roomIds(): string[] { return [...this.rooms.keys()]; }
   /** Forget everything (lock, sign-out, another session). */
