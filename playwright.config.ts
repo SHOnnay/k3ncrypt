@@ -28,6 +28,7 @@ export default defineConfig({
   use: {
     baseURL: clientUrl,
     headless: process.env.PLAYWRIGHT_HEADED === 'true' ? false : true,
+    launchOptions: { args: ['--mute-audio'] },
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
