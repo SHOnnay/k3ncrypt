@@ -84,4 +84,11 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - [ ] After B11 + A8.2: 5 calls app killed + screen locked, 5 with app in background (target 10/10 ring) — only in rooms that still have a route.
 - [ ] Read relay `call_wake_dropped` / `push_route_capture_rejected` counts after the run.
 
+## Session 2026-12-02 (after B11 + wake-schema cutover)
+- Root cause of "no ring": the DB move to Singapore dropped the push indexes/validators, so `wakeSchemaReady` was false and the relay dropped every call and message wake. Fixed by `cutover-wake-schema.ps1` (recreate, 1024 idle slots, route restored) [production].
+- Ring tests, new checked test chat, A8.3: killed + locked 5/5 rang (8–9 s); background 2/2 rang (9–11 s) [physical device] [production]. Rings 8–10 not run (phone unplugged).
+- Jank, 8 opens ×2: 9.4% / 15.9% [physical device].
+- [ ] Rings 8–10 (background), message timing 5+5, unlock → connected ×3 (owner unlocks).
+- [ ] Stay-awake was left ON when the phone was unplugged: run `adb shell svc power stayon false` at next connect.
+
 **Current size:** owner look-overs (U2, Bugged), item 7 (real backup), lost-phone drill and repair e2e after K3-308, mobile-data calls when a SIM is available, restore log (passive).

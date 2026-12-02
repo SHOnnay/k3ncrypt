@@ -11,7 +11,7 @@ import { privateWakeCounters } from '../push/privateWake';
  */
 const EVENTS = ['envelope_stored', 'envelope_discarded_removed_contact', 'envelope_refused', 'contact_removed', 'call_wake_requested', 'call_relay_credentials_issued',
   'join_accepted', 'join_rejected_malformed-request', 'join_rejected_room-control', 'join_rejected_routing-authorization', 'join_rejected_device-proof',
-  'join_rejected_device-socket-limit', 'join_rejected_invalid-channel', 'join_rejected_channel-full', 'join_rejected_room-transport-conflict'] as const;
+  'join_rejected_device-socket-limit', 'join_rejected_invalid-channel', 'join_rejected_channel-full', 'join_rejected_room-transport-conflict', 'wake_schema_not_ready'] as const;
 export type MetricEvent = typeof EVENTS[number];
 const counts = new Map<MetricEvent, number>(EVENTS.map((name) => [name, 0]));
 const startedAt = Date.now();
