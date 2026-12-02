@@ -23,7 +23,8 @@ export interface PrivacyPreferences {
   idleLockMinutes: IdleLockMinutes;
 }
 
-const KEY = 'k3ncrypt:privacy:v1';
+export const PRIVACY_PREFERENCES_KEY = 'k3ncrypt:privacy:v1';
+const KEY = PRIVACY_PREFERENCES_KEY;
 export const defaultPrivacyPreferences: PrivacyPreferences = Object.freeze({ notificationsEnabled: true, notificationMode: 'generic', mutedConversations: [], blurSensitiveContent: false, screenPrivacy: false, ringtoneEnabled: true, analytics: false, mediaAutoDownload: false, connectionHelper: true, alwaysRelayCalls: false, idleLockMinutes: DEFAULT_IDLE_LOCK_MINUTES });
 
 export const readPrivacyPreferences = (): PrivacyPreferences => {
@@ -53,3 +54,7 @@ export const writePrivacyPreferences = (value: PrivacyPreferences): PrivacyPrefe
   localStorage.setItem(KEY, JSON.stringify({ ...rest, connectionHelperOff: !connectionHelper }));
   return enforced;
 };
+
+/** Changes only the given fields on top of what is saved now, so a tab with old values never writes them back. */
+export const updateStoredPrivacyPreferences = (next: Partial<PrivacyPreferences>): PrivacyPreferences =>
+  writePrivacyPreferences({ ...readPrivacyPreferences(), ...next, analytics: false });

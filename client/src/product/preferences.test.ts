@@ -1,4 +1,4 @@
-import { readPrivacyPreferences, writePrivacyPreferences } from './preferences';
+import { PRIVACY_PREFERENCES_KEY, readPrivacyPreferences, updateStoredPrivacyPreferences, writePrivacyPreferences } from './preferences';
 
 describe('privacy preferences', () => {
   const values = new Map<string, string>();
@@ -37,6 +37,16 @@ describe('privacy preferences', () => {
     for (const minutes of [0, 5, 15, 60] as const) { writePrivacyPreferences({ ...readPrivacyPreferences(), idleLockMinutes: minutes }); expect(readPrivacyPreferences().idleLockMinutes).toBe(minutes); }
     localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ idleLockMinutes: 7 }));
     expect(readPrivacyPreferences().idleLockMinutes).toBe(15);
+  });
+  it('a stale tab changing one setting keeps what another tab saved meanwhile', () => {
+    expect(PRIVACY_PREFERENCES_KEY).toBe('k3ncrypt:privacy:v1');
+    const staleTab = readPrivacyPreferences(); // opened earlier: generic, 15 minutes
+    writePrivacyPreferences({ ...readPrivacyPreferences(), notificationMode: 'sender', idleLockMinutes: 5 }); // another tab
+    // The stale tab now changes only blur; it must not write its old mode or idle time back.
+    expect(staleTab.idleLockMinutes).toBe(15);
+    const saved = updateStoredPrivacyPreferences({ blurSensitiveContent: true });
+    expect(saved).toMatchObject({ notificationMode: 'sender', idleLockMinutes: 5, blurSensitiveContent: true, analytics: false });
+    expect(readPrivacyPreferences()).toEqual(saved);
   });
   // Calls milestone 3: the connection helper stays off until the user turns it on.
   it('turns the connection helper on by default, also for people who never chose, and remembers turning it off', () => {
