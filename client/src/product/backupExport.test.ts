@@ -51,14 +51,16 @@ describe('web backup recovery key', () => {
     await commitRecoveryKey(vault, pending, typed);
     expect(pending.archiveKey.every((byte) => byte === 0)).toBe(true);
     expect(await hasRecoveryKey(vault)).toBe(true);
-    expect((await vault.listRecordIds(BACKUP_KEY_TYPE, 10)).recordIds).toEqual(['archive-key']);
+    // Only the archive key and a cleared "Last backup"; the words are stored nowhere.
+    expect((await vault.listRecordIds(BACKUP_KEY_TYPE, 10)).recordIds).toEqual(['archive-key', 'last-export']);
+    expect(await lastBackupAt(vault)).toBeUndefined();
   });
 
   it('B1: a failed save wipes the key, a retry is refused, and an all-zero key is never stored or used', async () => {
     const vault = await seededVault();
     let failures = 1;
     const flaky: BackupVault = Object.assign(Object.create(vault) as BrowserSecureStorage, {
-      write: async (type: string, id: string, value: ArrayBuffer) => { if (type === BACKUP_KEY_TYPE && failures-- > 0) throw new Error('quota'); return vault.write(type, id, value); },
+      compareAndSwapRecords: async (updates: Parameters<BackupVault['compareAndSwapRecords']>[0]) => { if (failures-- > 0) throw new Error('quota'); return vault.compareAndSwapRecords(updates); },
     });
     const pending = await newRecoveryKey();
     const typed = confirmTyped(pending.words, pending.askAt);
@@ -80,6 +82,46 @@ describe('web backup recovery key', () => {
     expect(await lastBackupAt(vault)).toBe(NOW);
     await withKey(vault);
     expect(await lastBackupAt(vault)).toBeUndefined();
+  });
+
+  it('a failed key write leaves the old key and its "Last backup" as they were', async () => {
+    const vault = await seededVault();
+    await withKey(vault);
+    const prepared = await buildBackup(vault, NOW);
+    await confirmSavedBackup(vault, prepared, prepared.files.map((file) => file.bytes));
+    const keyBefore = new Uint8Array((await vault.read(BACKUP_KEY_TYPE, 'archive-key'))!);
+    const refusing: BackupVault = Object.assign(Object.create(vault) as BrowserSecureStorage, { compareAndSwapRecords: async () => false });
+    const pending = await newRecoveryKey();
+    await expect(commitRecoveryKey(refusing, pending, confirmTyped(pending.words, pending.askAt))).rejects.toBeInstanceOf(RecoveryKeyNotSavedError);
+    expect(new Uint8Array((await vault.read(BACKUP_KEY_TYPE, 'archive-key'))!)).toEqual(keyBefore);
+    expect(await lastBackupAt(vault)).toBe(NOW);
+  });
+
+  it('the UI surface hands out key handles without the archive key, commits each once, and refuses foreign objects', async () => {
+    const vault = await seededVault();
+    const surface = createWebBackup(vault);
+    const handle = await surface.newKey();
+    expect(Object.keys(handle).sort()).toEqual(['askAt', 'wipe', 'words']);
+    expect(Object.isFrozen(handle)).toBe(true);
+    const typed = confirmTyped(handle.words, handle.askAt);
+    // A look-alike object (same words) is refused.
+    await expect(surface.commit({ words: handle.words, askAt: handle.askAt, wipe: () => undefined }, typed)).rejects.toBeInstanceOf(RecoveryKeyNotSavedError);
+    await expect(surface.commit(handle, ['no', 'no', 'no'])).rejects.toThrow('do not match');
+    await surface.commit(handle, typed);
+    expect(await surface.hasKey()).toBe(true);
+    await expect(surface.commit(handle, typed)).rejects.toBeInstanceOf(RecoveryKeyNotSavedError);
+    // A key wiped before commit (page closed) is refused.
+    const closed = await surface.newKey(); closed.wipe();
+    await expect(surface.commit(closed, confirmTyped(closed.words, closed.askAt))).rejects.toBeInstanceOf(RecoveryKeyNotSavedError);
+    // Prepared backups: only ones this surface made count, and each once.
+    const outside = await buildBackup(vault, NOW);
+    expect(await surface.confirmSaved(outside, outside.files.map((file) => file.bytes))).toBe(false);
+    expect(await surface.lastBackupAt()).toBeUndefined();
+    const prepared = await surface.build();
+    expect(await surface.confirmSaved({ at: prepared.at, files: prepared.files }, prepared.files.map((file) => file.bytes))).toBe(false);
+    expect(await surface.confirmSaved(prepared, prepared.files.map((file) => file.bytes))).toBe(true);
+    expect(await surface.lastBackupAt()).toBe(prepared.at);
+    expect(await surface.confirmSaved(prepared, prepared.files.map((file) => file.bytes))).toBe(false);
   });
 
   it('re-authentication accepts only the vault passphrase and never writes', async () => {
@@ -156,7 +198,7 @@ describe('web backup export', () => {
         const value = new TextEncoder().encode(`${recordType}/${recordId}`); handed.push(value); return value.buffer as ArrayBuffer;
       },
       write: async () => undefined,
-      delete: async () => undefined,
+      compareAndSwapRecords: async () => true,
       listRecordIds: async (recordType) => ({ recordIds: ['local'], truncated: recordType === truncatedType }),
       withVodozemacPickleKey: async (operation) => operation(new Uint8Array(32).fill(1)),
     });

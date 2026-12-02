@@ -14,6 +14,7 @@ import { Logger } from './utils/logger';
 export { setConfig } from './configContext';
 export { BrowserSecureStorage, PRODUCTION_ARGON2ID_PARAMETERS } from './storage/secureVault';
 export { IndexedDbVaultPersistence, MemoryVaultPersistence } from './storage/persistence';
+export { DATABASE_NAME as VAULT_DATABASE_NAME, METADATA_STORE as VAULT_METADATA_STORE, METADATA_KEY as VAULT_METADATA_KEY } from './storage/persistence';
 export { IndexedDbPublicPreferences } from './storage/publicPreferences';
 export { backupFileName, generateRecoveryKey, isZeroKey, sealBackupArchive } from './backup/backupV1';
 export type { BackupKind, BackupRecord, NewRecoveryKey } from './backup/backupV1';

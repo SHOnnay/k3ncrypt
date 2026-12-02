@@ -1,4 +1,8 @@
-import { BrowserSecureStorage, backupFileName, generateRecoveryKey, isZeroKey, sealBackupArchive, type BackupKind, type BackupRecord } from '@chat-e2ee/service';
+import {
+  BrowserSecureStorage, VAULT_DATABASE_NAME, VAULT_METADATA_KEY, VAULT_METADATA_STORE, backupFileName, generateRecoveryKey, isZeroKey, sealBackupArchive,
+  type BackupKind, type BackupRecord,
+} from '@chat-e2ee/service';
+import type { SecureRecordUpdate } from '../../../service/src/core/contracts';
 
 /**
  * Backup v1 export on the web (docs/design/BACKUP_V1.md). The archive format is Android's, byte for byte; the records
@@ -10,7 +14,7 @@ import { BrowserSecureStorage, backupFileName, generateRecoveryKey, isZeroKey, s
 export interface BackupVault {
   read(recordType: string, recordId: string): Promise<ArrayBuffer | undefined>;
   write(recordType: string, recordId: string, value: ArrayBuffer): Promise<void>;
-  delete(recordType: string, recordId: string): Promise<void>;
+  compareAndSwapRecords(updates: readonly SecureRecordUpdate[]): Promise<boolean>;
   listRecordIds(recordType: string, limit: number): Promise<{ recordIds: string[]; truncated: boolean }>;
   withVodozemacPickleKey<T>(operation: (key: Uint8Array) => Promise<T>): Promise<T>;
 }
@@ -51,8 +55,10 @@ export const lastBackupAt = async (vault: BackupVault): Promise<number | undefin
   return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 };
 
-/** A new key lives only in memory until the person types back 3 of its words; leaving the page wipes it. */
-export interface PendingRecoveryKey { readonly words: readonly string[]; readonly askAt: readonly number[]; readonly archiveKey: Uint8Array; wipe(): void; }
+/** What the UI holds for a new key: the words to show and the positions to ask. The archive key stays in this module. */
+export interface PendingRecoveryKey { readonly words: readonly string[]; readonly askAt: readonly number[]; wipe(): void; }
+/** A new key with its archive key. Lives only in memory until the person types back 3 of its words. */
+export interface RecoveryKeyMaterial extends PendingRecoveryKey { readonly archiveKey: Uint8Array; }
 
 /** Three different word positions (0-based, sorted), chosen with the system random generator. */
 export const pickConfirmationPositions = (random: (bytes: Uint32Array) => Uint32Array = (bytes) => globalThis.crypto.getRandomValues(bytes)): number[] => {
@@ -66,7 +72,7 @@ export const pickConfirmationPositions = (random: (bytes: Uint32Array) => Uint32
   return [...chosen].sort((left, right) => left - right);
 };
 
-export const newRecoveryKey = async (): Promise<PendingRecoveryKey> => {
+export const newRecoveryKey = async (): Promise<RecoveryKeyMaterial> => {
   const key = await generateRecoveryKey();
   return { words: Object.freeze([...key.words]), askAt: Object.freeze(pickConfirmationPositions()), archiveKey: key.archiveKey, wipe: () => key.archiveKey.fill(0) };
 };
@@ -79,17 +85,24 @@ export class RecoveryKeyNotSavedError extends Error {
 }
 
 /**
- * Called only after the 3-word check passed. The words themselves are never stored. "Last backup" is cleared first:
- * files made with an older key do not count as a backup under this one. The pending key is wiped once it is saved,
- * and also when saving fails (the caller must then start again with new words; a wiped key is never reused).
+ * Called only after the 3-word check passed. The words themselves are never stored. The new key and a cleared "Last
+ * backup" are written in one atomic step: files made with an older key do not count as a backup under this one, and a
+ * failed write leaves the old key and its date as they were. The key is wiped once saved, and also when saving fails
+ * (the caller must then start again with new words; a wiped key is never reused).
  */
-export const commitRecoveryKey = async (vault: BackupVault, pending: PendingRecoveryKey, typed: readonly string[]): Promise<void> => {
+export const commitRecoveryKey = async (vault: BackupVault, pending: RecoveryKeyMaterial, typed: readonly string[]): Promise<void> => {
   if (!confirmationMatches(pending, typed)) throw new Error('Those words do not match.');
   if (pending.archiveKey.byteLength !== 32 || isZeroKey(pending.archiveKey)) throw new RecoveryKeyNotSavedError();
   const copy = toBuffer(pending.archiveKey);
   try {
-    await vault.delete(BACKUP_KEY_TYPE, LAST_EXPORT_ID);
-    await vault.write(BACKUP_KEY_TYPE, ARCHIVE_KEY_ID, copy);
+    const [keyBefore, lastBefore] = await Promise.all([vault.read(BACKUP_KEY_TYPE, ARCHIVE_KEY_ID), vault.read(BACKUP_KEY_TYPE, LAST_EXPORT_ID)]);
+    const saved = await vault.compareAndSwapRecords([
+      { recordType: BACKUP_KEY_TYPE, recordId: ARCHIVE_KEY_ID, expected: keyBefore, next: copy },
+      // "0" reads as never backed up (lastBackupAt accepts positive times only).
+      { recordType: BACKUP_KEY_TYPE, recordId: LAST_EXPORT_ID, expected: lastBefore, next: toBuffer(new TextEncoder().encode('0')) },
+    ]);
+    if (keyBefore) new Uint8Array(keyBefore).fill(0);
+    if (!saved) throw new RecoveryKeyNotSavedError();
   } catch {
     throw new RecoveryKeyNotSavedError();
   } finally {
@@ -171,18 +184,16 @@ export const downloadBackupFile = (file: BackupFile): void => {
 };
 
 type VaultPersistence = ConstructorParameters<typeof BrowserSecureStorage>[0];
-const VAULT_DATABASE = 'k3ncrypt-local-vault';
-const VAULT_METADATA_STORE = 'vault_metadata';
 
 /** Reads the wrapped-key metadata once and closes the connection. Never creates the database. */
 const readVaultMetadataOnce = (): Promise<string | undefined> => new Promise((resolve, reject) => {
-  const request = indexedDB.open(VAULT_DATABASE);
+  const request = indexedDB.open(VAULT_DATABASE_NAME);
   request.onupgradeneeded = () => request.transaction?.abort();
   request.onerror = () => resolve(undefined);
   request.onsuccess = () => {
     const database = request.result;
     if (!database.objectStoreNames.contains(VAULT_METADATA_STORE)) { database.close(); resolve(undefined); return; }
-    const get = database.transaction(VAULT_METADATA_STORE, 'readonly').objectStore(VAULT_METADATA_STORE).get('active');
+    const get = database.transaction(VAULT_METADATA_STORE, 'readonly').objectStore(VAULT_METADATA_STORE).get(VAULT_METADATA_KEY);
     get.onsuccess = () => { database.close(); resolve(typeof get.result === 'string' ? get.result : undefined); };
     get.onerror = () => { database.close(); reject(get.error ?? new Error('Vault metadata unavailable.')); };
   };
@@ -211,11 +222,39 @@ export interface WebBackup {
   confirmSaved(prepared: PreparedBackup, picked: readonly Uint8Array[]): Promise<boolean>;
 }
 
-export const createWebBackup = (vault: BackupVault): WebBackup => Object.freeze({
-  hasKey: () => hasRecoveryKey(vault),
-  lastBackupAt: () => lastBackupAt(vault),
-  newKey: newRecoveryKey,
-  commit: (pending: PendingRecoveryKey, typed: readonly string[]) => commitRecoveryKey(vault, pending, typed),
-  build: () => buildBackup(vault),
-  confirmSaved: (prepared: PreparedBackup, picked: readonly Uint8Array[]) => confirmSavedBackup(vault, prepared, picked),
-});
+/**
+ * The UI gets handles only: a pending key without its archive key, and prepared backups this surface made. commit()
+ * and confirmSaved() refuse anything they did not hand out, and each pending key can be committed once.
+ */
+export const createWebBackup = (vault: BackupVault): WebBackup => {
+  const pendingKeys = new WeakMap<PendingRecoveryKey, RecoveryKeyMaterial>();
+  const preparedBackups = new WeakSet<PreparedBackup>();
+  return Object.freeze({
+    hasKey: () => hasRecoveryKey(vault),
+    lastBackupAt: () => lastBackupAt(vault),
+    newKey: async () => {
+      const material = await newRecoveryKey();
+      const handle: PendingRecoveryKey = Object.freeze({ words: material.words, askAt: material.askAt, wipe: () => { material.wipe(); pendingKeys.delete(handle); } });
+      pendingKeys.set(handle, material);
+      return handle;
+    },
+    commit: async (pending: PendingRecoveryKey, typed: readonly string[]) => {
+      const material = pendingKeys.get(pending);
+      if (!material) throw new RecoveryKeyNotSavedError();
+      if (!confirmationMatches(material, typed)) throw new Error('Those words do not match.');
+      pendingKeys.delete(pending);
+      await commitRecoveryKey(vault, material, typed);
+    },
+    build: async () => {
+      const prepared = await buildBackup(vault);
+      preparedBackups.add(prepared);
+      return prepared;
+    },
+    confirmSaved: async (prepared: PreparedBackup, picked: readonly Uint8Array[]) => {
+      if (!preparedBackups.has(prepared)) return false;
+      const confirmed = await confirmSavedBackup(vault, prepared, picked);
+      if (confirmed) preparedBackups.delete(prepared);
+      return confirmed;
+    },
+  });
+};

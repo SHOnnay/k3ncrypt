@@ -98,11 +98,16 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ backup, checkPassphras
     }
   };
 
-  const checkSaved = async (prepared: PreparedBackup, files: FileList | null) => {
-    if (!files?.length) return;
+  const checkSaved = async (prepared: PreparedBackup, input: HTMLInputElement) => {
+    const files = Array.from(input.files ?? []);
+    // Cleared so that choosing the same files again is noticed.
+    input.value = '';
+    if (!files.length) return;
     setBusy(true); setMessage('');
     try {
-      const picked = await Promise.all(Array.from(files).map(async (file) => new Uint8Array(await file.arrayBuffer())));
+      // Only files of an expected size are read; anything else cannot be one of the two backup files.
+      const sizes = new Set(prepared.files.map((file) => file.bytes.byteLength));
+      const picked = await Promise.all(files.filter((file) => sizes.has(file.size)).map(async (file) => new Uint8Array(await file.arrayBuffer())));
       if (await backup.confirmSaved(prepared, picked)) {
         setStep({ kind: 'idle' });
         setMessage('Both backup files are saved. Keep them somewhere safe, away from this browser.');
@@ -152,7 +157,7 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ backup, checkPassphras
             <button key={file.name} className="btn btn--secondary" type="button" disabled={busy} onClick={() => save(file)}>Save {file.name}</button>
           ))}
           <label htmlFor="backup-check-files">Choose the two saved files</label>
-          <input id="backup-check-files" type="file" multiple accept=".k3b" disabled={busy} onChange={(event) => void checkSaved(step.prepared, event.target.files)} />
+          <input id="backup-check-files" type="file" multiple accept=".k3b" disabled={busy} onChange={(event) => void checkSaved(step.prepared, event.currentTarget)} />
           <button className="btn btn--secondary" type="button" disabled={busy} onClick={cancel}>Cancel</button>
         </div>
       )}

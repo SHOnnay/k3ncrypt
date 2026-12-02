@@ -60,9 +60,11 @@ export class MemoryVaultPersistence implements VaultPersistence {
     }
 }
 
-const DATABASE_NAME = 'k3ncrypt-local-vault';
+/** Shared with the backup passphrase check, which reads the metadata read-only. */
+export const DATABASE_NAME = 'k3ncrypt-local-vault';
 const DATABASE_VERSION = 1;
-const METADATA_STORE = 'vault_metadata';
+export const METADATA_STORE = 'vault_metadata';
+export const METADATA_KEY = 'active';
 const RECORD_STORE = 'secure_records';
 
 const requestResult = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
@@ -120,11 +122,11 @@ export class IndexedDbVaultPersistence implements VaultPersistence {
     private database?: Promise<IDBDatabase>;
 
     public async loadMetadata(): Promise<string | undefined> {
-        return this.read(METADATA_STORE, 'active');
+        return this.read(METADATA_STORE, METADATA_KEY);
     }
 
     public async saveMetadata(value: string): Promise<void> {
-        await this.write(METADATA_STORE, 'active', value);
+        await this.write(METADATA_STORE, METADATA_KEY, value);
     }
 
     public async readRecord(key: string): Promise<string | undefined> {
