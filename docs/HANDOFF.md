@@ -1,5 +1,11 @@
 # K3NCRYPT handoff — 2026-11-30
 
+**Status 2026-12-02 (night)** — wakes work again.
+- B11 live (`e73b6d4`): health/ready 200, `/api/version` → A8. The DB move had dropped the push wake schema (no indexes/validators), so every call and message wake was dropped; fixed by the owner-run `cutover-wake-schema.ps1` (recreate path; the DB user lacks collMod). Rings after the fix: 7/7 (5 killed+locked, 2 background).
+- Safeguards (`beta-now`, not deployed yet): `/api/ready` fails + loud log + `wake_schema_not_ready` counter when push is on and the wake schema is missing; `move-db.ps1` re-applies the wake schema and compares every index/validator before switching.
+- Android `android/n1`: Bugged pixel icons (`8ce7d0c`, Light/Dark goldens unchanged), 1b first-touch fingerprint fix (`0798cd1`, A8.4 built, not installed: phone unplugged; stay-awake still ON on the phone).
+- Not started: message speed, connecting stability, WhatsApp chat list, E12, K3-308, docs repo, invite polish; web-u2 session stopped at the usage limit.
+
 **Status 2026-12-02** — wake regression root cause and B11 + A8.3.
 - Cause: a device's wake route (and, in never-owned rooms, its whole admission) depended on its 7-day pre-key publication; background chats never renewed it. Chats left unopened a week lost call and message wakes; 4 older rooms are cut off for good.
 - A8.2/A8.3 (`android/n1` head, installed): every saved chat renews daily, joins even if the peer's publication expired, and a chat the relay refuses for good shows "Needs a new invitation" (brave inc, chrome, ammu; plus the test caller). Per-chat beta logs removed.
