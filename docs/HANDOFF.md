@@ -1,5 +1,11 @@
 # K3NCRYPT handoff — 2026-11-30
 
+**Status 2026-12-02 (move to Mac)** — full, current handoff is in the private repo `SHOnnay/k3ncrypt-docs` (`HANDOFF.md`, `MAC_SETUP.md`).
+- Live: B11 + safeguards (`f89839d`). Pending relay release **B12** (`beta-now` head): removes a metrics import cycle in the push modules that made the call-wake integration suite fail (production showed no such error, but ship it before relying on calls), jest ignores `.claude/` worktrees, local Mongo scripts run on macOS.
+- Android: A8.3 on the phone; A8.4 built (pixel icons, 1b fix) + macOS release script fixed (shared debug key, existing lineage, certificate check).
+- Waiting on the owner: re-invite brave inc, chrome, ammu; run `make-credentials-archive.ps1`; phone checklist in the docs repo.
+- Not started: message speed, connecting stability, WhatsApp chat list, E12, K3-308, invite polish, web U2 (`web-u2`).
+
 **Status 2026-12-02 (night)** — wakes work again.
 - B11 live (`e73b6d4`): health/ready 200, `/api/version` → A8. The DB move had dropped the push wake schema (no indexes/validators), so every call and message wake was dropped; fixed by the owner-run `cutover-wake-schema.ps1` (recreate path; the DB user lacks collMod). Rings after the fix: 7/7 (5 killed+locked, 2 background).
 - Safeguards (`beta-now`, not deployed yet): `/api/ready` fails + loud log + `wake_schema_not_ready` counter when push is on and the wake schema is missing; `move-db.ps1` re-applies the wake schema and compares every index/validator before switching.
