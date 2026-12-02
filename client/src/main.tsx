@@ -9,6 +9,8 @@ import { ThemeProvider } from './theme/ThemeContext';
 import App from './App';
 // Part B visual base; loaded after the component styles so it takes precedence.
 import './theme/inkRail.css';
+// Web U2 (Android parity) layer; loaded last so it wins over the earlier rules.
+import './theme/u2.css';
 import { loadVodozemacBindings } from './crypto/vodozemacModule';
 
 // Remove the isolated resume database used by an earlier local testing build.

@@ -1,0 +1,21 @@
+/*
+ * Web U2: the Android U2 look on the web client (Light, Dark, Bugged). Tokens come from tokens.css;
+ * this layer only restyles. Loaded after inkRail.css.
+ */
+
+/* Bugged: dot-matrix wallpaper behind the working area. */
+:root[data-theme='bugged'][data-bugged-dots='on'] .conversation-workspace,
+:root[data-theme='bugged'][data-bugged-dots='on'] .u2-chats {
+  background-color: var(--canvas);
+  background-image: radial-gradient(circle, var(--bugged-dot) 1px, transparent 1.4px);
+  background-size: 14px 14px;
+}
+
+/* Bugged cursor: shown after the wordmark and in the composer; shape follows the chosen cursor. */
+.u2-cursor { display: none; }
+:root[data-theme='bugged'] .u2-cursor { display: inline-block; vertical-align: -2px; margin-left: 4px; background: var(--brand); animation: u2-blink 1.1s steps(1) infinite; }
+:root[data-theme='bugged'][data-bugged-cursor='block'] .u2-cursor { width: .5em; height: 1em; }
+:root[data-theme='bugged'][data-bugged-cursor='line'] .u2-cursor { width: 2px; height: 1em; }
+:root[data-theme='bugged'][data-bugged-cursor='underscore'] .u2-cursor { width: .55em; height: 2px; vertical-align: 0; }
+@keyframes u2-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .u2-cursor { animation: none !important; } }

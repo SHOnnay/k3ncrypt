@@ -150,7 +150,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <section className="settings-group" aria-label="Personal settings">
                 <p className="settings-group__label">Personal</p>
                 <SettingsRow icon={<UserIcon size={18} />} title="Profile" description="Your name and local contact nicknames" onClick={() => setView('profile')} />
-                <SettingsRow icon={<PaletteIcon size={18} />} title="Appearance" description={theme === 'paper' ? 'Paper & Ink' : 'Slate Dusk'} onClick={() => setView('appearance')} />
+                <SettingsRow icon={<PaletteIcon size={18} />} title="Appearance" description={theme === 'bugged' ? 'Bugged' : theme === 'slate' ? 'Dark' : 'Light'} onClick={() => setView('appearance')} />
               </section>
               <section className="settings-group" aria-label="Security and devices">
                 <p className="settings-group__label">Security & devices</p>
@@ -171,7 +171,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
 
           {view === 'appearance' && (
             <section className="settings-detail">
-              <div className="detail-intro"><h3>Choose a feeling</h3><p>Appearance stays on this device and never changes how your conversations work.</p></div>
+              <div className="detail-intro"><h3>Appearance</h3><p>Appearance stays on this device and never changes how your conversations work.</p></div>
               <ThemeSwitcher />
             </section>
           )}
