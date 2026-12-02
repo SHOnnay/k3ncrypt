@@ -9,12 +9,21 @@
 # Port 27117 on purpose: another MongoDB (e.g. a Windows service) may already own 27017 and must never be touched.
 param([Parameter(Position = 0)][ValidateSet('start', 'stop', 'reset', 'status')][string]$Action = 'status', [int]$Port = 27117)
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:LOCALAPPDATA 'k3ncrypt-mongo'
-$mongod = Join-Path $root 'bin\mongod.exe'
+$onWindows = -not ($IsMacOS -or $IsLinux)
+if ($onWindows) {
+  $root = Join-Path $env:LOCALAPPDATA 'k3ncrypt-mongo'
+  $mongod = Join-Path $root 'bin\mongod.exe'
+  if (-not (Test-Path $mongod)) { throw "mongod.exe not found at $mongod. See docs/LOCAL_DEVELOPMENT.md (native MongoDB on Windows)." }
+} else {
+  # macOS/Linux (pwsh): mongod from the PATH, e.g. `brew install mongodb-community@8.0`. Data stays in ~/.k3ncrypt-mongo.
+  $root = Join-Path $HOME '.k3ncrypt-mongo'
+  $cmd = Get-Command mongod -ErrorAction SilentlyContinue
+  if (-not $cmd) { throw 'mongod not found on PATH. Install it: brew tap mongodb/brew; brew install mongodb-community@8.0' }
+  $mongod = $cmd.Source
+}
 $data = Join-Path $root 'data'
 $log = Join-Path $root 'mongod.log'
 $pidFile = Join-Path $root 'mongod.pid'
-if (-not (Test-Path $mongod)) { throw "mongod.exe not found at $mongod. See docs/LOCAL_DEVELOPMENT.md (native MongoDB on Windows)." }
 
 function Test-Up { try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', $Port); $c.Close(); $true } catch { $false } }
 function Stop-Mongo {
@@ -30,7 +39,9 @@ function Start-Mongo {
     throw "Port $Port is in use by something that is not this script's mongod. Pick another with -Port."
   }
   New-Item -ItemType Directory -Force $data | Out-Null
-  $p = Start-Process -FilePath $mongod -WindowStyle Hidden -PassThru -ArgumentList @('--dbpath', "`"$data`"", '--bind_ip', '127.0.0.1', '--port', $Port, '--replSet', 'rs0', '--logpath', "`"$log`"", '--noauth', '--setParameter', 'ttlMonitorSleepSecs=1')
+  $mongoArgs = @('--dbpath', "`"$data`"", '--bind_ip', '127.0.0.1', '--port', $Port, '--replSet', 'rs0', '--logpath', "`"$log`"", '--noauth', '--setParameter', 'ttlMonitorSleepSecs=1')
+  $p = if ($onWindows) { Start-Process -FilePath $mongod -WindowStyle Hidden -PassThru -ArgumentList $mongoArgs }
+       else { Start-Process -FilePath $mongod -PassThru -ArgumentList ($mongoArgs -replace '"', '') -RedirectStandardOutput (Join-Path $root 'stdout.log') }
   Set-Content $pidFile $p.Id
   for ($i = 0; $i -lt 60 -and -not (Test-Up); $i++) { Start-Sleep -Milliseconds 500 }
   if (-not (Test-Up)) { throw "mongod did not start; see $log" }

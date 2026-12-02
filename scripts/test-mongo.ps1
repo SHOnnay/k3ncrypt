@@ -6,7 +6,7 @@ param([switch]$Stop, [int]$Port = 27117)
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
-powershell -NoProfile -File (Join-Path $PSScriptRoot 'local-mongo.ps1') start -Port $Port
+& (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'local-mongo.ps1') start -Port $Port
 if ($LASTEXITCODE -ne 0) { exit 1 }
 $uri = "mongodb://127.0.0.1:$Port/?replicaSet=rs0"
 $secret = [Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }) -as [byte[]])
@@ -27,5 +27,5 @@ Run 'attachments (without the Docker-restart suite)' 'k3ncrypt_playwright_attach
 Run 'retention TTL' 'k3ncrypt_playwright_retention' @('backend/db/retention.mongo')
 Run 'storage caps' 'k3ncrypt_playwright_caps' @('backend/db/storageCaps.mongo')
 Run 'push wake (Mongo integration)' 'k3ncrypt_playwright_push' @('backend/push/privateWake.mongo.integration', 'backend/push/durableWake.mongo.integration', 'backend/push/callWake.mongo.integration')
-if ($Stop) { powershell -NoProfile -File (Join-Path $PSScriptRoot 'local-mongo.ps1') stop -Port $Port }
+if ($Stop) { & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'local-mongo.ps1') stop -Port $Port }
 exit $status

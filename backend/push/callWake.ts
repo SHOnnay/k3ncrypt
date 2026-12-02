@@ -1,7 +1,6 @@
 import { createHash } from 'crypto';
 import type { Db } from 'mongodb';
 import { maintenanceModeEnabled } from '../operations/maintenanceGate';
-import { countEvent } from '../operations/metrics';
 import { registrationsForRoute, validWakeRoute } from './authenticatedWakeRoutes';
 import { durableRoutingEnabled, hasOwnerRecord, readCurrentOwner } from '../security/routingOwnership';
 import { routeKey, wakeSchemaReady } from './durableWakeStore';
@@ -114,7 +113,8 @@ async function run(db: Db, input: CallWakeRequest): Promise<void> {
   if (inFlight >= IN_FLIGHT_MAX) return drop('busy');
   inFlight++;
   try {
-    if (!await wakeSchemaReady(db)) { countEvent('wake_schema_not_ready'); return drop('schema-not-ready'); }
+    // No metrics import here: operations/metrics imports this module, and the cycle left privateWake half-loaded (2026-12-02).
+    if (!await wakeSchemaReady(db)) return drop('schema-not-ready');
     const rows = await registrationsForRoute(db, input.room, input.recipient);
     const row = rows[0];
     if (!row) return drop('no-route');

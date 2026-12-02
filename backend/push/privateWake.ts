@@ -2,7 +2,6 @@ import { createHash, createPublicKey, randomUUID, verify } from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import type { Db, MongoClient, Filter } from 'mongodb';
 import { wakeSchemaReady } from './durableWakeStore';
-import { countEvent } from '../operations/metrics';
 import type { DeviceAuthorizationProof, DeviceLifecycleRecord } from '../security/deviceTrust';
 import { DurableDeviceTrustAuthority, MongoDeviceTrustStore } from '../security/durableDeviceTrust';
 import { captureAdmittedWakeRoute, type AdmittedWakeRoute } from './authenticatedWakeRoutes';
@@ -166,7 +165,7 @@ export const recordAdmittedPushRoute = (db: Db | undefined, input: AdmittedWakeR
   if (!db || !pushConfigured() || pending >= 32) { console.log('push_route_capture_skipped', { reason: !db ? 'no-db' : !pushConfigured() ? 'push-off' : 'busy' }); return; }
   pending++;
   void (async () => {
-    if (!await wakeSchemaReady(db)) { countEvent('wake_schema_not_ready'); console.error('push_route_capture_skipped', { reason: 'schema-not-ready' }); return; }
+    if (!await wakeSchemaReady(db)) { console.error('push_route_capture_skipped', { reason: 'schema-not-ready' }); return; }
     if (!await captureAdmittedWakeRoute(db, input, (reason) => console.log('push_route_capture_rejected', { reason }))) dispatcherFor(db).lookupRejected();
   })()
     .catch((error: unknown) => { console.log('push_route_capture_failed', { error: error instanceof Error ? error.name : 'unknown' }); dispatcherFor(db).lookupFailed(); })
