@@ -25,14 +25,16 @@ import {
   NetworkIcon,
   PaletteIcon,
   ShieldIcon,
+  StorageIcon,
   UserIcon,
 } from '../common/icons';
+import { BackupPanel } from './BackupPanel';
 import { SettingsRow } from './SettingsRow';
 import './SettingsPanel.css';
 import { classifySafeDiagnostic, logSafeFailure, type SafeDiagnosticCode } from '../../product/safeDiagnostics';
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
 
-type SettingsView = 'settings' | 'profile' | 'devices' | 'privacy' | 'notifications' | 'calls' | 'appearance' | 'network' | 'verification' | 'about' | 'advanced';
+type SettingsView = 'settings' | 'profile' | 'devices' | 'privacy' | 'notifications' | 'calls' | 'appearance' | 'network' | 'verification' | 'about' | 'advanced' | 'backup';
 
 interface SettingsPanelProps {
   isOpen: boolean;
@@ -52,11 +54,12 @@ const viewTitles: Record<SettingsView, string> = {
   network: 'Connection',
   about: 'About security',
   verification: 'Security',
+  backup: 'Backup',
 };
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialView = 'settings', onClose }) => {
   const [view, setView] = useState<SettingsView>(initialView);
-  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false } = useChat();
+  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false, backupVault } = useChat();
   const [verificationError, setVerificationError] = useState('');
   const [verificationDiagnostic, setVerificationDiagnostic] = useState<SafeDiagnosticCode>();
   useEffect(() => { if (isOpen) setView(initialView); }, [initialView, isOpen]);
@@ -156,6 +159,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
                 <p className="settings-group__label">Security & devices</p>
                 <SettingsRow icon={<ShieldIcon size={18} />} title="Security" description="Your security number and checking contacts" onClick={() => setView('verification')} />
                 <SettingsRow icon={<LockIcon size={18} />} title="Devices" description="Review and approve devices" onClick={() => setView('devices')} />
+                <SettingsRow icon={<StorageIcon size={18} />} title="Backup" description="Recovery key and backup files" onClick={() => setView('backup')} />
                 <SettingsRow icon={<ShieldIcon size={18} />} title="Privacy" description="Conversation and device privacy" onClick={() => setView('privacy')} />
                 <SettingsRow icon={<NetworkIcon size={18} />} title="Connection" description="K3NCRYPT server and this conversation" onClick={() => setView('network')} />
               </section>
@@ -280,6 +284,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <details className="panel-details"><summary>Advanced details</summary><p>Service reachability is a read-only HTTP readiness check, not a persistent socket monitor. Conversation readiness comes from local session establishment; device authorization comes from the selected session’s trust/recovery state. Remote presence and mailbox delivery are not inferred.</p></details>
             </section>
           )}
+
+          {view === 'backup' && <BackupPanel vault={backupVault} />}
 
           {view === 'verification' && <section className="settings-detail verification-view">
             {protocolMode === 'modern' && accountState === 'ready' && ownFingerprint ? <VerificationPanel

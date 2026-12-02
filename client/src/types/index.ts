@@ -97,6 +97,8 @@ export interface ChatContextType {
   sessionNote?: string;
   /** True once the relay has handed out a real TURN server; "Always relay calls" is hidden until then. */
   turnConfigured?: boolean;
+  /** Backup v1 export: the open vault, only while it is unlocked. Restore is not offered on the web (K3-308). */
+  backupVault?: import('../product/backupExport').BackupVault;
   sessionHealth: 'healthy' | 'unhealthy' | 'renewal-pending';
   syncStatus: 'unavailable' | 'recovering' | 'ready' | 'blocked';
   privacyPreferences: PrivacyPreferences;

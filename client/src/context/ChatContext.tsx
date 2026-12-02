@@ -2021,6 +2021,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     sessionError,
     sessionNote,
     turnConfigured,
+    backupVault: accountState === 'ready' && vault && !vaultLocked ? vault : undefined,
     sessionHealth,
     syncStatus,
     privacyPreferences,

@@ -1,6 +1,6 @@
 # Backup v1 (K3-303 / K3-304) — spec
 
-Status: spec + fixtures + Android build (2026-12-01). Web backup is not in v1.
+Status: spec + fixtures + Android build (2026-12-01). Web: export is implemented (2026-12-02, see "Web export" below); web restore stays hidden until K3-308.
 
 ## What the person gets
 - **A recovery key of 24 words**, created once on the phone from the system random generator. It is never derived from the passphrase, the phone PIN or anything typed. Shown once; the person writes it down; the app asks for 3 of the words back before it counts as saved.
@@ -43,7 +43,20 @@ Olm sessions are never exported (owner rule). After the records are restored:
 - The archive is authenticated (GCM). The kind byte and the magic are in the AAD; a history file cannot be passed off as a kit.
 - The archive key is kept on the phone only as a Keystore-sealed vault record (`backup-key-v1`), so later exports need no words. "Create a new recovery key" replaces it; older backups then need the old words.
 
+## Web export (2026-12-02)
+- **Same file format**, byte for byte: same 256 words, checksum, HKDF archive key, `K3B1` header, AES-256-GCM and JSON layout. Code: `service/src/backup/backupV1.ts`; the Android fixture is copied to `protocol-fixtures/v1/backup-v1.properties` and checked as a known-answer test.
+- **Where**: Settings › Backup. "Back up now" downloads the two dated files (`k3ncrypt-identity-kit-YYYYMMDD-HHMM.k3b`, `k3ncrypt-history-YYYYMMDD-HHMM.k3b`) as browser downloads. Nothing is uploaded. "Last backup" is shown.
+- **Same safety rules**: the 24 words are random (WebCrypto), shown once, and the key is kept only after 3 words are typed back; showing new words and exporting each ask for the vault passphrase again (checked on a separate vault handle, then locked). The words are never stored; the archive key is kept as the vault record `backup-key-v1`/`archive-key`, beside `backup-key-v1`/`last-export`.
+- **Records are the browser vault's own**, opened with the vault key and sealed under the archive key. Their `ns` is the web vault record type with a `web:` prefix, so an Android restore never takes a web record for one of its own namespaces (the record formats differ). The kit also carries `web:pickle-key` (the vodozemac pickle key, as Android's kit carries `pickle-key`): the account pickle cannot be opened without it.
+
+| Kit (identity) | History | Never exported |
+|---|---|---|
+| vodozemac-account, pickle-key, device-account-binding, product-profile, product-remote-profile, product-session (chats, nicknames, removals), conversation-protocol, contact-identity, contact-trust-reset, room-message-version-floor | product-messages (messages and call events), product-file-details, product-muted-chats, product-unread, modern-seen, modern-seen-m1-v1, modern-seen-room-message-v1, conversation-join-introduction-seen | vodozemac-session, vodozemac-session-index, vodozemac-commit, modern-outbox, modern-publication, modern-inbound-failure-v1, conversation-session-audit, conversation-session-renewal, conversation-session-repair, conversation-join-introduction, device-lifecycle, device-lifecycle-highwater, sync-runtime, recovery-runtime, group-security, application-settings, product-message-quarantine, backup-key-v1, and any type not listed |
+
+- A record type with more than 1000 records stops the export with an error (nothing partial is saved).
+- Opening an archive and parsing typed words exist only for tests (`service/src/backup/backupV1Open.ts`, not exported from the SDK) until K3-308.
+
 ## Not in v1 (follow-ups)
 - Automatic scheduled exports (v1 exports when the person taps "Back up now").
-- Web backup and restore.
+- Web restore (hidden until K3-308; web export is implemented).
 - Lost-phone drill (K3-304 acceptance on a second phone): queued for the phone.
