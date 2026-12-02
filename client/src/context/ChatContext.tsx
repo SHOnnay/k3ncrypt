@@ -39,6 +39,7 @@ import { readUnread, sanitizeUnread, writeUnread } from '../product/unreadStore'
 import { playMessageSound } from '../utils/sounds';
 import { prepareHeldTextRetry, prepareMessageAcceptance, readMessages, writeMessages } from '../product/messageStore';
 import { createRoomState, updateRoomState, type RoomState } from '../product/roomState';
+import { QueuedSends, flushQueuedSends, queuedSendAllowed } from '../product/queuedSends';
 import { encodeSignedModernInvitation, type ParsedModernInvite } from '../utils/urlHash';
 
 import { PROFILE_PREFIX, decodeProfileMessage, encodeProfileMessage, prepareProfileAcceptance } from '../product/profileMetadata';
@@ -202,7 +203,17 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   useEffect(() => () => roomObservation.current?.abort(), []);
   const [activeCallRoomId, setActiveCallRoomId] = useState<string>();
   const activeCallRoomIdRef = useRef<string>();
-  const activeRoom = channelHash ? roomStates[channelHash] : undefined;
+  // Web gap 5: with no chat on screen yet (after unlock, the first chat tapped on a phone, or only your own
+  // unanswered invitation joined), the saved chat being opened is shown at once, so its history and composer are
+  // there while the room joins. Only an accepted, established saved contact qualifies; a chat already on screen is
+  // never replaced before the new one is ready.
+  const joinedDescriptor = channelHash ? conversations.find((item) => item.roomId === channelHash) : undefined;
+  const chatOnScreen = Boolean(channelHash) && !(joinedDescriptor?.relationship === 'invitation' && !joinedDescriptor.remoteAddress);
+  const openingDescriptor = !chatOnScreen && pendingConversation && pendingConversation.roomId !== channelHash ? conversations.find((item) => item.roomId === pendingConversation.roomId &&
+    item.relationship === 'accepted' && item.bootstrapState === 'ESTABLISHED' && Boolean(item.remoteAddress) && Boolean(item.remoteIdentityCommitment) && !item.locallyArchived) : undefined;
+  const openingRoomId = openingDescriptor?.roomId;
+  const displayedRoomId = openingRoomId || channelHash || '';
+  const activeRoom = displayedRoomId ? roomStates[displayedRoomId] : undefined;
   const messages = activeRoom?.messages ?? [];
   const setRoomState = useCallback((roomId: string, update: Partial<Omit<RoomState<ModernConversation>, 'roomId'>>) => {
     setRoomStates(current => updateRoomState(current, roomId, update));
@@ -1295,9 +1306,100 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     [chat, modern]
   );
 
+  // Web gap 5 (Android K3-202): Send while the chat is still joining. Memory only; see product/queuedSends.
+  const queuedSends = useRef(new QueuedSends());
+  const refusedQueuedSends = useRef(new Map<string, { roomId: string; text: string }>());
+  const [queuedSendVersion, setQueuedSendVersion] = useState(0);
+  const queueableDescriptor = (roomId: string, text: string): ConversationDescriptor | undefined => {
+    if (!roomId || roomId !== displayedRoomId || !vault || vault.isLocked() || accountState !== 'ready' || text.startsWith('k3ncrypt-')) return undefined;
+    const descriptor = conversationsRef.current.find((item) => item.roomId === roomId);
+    return descriptor && descriptor.relationship === 'accepted' && descriptor.bootstrapState === 'ESTABLISHED' && descriptor.remoteAddress && descriptor.remoteIdentityCommitment
+      ? descriptor : undefined;
+  };
+
+  /** The normal encrypted send for a joined room, replacing a queued "Sending…" placeholder in place. */
+  const sendQueuedText = async (conversation: ModernConversation, secureVault: BrowserSecureStorage, ownAddress: string, roomId: string, text: string, placeholderId: string): Promise<void> => {
+    const outgoing = { ...displayMessage(ownAddress, text, 'sent'), delivery: 'pending' as const };
+    const place = (message: Message) => setRoomMessages(roomId, (current) => current.some((item) => item.id === placeholderId)
+      ? current.map((item) => item.id === placeholderId ? message : item) : [...current, message]);
+    try {
+      const clientId = await conversation.sendWithReceipt(text, async (id) => prepareMessageAcceptance(secureVault, roomId, { ...outgoing, id }));
+      const accepted = acceptedDeliveries.current.delete(clientId);
+      const rejected = rejectedDeliveries.current.delete(clientId);
+      place({ ...outgoing, id: clientId, relayAccepted: storedDeliveries.current.delete(clientId) || accepted, delivery: accepted ? 'accepted' : rejected ? 'failed' : 'pending' });
+    } catch (error) {
+      place({ ...outgoing, delivery: 'failed' });
+      debugError('Message send failed', error);
+      throw error;
+    }
+  };
+
+  // Joined: send what waited for this room, once each, in order, after the same identity checks.
+  useEffect(() => {
+    const roomId = channelHash;
+    if (!roomId || protocolMode !== 'modern' || !modern || !vault || !userId || queuedSends.current.size(roomId) === 0) return;
+    const conversation = modern; const secureVault = vault; const ownAddress = userId;
+    const ready = () => openRoomRef.current === roomId && selectedConversation.current === conversation && historyVault.current === secureVault && !secureVault.isLocked();
+    void flushQueuedSends(queuedSends.current, roomId, {
+      ready,
+      allowed: async (entry) => queuedSendAllowed(entry.pin, await conversation.getContact(), conversationsRef.current.find((item) => item.roomId === roomId)),
+      send: (entry) => sendQueuedText(conversation, secureVault, ownAddress, roomId, entry.text, entry.id),
+      refused: (entry) => {
+        // Nothing was sent. The text stays visible as "Not sent"; Retry goes through the normal send and its checks.
+        refusedQueuedSends.current.set(entry.id, { roomId, text: entry.text });
+        setRoomMessages(roomId, (current) => current.map((item) => item.id === entry.id ? { ...item, delivery: 'held' } : item));
+      },
+    });
+  }, [channelHash, modern, protocolMode, queuedSendVersion, userId, vault]);
+
+  // Lock or leaving the account: forget everything that waited (it was never stored).
+  useEffect(() => {
+    if (plaintextSession) return;
+    const dropped = new Set(queuedSends.current.dropAll());
+    refusedQueuedSends.current.forEach((_, id) => dropped.add(id));
+    refusedQueuedSends.current.clear();
+    if (dropped.size) setRoomStates((current) => Object.fromEntries(Object.entries(current).map(([roomId, room]) =>
+      [roomId, room.messages.some((item) => dropped.has(item.id)) ? { ...room, messages: room.messages.filter((item) => !dropped.has(item.id)) } : room])));
+  }, [plaintextSession]);
+
+  // A removed chat loses its waiting texts.
+  useEffect(() => {
+    const dropped = queuedSends.current.retainRooms(new Set(conversations.map((item) => item.roomId)));
+    dropped.forEach((ids, roomId) => setRoomMessages(roomId, (current) => current.filter((item) => !ids.includes(item.id))));
+    refusedQueuedSends.current.forEach((item, id) => { if (!conversations.some((saved) => saved.roomId === item.roomId)) refusedQueuedSends.current.delete(id); });
+  }, [conversations, setRoomMessages]);
+
+  // A chat shown while it opens gets its saved history at once (read from this device only).
+  useEffect(() => {
+    const roomId = openingRoomId; const secureVault = vault;
+    if (!roomId || !secureVault || secureVault.isLocked()) return undefined;
+    let live = true;
+    void readMessages(secureVault, roomId).then((history) => {
+      if (!live || historyVault.current !== secureVault) return;
+      setRoomMessages(roomId, (current) => {
+        const known = new Set(current.map((item) => item.id));
+        const missing = history.filter((item) => !known.has(item.id));
+        return missing.length ? [...missing, ...current].sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime()) : current;
+      });
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [openingRoomId, vault, setRoomMessages]);
+
   // Send message
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, roomId?: string) => {
+      const target = roomId ?? channelHash;
+      const joined = protocolMode === 'modern' && Boolean(modern && vault && userId) && target === channelHash;
+      if (target && (!joined || queuedSends.current.busy(target))) {
+        const descriptor = queueableDescriptor(target, text);
+        if (descriptor) {
+          const entry = queuedSends.current.enqueue(target, text, { contactId: descriptor.remoteAddress!, identityId: descriptor.remoteIdentityCommitment! });
+          addMessage(target, { ...displayMessage(userId || 'me', text, 'sent'), id: entry.id, delivery: 'pending' });
+          setQueuedSendVersion((value) => value + 1);
+          return;
+        }
+        if (target !== channelHash) throw new Error('Chat not ready');
+      }
       if (!userId || (protocolMode === 'legacy' && !chat) || (protocolMode === 'modern' && (!modern || !vault || !channelHash))) throw new Error('Chat not ready');
       const ownerRoomId = channelHash || 'legacy';
       const outgoing = { ...displayMessage(userId, text, 'sent'), delivery: 'pending' as const };
@@ -1339,10 +1441,16 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         throw err;
       }
     },
-    [addMessage, channelHash, chat, modern, protocolMode, userId, vault]
+    [addMessage, channelHash, chat, modern, protocolMode, userId, vault, displayedRoomId, accountState]
   );
 
   const retryMessage = useCallback(async (messageId: string): Promise<void> => {
+    const refusedQueued = refusedQueuedSends.current.get(messageId);
+    if (refusedQueued) {
+      refusedQueuedSends.current.delete(messageId);
+      setRoomMessages(refusedQueued.roomId, (current) => current.filter((message) => message.id !== messageId));
+      return sendMessage(refusedQueued.text, refusedQueued.roomId);
+    }
     const failed = messages.find((message) => message.id === messageId && message.type === 'sent' && ['failed', 'held'].includes(message.delivery ?? ''));
     if (!failed) throw new Error('Message retry is unavailable.');
     const roomId = channelHash;
@@ -1381,7 +1489,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setRoomMessages(roomId, (current) => current.map((message) => message.id === messageId ? { ...message, delivery: 'failed' } : message));
       throw error;
     }
-  }, [addMessage, channelHash, chat, messages, modern, protocolMode, setRoomMessages, userId, vault]);
+  }, [addMessage, channelHash, chat, messages, modern, protocolMode, sendMessage, setRoomMessages, userId, vault]);
 
   useEffect(() => {
     const retry = () => { if (modern) void modern.retryPending(); };
@@ -2069,6 +2177,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     chat,
     userId,
     channelHash,
+    openingRoomId,
     pendingConversation,
     conversationOpenError,
     activeCallRoomId,

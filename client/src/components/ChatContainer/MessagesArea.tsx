@@ -19,7 +19,9 @@ export const dayLabel = (date: Date, now: Date): string => {
 };
 
 export const MessagesArea: React.FC = () => {
-  const { messages, channelHash, sessionNote } = useChat();
+  const { messages, channelHash: joinedRoomId, openingRoomId, sessionNote } = useChat();
+  // Web gap 5: the same room key before and after a chat shown while opening has joined.
+  const channelHash = openingRoomId || joinedRoomId || '';
   const areaRef = useRef<HTMLElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
