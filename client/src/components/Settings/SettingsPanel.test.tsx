@@ -8,7 +8,7 @@ jest.mock('./SettingsPanel.css', () => ({}));
 jest.mock('../common/Avatar.css', () => ({}));
 jest.mock('../common/StatusPill.css', () => ({}));
 jest.mock('../common/ThemeSwitcher.css', () => ({}));
-const state = { channelHash: 'room', profileDisplayName: 'Alice', protocolMode: 'modern', ownFingerprint: 'local-identity', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'denied' }, privacyPreferences: { notificationsEnabled: true, notificationPreviews: false, blurSensitiveContent: false, mutedConversations: [] } };
+const state = { channelHash: 'room', profileDisplayName: 'Alice', protocolMode: 'modern', ownFingerprint: 'local-identity', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'denied' }, privacyPreferences: { notificationsEnabled: true, notificationMode: 'generic', blurSensitiveContent: false, mutedConversations: [] } };
 const render = (initialView: 'privacy' | 'devices' | 'network' | 'verification' | 'advanced') => renderToStaticMarkup(createElement(SettingsPanel, { isOpen: true, initialView, onClose: () => undefined }));
 beforeEach(() => mockChat.mockReturnValue(state));
 it('separates implemented preferences from fixed properties and permission reports', () => {
@@ -17,7 +17,11 @@ it('separates implemented preferences from fixed properties and permission repor
   expect(markup).not.toContain('Media auto-download');
   expect(markup).not.toContain('voice-note action');
   expect(markup).toContain('Not reported'); expect(markup).toContain('Blocked');
-  expect((markup.match(/type="checkbox"/g) ?? []).length).toBe(3);
+  expect((markup.match(/type="checkbox"/g) ?? []).length).toBe(2);
+  // One notification mode, generic by default, matching Android.
+  expect(markup).toMatch(/<select aria-label="Notification previews"[^>]*>/);
+  expect(markup).toContain('<option value="generic" selected="">Generic: no name, no text</option>');
+  expect(markup).toContain('Names and text appear only for checked contacts');
   expect(markup).toContain('doesn’t lock the app or prevent screenshots');
 });
 it('never calls an HTTP service connection ready solely because device trust is ready', () => {

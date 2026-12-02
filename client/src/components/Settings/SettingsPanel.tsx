@@ -28,6 +28,7 @@ import {
   UserIcon,
 } from '../common/icons';
 import { SettingsRow } from './SettingsRow';
+import type { NotificationMode } from '../../product/preferences';
 import './SettingsPanel.css';
 import { classifySafeDiagnostic, logSafeFailure, type SafeDiagnosticCode } from '../../product/safeDiagnostics';
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
@@ -77,6 +78,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
   const actionScope = useRef({ channelHash, ownFingerprint, accountState, isOpen, view });
   const currentScope = actionScope.current;
   if (currentScope.channelHash !== channelHash || currentScope.ownFingerprint !== ownFingerprint || currentScope.accountState !== accountState || currentScope.isOpen !== isOpen || currentScope.view !== view) actionScope.current = { channelHash, ownFingerprint, accountState, isOpen, view };
+  // One setting, same as Android. Names and text only ever appear for checked contacts; everyone else stays generic.
+  const notificationModeRow = <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notification previews</strong><small>Names and text appear only for checked contacts. Others always get the generic alert.</small></span><select aria-label="Notification previews" value={privacyPreferences.notificationMode} disabled={!privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationMode: event.target.value as NotificationMode })}><option value="generic">Generic: no name, no text</option><option value="sender">Name only</option><option value="preview">Name and short text</option></select></label>;
   const deviceEligible = accountState === 'ready' && protocolMode === 'modern' && !!ownFingerprint && !pendingConversation;
   const enrollmentEligible = deviceEligible && contactIdentity?.verification === 'verified' && contactIdentity.changeStatus === 'unchanged';
   const runDeviceAction = async (action: () => Promise<unknown>, failure: string) => {
@@ -198,7 +201,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               </div></section>
               <section className="panel-group" aria-labelledby="alerts-title"><h4 id="alerts-title">Notifications and previews</h4><div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Allow this open app to show alerts when browser permission is granted</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={event => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
-                <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notification previews</strong><small>Include message text in permitted system alerts</small></span><input type="checkbox" checked={privacyPreferences.notificationPreviews} disabled={!privacyPreferences.notificationsEnabled} onChange={event => updatePrivacyPreferences({ notificationPreviews: event.target.checked })} /></label>
+                {notificationModeRow}
                 <SettingsRow icon={<BellIcon size={17} />} title="Browser notification permission" description="Change this in your browser’s site settings. Enabling alerts here does not grant browser permission or wake a closed app." status={permissionLabel(notificationPermission)} />
               </div></section>
               <section className="panel-group" aria-labelledby="screen-title"><h4 id="screen-title">Screen privacy</h4><div className="preference-list">
@@ -222,7 +225,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <div className="detail-intro"><h3>Private notifications</h3><p>By default, alerts identify K3NCRYPT and the event, never the sender or message content.</p></div>
               <div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Show new message, call, and security event alerts</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
-                <label className="settings-row"><span className="settings-row__icon"><LockIcon size={17} /></span><span className="settings-row__copy"><strong>Message previews</strong><small>Show content only if you explicitly choose to</small></span><input type="checkbox" checked={privacyPreferences.notificationPreviews} disabled={!privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationPreviews: event.target.checked })} /></label>
+                {notificationModeRow}
                 {channelHash && <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Mute this conversation</strong><small>No sound or system notification for this conversation. Its unread count still shows.</small></span><input type="checkbox" aria-label="Mute this conversation" checked={mutedChats.includes(channelHash)} disabled={!setChatMuted} onChange={(event) => { void setChatMuted?.(channelHash, event.target.checked).catch(() => undefined); }} /></label>}
               </div>
             </section>

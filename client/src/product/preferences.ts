@@ -1,6 +1,12 @@
+/** generic: fixed words only. sender: a checked contact's name. preview: a checked contact's name and short text. */
+export type NotificationMode = 'generic' | 'sender' | 'preview';
+const notificationModes: readonly NotificationMode[] = ['generic', 'sender', 'preview'];
+const isNotificationMode = (value: unknown): value is NotificationMode => notificationModes.includes(value as NotificationMode);
+
 export interface PrivacyPreferences {
   notificationsEnabled: boolean;
-  notificationPreviews: boolean;
+  /** What a system alert may say. Names and text only ever appear for checked contacts. */
+  notificationMode: NotificationMode;
   mutedConversations: readonly string[];
   blurSensitiveContent: boolean;
   screenPrivacy: boolean;
@@ -14,14 +20,15 @@ export interface PrivacyPreferences {
 }
 
 const KEY = 'k3ncrypt:privacy:v1';
-export const defaultPrivacyPreferences: PrivacyPreferences = Object.freeze({ notificationsEnabled: true, notificationPreviews: false, mutedConversations: [], blurSensitiveContent: false, screenPrivacy: false, ringtoneEnabled: true, analytics: false, mediaAutoDownload: false, connectionHelper: true, alwaysRelayCalls: false });
+export const defaultPrivacyPreferences: PrivacyPreferences = Object.freeze({ notificationsEnabled: true, notificationMode: 'generic', mutedConversations: [], blurSensitiveContent: false, screenPrivacy: false, ringtoneEnabled: true, analytics: false, mediaAutoDownload: false, connectionHelper: true, alwaysRelayCalls: false });
 
 export const readPrivacyPreferences = (): PrivacyPreferences => {
   try {
-    const value = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<PrivacyPreferences> | null;
+    const value = JSON.parse(localStorage.getItem(KEY) ?? 'null') as (Partial<PrivacyPreferences> & { notificationPreviews?: unknown }) | null;
     return {
       notificationsEnabled: value?.notificationsEnabled !== false,
-      notificationPreviews: value?.notificationPreviews === true,
+      // Saved before the mode existed: previews on becomes 'preview', anything else 'generic'. Never upgrade to names.
+      notificationMode: isNotificationMode(value?.notificationMode) ? value!.notificationMode : value?.notificationPreviews === true && value?.notificationMode === undefined ? 'preview' : 'generic',
       mutedConversations: Array.isArray(value?.mutedConversations) ? value!.mutedConversations.filter((id): id is string => typeof id === 'string').slice(0, 100) : [],
       blurSensitiveContent: value?.blurSensitiveContent === true,
       screenPrivacy: value?.screenPrivacy === true,
@@ -35,7 +42,7 @@ export const readPrivacyPreferences = (): PrivacyPreferences => {
 };
 
 export const writePrivacyPreferences = (value: PrivacyPreferences): PrivacyPreferences => {
-  const enforced: PrivacyPreferences = { notificationsEnabled: value.notificationsEnabled !== false, notificationPreviews: value.notificationPreviews === true, mutedConversations: Array.from(new Set(value.mutedConversations.filter((id) => typeof id === 'string'))).slice(0, 100), blurSensitiveContent: value.blurSensitiveContent === true, screenPrivacy: value.screenPrivacy === true, ringtoneEnabled: value.ringtoneEnabled !== false, analytics: false, mediaAutoDownload: value.mediaAutoDownload === true, connectionHelper: value.connectionHelper !== false, alwaysRelayCalls: value.alwaysRelayCalls === true };
+  const enforced: PrivacyPreferences = { notificationsEnabled: value.notificationsEnabled !== false, notificationMode: isNotificationMode(value.notificationMode) ? value.notificationMode : 'generic', mutedConversations: Array.from(new Set(value.mutedConversations.filter((id) => typeof id === 'string'))).slice(0, 100), blurSensitiveContent: value.blurSensitiveContent === true, screenPrivacy: value.screenPrivacy === true, ringtoneEnabled: value.ringtoneEnabled !== false, analytics: false, mediaAutoDownload: value.mediaAutoDownload === true, connectionHelper: value.connectionHelper !== false, alwaysRelayCalls: value.alwaysRelayCalls === true };
   // The helper is stored as an opt-out so everyone who never chose gets the new default.
   const { connectionHelper, ...rest } = enforced;
   localStorage.setItem(KEY, JSON.stringify({ ...rest, connectionHelperOff: !connectionHelper }));

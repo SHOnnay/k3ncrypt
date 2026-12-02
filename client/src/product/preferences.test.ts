@@ -10,11 +10,27 @@ describe('privacy preferences', () => {
     } });
   });
   beforeEach(() => localStorage.clear());
-  it('defaults analytics and previews off', () => expect(readPrivacyPreferences()).toEqual({ notificationsEnabled: true, notificationPreviews: false, mutedConversations: [], blurSensitiveContent: false, screenPrivacy: false, ringtoneEnabled: true, analytics: false, mediaAutoDownload: false, connectionHelper: true, alwaysRelayCalls: false }));
+  it('defaults analytics and previews off', () => expect(readPrivacyPreferences()).toEqual({ notificationsEnabled: true, notificationMode: 'generic', mutedConversations: [], blurSensitiveContent: false, screenPrivacy: false, ringtoneEnabled: true, analytics: false, mediaAutoDownload: false, connectionHelper: true, alwaysRelayCalls: false }));
   it('never permits analytics through persisted user input', () => {
-    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ analytics: true, notificationPreviews: true, mediaAutoDownload: true }));
-    expect(readPrivacyPreferences()).toMatchObject({ analytics: false, notificationPreviews: true, mediaAutoDownload: true });
-    expect(writePrivacyPreferences({ ...readPrivacyPreferences(), analytics: false, notificationPreviews: false, mediaAutoDownload: true }).analytics).toBe(false);
+    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ analytics: true, notificationMode: 'preview', mediaAutoDownload: true }));
+    expect(readPrivacyPreferences()).toMatchObject({ analytics: false, notificationMode: 'preview', mediaAutoDownload: true });
+    expect(writePrivacyPreferences({ ...readPrivacyPreferences(), analytics: false, notificationMode: 'generic', mediaAutoDownload: true }).analytics).toBe(false);
+  });
+  it('moves the old previews switch to one notification mode without ever upgrading to names', () => {
+    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ notificationPreviews: true }));
+    expect(readPrivacyPreferences().notificationMode).toBe('preview');
+    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ notificationPreviews: false }));
+    expect(readPrivacyPreferences().notificationMode).toBe('generic');
+    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ notificationsEnabled: true }));
+    expect(readPrivacyPreferences().notificationMode).toBe('generic');
+    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ notificationMode: 'everything', notificationPreviews: false }));
+    expect(readPrivacyPreferences().notificationMode).toBe('generic');
+    // A saved mode wins over the old switch, and saving drops the old switch.
+    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ notificationMode: 'sender', notificationPreviews: true }));
+    expect(readPrivacyPreferences().notificationMode).toBe('sender');
+    writePrivacyPreferences({ ...readPrivacyPreferences(), notificationMode: 'generic' });
+    expect(JSON.parse(localStorage.getItem('k3ncrypt:privacy:v1') ?? '{}')).not.toHaveProperty('notificationPreviews');
+    expect(readPrivacyPreferences().notificationMode).toBe('generic');
   });
   // Calls milestone 3: the connection helper stays off until the user turns it on.
   it('turns the connection helper on by default, also for people who never chose, and remembers turning it off', () => {

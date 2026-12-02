@@ -220,7 +220,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const mutedChatsRef = useRef(mutedChats); mutedChatsRef.current = mutedChats;
   const openRoomRef = useRef(channelHash); openRoomRef.current = channelHash;
   const [notificationOfferAnswered, setNotificationOfferAnswered] = useState(false);
-  const alertIncomingMessage = useCallback((roomId: string, text: string): void => {
+  /** `senderChecked`: the contact is checked on this device and unchanged. Only then may an alert name them (see product/notifications). */
+  const alertIncomingMessage = useCallback((roomId: string, text: string, senderChecked = false): void => {
     const preferences = privacyPreferencesRef.current;
     const plan = planIncomingMessage({
       roomId, openRoomId: openRoomRef.current || undefined,
@@ -233,7 +234,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const descriptor = conversationsRef.current.find((item) => item.roomId === roomId);
       const sender = descriptor ? contactDisplayName(descriptor.label, roomId, descriptor.remoteDisplayName, descriptor.localNickname) : undefined;
       // The encrypted vault list is the only mute list here; the old plain list must not silently block notifications.
-      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), preview: text }, { ...preferences, mutedConversations: [] });
+      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), senderChecked, preview: text }, { ...preferences, mutedConversations: [] });
     }
   }, []);
   const [isConnected, setIsConnected] = useState<boolean>(false);
@@ -715,7 +716,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           afterCommit: async () => {
             setMessages((previous) => previous.some((item) => item.id === envelopeId) ? previous : [...previous, message]);
             if (message.text.startsWith('k3ncrypt-file-')) setRoomState(descriptor.roomId, { fileReferences: [...new Set([...(roomStatesRef.current[descriptor.roomId]?.fileReferences ?? []), message.text])] });
-            alertIncomingMessage(descriptor.roomId, message.text);
+            const sender = await conversation.getContact().catch(() => undefined);
+            alertIncomingMessage(descriptor.roomId, message.text, sender?.verification === 'verified' && sender.changeStatus === 'unchanged');
             if (selectedConversation.current === conversation && conversation.hasEstablishedSession()) {
               const contact = await conversation.getContact();
               if (!callActiveRef.current && contact?.verification === 'verified' && contact.changeStatus === 'unchanged') {
