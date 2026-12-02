@@ -41,4 +41,16 @@ describe('Web chat composer', () => {
     expect(markup).toContain('id="check-files-reason"');
     expect(markup).toContain('Check now');
   });
+
+  it('while the chat is still opening, files and voice say why they wait and point at nothing missing', () => {
+    mockUseChat.mockReturnValue({ sendMessage: jest.fn(), sessionHealth: 'healthy', channelHash: '', openingRoomId: 'room', conversations: [{ roomId: 'room', label: 'Alice' }],
+      contactIdentity: { verification: 'unverified', changeStatus: 'unchanged' } });
+    mockUseFiles.mockReturnValue({ transfer: { phase: 'Idle', bytes: 0, total: 0 }, sendFile: jest.fn(), retry: jest.fn(), cancel: jest.fn(), receive: jest.fn() });
+    const markup = renderToStaticMarkup(createElement(ChatFooter, { onVerifyContact: () => undefined }));
+    expect(markup).toContain('aria-label="Files can be sent once this chat is connected."');
+    expect(markup.match(/Files can be sent once this chat is connected\./g)?.length).toBeGreaterThanOrEqual(4);
+    expect(markup).not.toContain('aria-describedby');
+    expect(markup).not.toContain('Check now');
+    expect(markup).toContain('placeholder="Message Alice…"');
+  });
 });

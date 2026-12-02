@@ -101,3 +101,36 @@ it('has no share icon and no Security details disclosure in the header', () => {
     expect(markup).not.toContain('Security details');
   } finally { delete (globalThis.navigator as unknown as Record<string, unknown>).share; }
 });
+
+describe('quiet connecting notice in the chat header (web gap 5)', () => {
+  it('shows Connected while connected and stays silent right after a disconnect', () => {
+    expect(renderHeader()).toContain('Connected');
+    const disconnected = renderHeader({ isConnected: false });
+    expect(disconnected).not.toContain('Connecting…');
+    expect(disconnected).not.toContain('offline');
+    expect(disconnected).not.toContain('aria-label="Connection"');
+  });
+
+  it('shows a saved chat that is still opening with no other chat open, without the switch notice', () => {
+    const markup = renderHeader({ channelHash: '', openingRoomId: 'room-1', isConnected: false, contactIdentity: undefined,
+      pendingConversation: { roomId: 'room-1', operationId: 1 }, savedContactVerification: { 'room-1': 'verified' } });
+    expect(markup).toContain('Contact · OOM1');
+    expect(markup).toContain('Encrypted chat');
+    expect(markup).not.toContain('remains active');
+    expect(markup).not.toContain('Connecting…');
+    expect(buttonMarkup(markup, 'Start audio call')).toContain('disabled');
+    expect(buttonMarkup(markup, 'Start audio call')).toContain('aria-describedby="call-launch-reason"');
+    expect(markup).toContain('Opening this chat… Calls and Remove contact are available once it is connected.');
+    expect(markup).toMatch(/<button type="button" class="chat-more-menu__delete" disabled="">/);
+  });
+
+  it('while opening, shows the saved check state as the normal header does, without a Check action', () => {
+    const unchecked = renderHeader({ channelHash: '', openingRoomId: 'room-1', isConnected: false, contactIdentity: undefined,
+      pendingConversation: { roomId: 'room-1', operationId: 1 }, savedContactVerification: { 'room-1': 'unverified' } });
+    const normal = renderHeader({ contactIdentity: { verification: 'unverified', changeStatus: 'unchanged' } });
+    const pill = (markup: string) => markup.match(/u2-pill--caption[^>]*>([^<]+)</)?.[1];
+    expect(pill(unchecked)).toBeDefined();
+    expect(pill(unchecked)).toBe(pill(normal));
+    expect(unchecked).not.toContain('check-header-button');
+  });
+});

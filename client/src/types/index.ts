@@ -54,10 +54,14 @@ export interface ChatContextType {
   chat: IChatE2EE | null;
   userId: string;
   channelHash: string;
-  pendingConversation?: { roomId: string; operationId: number };
+  /** Web gap 5: the saved chat shown while it opens, when no other chat is on screen (none joined yet, or only your own unanswered invitation). */
+  openingRoomId?: string;
+  pendingConversation?: { roomId: string; operationId: number; fallback?: boolean };
   conversationOpenError?: { roomId: string; operationId: number; code: import('../product/safeDiagnostics').SafeDiagnosticCode };
   activeCallRoomId?: string;
   messages: Message[];
+  /** Web gap 5: the list of the chat on screen, which may be one still opening (openingRoomId). */
+  displayedMessages?: Message[];
   isConnected: boolean;
   callActive: boolean;
   callStatus: string;
@@ -134,7 +138,8 @@ export interface ChatContextType {
   confirmDeviceEnrollment: () => Promise<void>;
   revokeDevice: (deviceId: string) => Promise<void>;
   joinChannel: (roomId: string, secret: string, controlCapability: string) => Promise<void>;
-  sendMessage: (text: string) => Promise<void>;
+  /** `roomId` defaults to the open chat. While that chat is still joining, the text waits and is sent once it joins. */
+  sendMessage: (text: string, roomId?: string) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   startCall: () => Promise<void>;
   startVideoCall: () => Promise<void>;
