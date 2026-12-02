@@ -227,6 +227,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const mutedChats = useMemo(() => mutedRooms(muteTimes, muteClock), [muteTimes, muteClock]);
   const mutedNow = (roomId: string): boolean => isMuteActive(muteTimesRef.current[roomId], Date.now());
   const openRoomRef = useRef(channelHash); openRoomRef.current = channelHash;
+  /** Writes a pending chat-list snapshot now (page hide, lock). Set by the chat-list block below. */
+  const flushChatListRef = useRef<() => Promise<void>>(async () => undefined);
   const [notificationOfferAnswered, setNotificationOfferAnswered] = useState(false);
   /** `senderChecked`: the contact is checked on this device and unchanged. Only then may an alert name them (see product/notifications). */
   const alertIncomingMessage = useCallback((roomId: string, text: string, senderChecked = false): void => {
@@ -251,7 +253,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (!shouldAlertCall({
       pageVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
       pageFocused: typeof document === 'undefined' || document.hasFocus(),
-      muted: mutedNow(roomId), notificationsEnabled: preferences.notificationsEnabled,
+      // Mute silences messages, not calls (like WhatsApp): a call in a muted chat still rings and still alerts.
+      muted: false, notificationsEnabled: preferences.notificationsEnabled,
       permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
     })) return;
     const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
@@ -1052,6 +1055,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               const peer = await background.getContact();
               return { updates: await prepareProfileAcceptance(vault, descriptor.roomId, text, peer?.changeStatus === 'unchanged' ? peer.identityId : undefined), afterCommit: async () => { await refreshConversations(vault); } };
             }
+            // Known gap (predates the chat-list snapshot): a message accepted on this short profile connection goes
+            // to the encrypted history only, not to roomStates, so its chat-list row updates when the chat is opened.
             return { updates: [await prepareMessageAcceptance(vault, descriptor.roomId, { ...displayMessage('contact', text, 'received'), id })] };
           });
           await shareProfile(background, vault, details.ownFingerprint);
@@ -1404,10 +1409,14 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Lock now and idle lock: the vault's own lock, the locked account state, then the boot path again (product/sessionLock).
   const lockChannel = useRef<{ announce(): void; close(): void }>();
-  const lockSession = useCallback((options: { endCall?: () => Promise<unknown>; announce?: boolean } = {}): Promise<void> => lockVaultSession({
+  const lockSession = useCallback(async (options: { endCall?: () => Promise<unknown>; announce?: boolean } = {}): Promise<void> => {
+    // The last chat-list rows reach the vault before it locks and the page reloads.
+    await flushChatListRef.current().catch(() => undefined);
+    return lockVaultSession({
     vault: historyVault.current, endCall: options.endCall, announce: options.announce ? () => lockChannel.current?.announce() : undefined,
     closeAlerts: () => closeNotifications(), showLocked: () => setAccountState('locked'), reload: () => window.location.reload(),
-  }), []);
+    });
+  }, []);
   // A call is never cut silently: Lock now asks first and ends it on purpose.
   const lockNow = useCallback(async (): Promise<void> => {
     if (!callActiveRef.current) return lockSession({ announce: true });
@@ -2054,18 +2063,32 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     for (const [roomId, room] of Object.entries(roomStates)) if (room.messages.length > 0) updates[roomId] = entryFromHistory(room.messages.slice(-20));
     setChatList((current) => mergeChatList(current, updates));
   }, [roomStates, vault, accountState]);
+  // Writes are debounced; page hide and lock write the pending rows at once.
+  const chatListPending = useRef<{ vault: BrowserSecureStorage; rows: ChatListSnapshot }>();
+  const flushChatList = useCallback(async (): Promise<void> => {
+    const pending = chatListPending.current;
+    chatListPending.current = undefined;
+    if (!pending || pending.vault.isLocked() || historyVault.current !== pending.vault) return;
+    await saveChatList(pending.vault, pending.rows, await readRemovedRooms(pending.vault));
+  }, []);
+  flushChatListRef.current = flushChatList;
   useEffect(() => {
     if (!vault || accountState !== 'ready' || chatListLoadedFor.current !== vault || vault.isLocked()) return undefined;
+    // Only rows of saved chats are written; a removed chat is never written back.
     const known = new Set(savedConversations.map((item) => item.roomId));
-    const timer = window.setTimeout(() => {
-      if (vault.isLocked() || historyVault.current !== vault) return;
-      // Only rows of saved chats are written; a removed chat is never written back.
-      const rows = Object.fromEntries(Object.entries(chatList).filter(([roomId]) => known.has(roomId)));
-      if (Object.keys(rows).length === 0) return;
-      void readRemovedRooms(vault).then((removed) => saveChatList(vault, rows, removed)).catch(() => undefined);
-    }, 250);
+    const rows = Object.fromEntries(Object.entries(chatList).filter(([roomId]) => known.has(roomId)));
+    if (Object.keys(rows).length === 0) return undefined;
+    chatListPending.current = { vault, rows };
+    const timer = window.setTimeout(() => { void flushChatList().catch(() => undefined); }, 250);
     return () => window.clearTimeout(timer);
-  }, [chatList, savedConversations, vault, accountState]);
+  }, [chatList, savedConversations, vault, accountState, flushChatList]);
+  useEffect(() => {
+    const flush = () => { void flushChatList().catch(() => undefined); };
+    const onHidden = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHidden);
+    return () => { window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', onHidden); };
+  }, [flushChatList]);
   // Reading a chat clears its badge: when it is open and the page is visible, now or when the tab returns to the front.
   useEffect(() => {
     const clearIfSeen = () => { if (channelHash && document.visibilityState === 'visible') setUnreadCounts((current) => clearUnread(current, channelHash)); };

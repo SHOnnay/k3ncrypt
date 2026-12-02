@@ -13,7 +13,13 @@ describe('Gap 1 chat list snapshot: entries', () => {
     expect(previewText('Line one\nline two\r\n\tthree')).toBe('Line one line two three');
     expect(previewText('x'.repeat(100))).toHaveLength(64);
     expect(Array.from(previewText('🙂'.repeat(70)))).toHaveLength(64);
-    expect(previewText('a b')).toBe('a b');
+    expect(previewText('a\u2028b')).toBe('a b');
+  });
+  it('strips bidi controls and C1 controls so a preview cannot reorder the row', () => {
+    const tricky = 'pay \u202Eevil\u202C now \u2066x\u2069 \u200Ey\u200F \u0085z\u009B';
+    const clean = previewText(tricky);
+    expect(clean).not.toMatch(/[\u0080-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
+    expect(clean).toBe('pay evil now x y z');
   });
   it('never holds a protected payload reference', () => {
     const reference = 'k3ncrypt-file-v1:eyJ0cmFuc2Zlcklk.secretpart';
@@ -52,6 +58,17 @@ describe('Gap 1 chat list snapshot: merge, order, bounds, removal', () => {
     expect(mergeChatList(sent, { [A]: entry(T, 'mine', { outgoing: true, delivery: 'sent' }) })[A].delivery).toBe('sent');
     expect(mergeChatList(start, { legacy: entry(T + 9), [B]: undefined })).toBe(start);
   });
+  it('never rolls a delivery state back for the same message (pending < held/failed < sent)', () => {
+    const mine = (delivery: ChatListEntry['delivery']) => entry(T, 'mine', { outgoing: true, delivery });
+    const sent = { [A]: mine('sent') };
+    expect(mergeChatList(sent, { [A]: mine('pending') })).toBe(sent);
+    expect(mergeChatList(sent, { [A]: mine('failed') })).toBe(sent);
+    expect(mergeChatList({ [A]: mine('failed') }, { [A]: mine('pending') })[A].delivery).toBe('failed');
+    expect(mergeChatList({ [A]: mine('held') }, { [A]: mine('sent') })[A].delivery).toBe('sent');
+    // A different message at the same moment, or a later one, still replaces the row.
+    expect(mergeChatList(sent, { [A]: entry(T, 'other', { outgoing: true, delivery: 'pending' }) })[A].preview).toBe('other');
+    expect(mergeChatList(sent, { [A]: entry(T + 1, 'mine', { outgoing: true, delivery: 'pending' }) })[A].delivery).toBe('pending');
+  });
   it('orders rows by last activity, and chats without an event by when they were saved', () => {
     const chats = [{ roomId: A, updatedAt: 50 }, { roomId: B, updatedAt: 40 }, { roomId: C, updatedAt: T + 10 }];
     expect(orderByActivity(chats, { [A]: entry(T), [B]: entry(T + 20) }).map((item) => item.roomId)).toEqual([B, C, A]);
@@ -82,12 +99,26 @@ describe('Gap 1 chat list snapshot: merge, order, bounds, removal', () => {
     await storage.put('product-chat-list', 'v1', { version: 1, chats: { [A]: { k: 'text', p: 'ok', t: T, o: true, d: 'sent' }, bad: { k: 'text', p: 'x', t: T, o: false }, [B]: { k: 'odd', p: 'x', t: T, o: false } } });
     expect(await readChatList(storage)).toEqual({ [A]: entry(T, 'ok', { outgoing: true, delivery: 'sent' }) });
   });
-  it('gives nothing while the vault is locked, and the locked vault refuses the write', async () => {
+  it('gives nothing while the vault is locked and never writes after a failed read', async () => {
     const writes: string[] = [];
-    const locked = { read: async () => { throw new Error('locked'); }, write: async (type: string) => { writes.push(type); throw new Error('locked'); } };
+    const locked = { read: async () => { throw new Error('locked'); }, write: async (type: string) => { writes.push(type); } };
     expect(await readChatList(locked)).toEqual({});
     await expect(saveChatList(locked, { [A]: entry(T) })).rejects.toThrow('locked');
-    await expect(dropChatListEntry(locked, A)).resolves.toEqual({});
-    expect(writes).toEqual(['product-chat-list']);
+    await expect(dropChatListEntry(locked, A)).rejects.toThrow('locked');
+    expect(writes).toEqual([]);
+  });
+  it('replaces only a missing or damaged record, and skips the write when nothing changed', async () => {
+    const storage = new TestProductStorage();
+    const writes: string[] = [];
+    const write = storage.write; storage.write = async (type, id, value) => { writes.push(type); return write(type, id, value); };
+    await storage.write('product-chat-list', 'v1', new TextEncoder().encode('{nope').buffer as ArrayBuffer);
+    writes.length = 0;
+    await saveChatList(storage, { [A]: entry(T) });
+    expect(writes).toHaveLength(1);
+    await saveChatList(storage, { [A]: entry(T) });
+    await saveChatList(storage, { [A]: entry(T - 5, 'older') });
+    expect(writes).toHaveLength(1);
+    await dropChatListEntry(storage, B);
+    expect(writes).toHaveLength(1);
   });
 });

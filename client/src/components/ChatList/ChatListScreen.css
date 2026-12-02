@@ -54,6 +54,7 @@
 .u2-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; }
 .u2-dialog__actions button { min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--radius-md); color: var(--brand); background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
 .u2-dialog__actions button:hover { background: var(--brand-soft); }
+.u2-dialog__actions button:disabled { opacity: .45; cursor: default; background: transparent; }
 .u2-dialog__actions .u2-dialog__lead { margin-right: auto; }
 .u2-mute-choices { display: grid; gap: 2px; margin: -4px 0 12px; }
 .u2-mute-choice { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 4px; border-radius: var(--radius-md); font-size: .9375rem; cursor: pointer; }

@@ -1,4 +1,4 @@
-import { mutedRooms, muteStatusLabel, muteUntilFor, nextMuteExpiry, readMuteTimes, setChatMute } from './mutedChats';
+import { currentMuteChoice, mutedRooms, muteStatusLabel, muteUntilFor, nextMuteExpiry, readMuteTimes, setChatMute } from './mutedChats';
 import { isMuteActive, MUTE_EIGHT_HOURS_MS, MUTE_ONE_WEEK_MS, planIncomingMessage, shouldAlertCall } from './alerts';
 import type { ProductSecureStorage } from './sessionStore';
 
@@ -83,6 +83,12 @@ describe('timed mute expiry', () => {
     const call = (now: number) => shouldAlertCall({ pageVisible: false, pageFocused: false, muted: isMuteActive(end, now), notificationsEnabled: true, permission: 'granted' });
     expect(call(end - 1)).toBe(false);
     expect(call(end)).toBe(true);
+  });
+  it('preselects Always only when the chat is muted with no end time', () => {
+    expect(currentMuteChoice(null, true)).toBe('always');
+    expect(currentMuteChoice(undefined, true)).toBe('always');
+    expect(currentMuteChoice(NOW + 1000, true)).toBeUndefined();
+    expect(currentMuteChoice(undefined, false)).toBeUndefined();
   });
   it('says how long a chat stays muted', () => {
     expect(muteStatusLabel(null, NOW)).toBe('Muted');

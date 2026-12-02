@@ -125,7 +125,7 @@ it('per-chat mute opens the same timed choices and says how long the chat stays 
   expect(off).toMatch(/<button type="button" class="settings-row" aria-haspopup="dialog"[^>]*>.*Mute this conversation/);
   expect(off).not.toContain('Muted');
   mockChat.mockReturnValue({ ...state, setChatMuted: async () => undefined, muteTimes: { room: null }, mutedChats: ['room'] });
-  expect(render(view)).toContain('Muted. No sound or system notification');
+  expect(render(view)).toContain('Muted. Message sounds and notifications are silenced');
   mockChat.mockReturnValue({ ...state, setChatMuted: async () => undefined, muteTimes: { room: Date.now() - 1 }, mutedChats: [] });
   expect(render(view)).not.toContain('Muted');
 });

@@ -10,7 +10,7 @@ import { contactDisplayName, copy } from '../../content/copy';
 import { classifySidebarConversations, plainConversationState } from '../../product/conversationEligibility';
 import { conversationRowPreview, relativeRowTime, rowEntry } from '../../product/chatListRows';
 import { orderByActivity } from '../../product/chatListSnapshot';
-import { muteStatusLabel } from '../../product/mutedChats';
+import { currentMuteChoice, muteStatusLabel } from '../../product/mutedChats';
 import { MuteDialog } from '../ChatList/MuteDialog';
 import { RowDelivery } from '../ChatList/RowDelivery';
 import { ConversationArchiveButton } from './ConversationArchiveButton';
@@ -94,10 +94,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
             <Avatar label={displayName(conversation)} size="medium" />
             <span className="conversation-copy">
               <span className="conversation-name-row"><span className="conversation-name">{displayName(conversation)}</span><time dateTime={entry ? new Date(entry.at).toISOString() : undefined}>{entry ? formatSidebarTime(new Date(entry.at), now) : ''}</time>{unread > 0 && <span className={`conversation-badge ${muted ? 'conversation-badge--muted' : ''}`} role="status" aria-label={`${unread} unread`}>{badgeLabel(unread)}</span>}</span>
-              <span className="conversation-preview">{entry?.preview && preview === entry.preview && <RowDelivery entry={entry} />}{preview}</span>
+              <span className="conversation-preview">{entry?.preview && preview === entry.preview && <RowDelivery entry={entry} />}<bdi>{preview}</bdi></span>
             </span>
           </button>
-          {setChatMuted && <button type="button" className={`conversation-mute ${muted ? 'conversation-mute--on' : ''}`} aria-pressed={muted} aria-label={`${muted ? 'Unmute' : 'Mute'} ${displayName(conversation)}`} aria-haspopup="dialog" title={muted ? muteStatusLabel(muteTimes[conversation.roomId], now.getTime()) ?? 'Muted' : 'Mute sound'} onClick={(event) => { muteOpener.current = event.currentTarget; setMuteTarget(conversation.roomId); }}>{muted ? 'Muted' : 'Mute'}</button>}
+          {setChatMuted && <button type="button" className={`conversation-mute ${muted ? 'conversation-mute--on' : ''}`} aria-pressed={muted} aria-label={`${muted ? 'Unmute' : 'Mute'} ${displayName(conversation)}`} aria-haspopup="dialog" title={muted ? muteStatusLabel(muteTimes[conversation.roomId], now.getTime()) ?? 'Muted' : 'Silence message sounds and notifications; calls still ring'} onClick={(event) => { muteOpener.current = event.currentTarget; setMuteTarget(conversation.roomId); }}>{muted ? 'Muted' : 'Mute'}</button>}
           </div>
         ); })}
         {groups.chats.length === 0 && (
@@ -123,7 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
       {muteTarget && setChatMuted && (() => {
         const target = groups.chats.find((item) => item.roomId === muteTarget);
         if (!target) return null;
-        return <MuteDialog name={displayName(target)} mutedStatus={muteStatusLabel(muteTimes[muteTarget], now.getTime()) ?? (mutedChats.includes(muteTarget) ? 'Muted' : undefined)} returnFocusTo={muteOpener.current}
+        return <MuteDialog name={displayName(target)} mutedStatus={muteStatusLabel(muteTimes[muteTarget], now.getTime()) ?? (mutedChats.includes(muteTarget) ? 'Muted' : undefined)} current={currentMuteChoice(muteTimes[muteTarget], mutedChats.includes(muteTarget))} returnFocusTo={muteOpener.current}
           onCancel={() => setMuteTarget(undefined)} onChoose={(choice) => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, choice).catch(() => undefined); }} />;
       })()}
       {notificationOffer && answerNotificationOffer && <div className="notification-offer" role="region" aria-label="Notifications">

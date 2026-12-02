@@ -8,7 +8,7 @@ import { classifySidebarConversations } from '../../product/conversationEligibil
 import { clockRowTime, conversationRowPreview, relativeRowTime, rowEntry } from '../../product/chatListRows';
 import { orderByActivity } from '../../product/chatListSnapshot';
 import { RowDelivery } from './RowDelivery';
-import { muteStatusLabel } from '../../product/mutedChats';
+import { currentMuteChoice, muteStatusLabel } from '../../product/mutedChats';
 import { useTheme } from '../../theme/ThemeContext';
 import { MuteDialog } from './MuteDialog';
 import './ChatListScreen.css';
@@ -133,7 +133,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
                   <time className="u2-row__time" dateTime={entry ? new Date(entry.at).toISOString() : undefined}>{entry ? time(new Date(entry.at)) : ''}</time>
                 </span>
                 <span className="u2-row__bottom">
-                  <span className="u2-row__preview">{showsEvent && <RowDelivery entry={entry} />}{preview}</span>
+                  <span className="u2-row__preview">{showsEvent && <RowDelivery entry={entry} />}<bdi>{preview}</bdi></span>
                   {unread > 0 && <span className={`u2-badge ${muted ? 'u2-badge--muted' : ''}`}><span aria-hidden="true">{badgeLabel(unread)}</span><span className="u2-sr">{unread} unread</span></span>}
                 </span>
               </span>
@@ -150,7 +150,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
       {muteTarget && setChatMuted && (() => {
         const target = groups.chats.find((item) => item.roomId === muteTarget);
         if (!target) return null;
-        return <MuteDialog name={nameOf(target)} mutedStatus={muteStatusLabel(muteTimes[muteTarget], now.getTime()) ?? (mutedSet.has(muteTarget) ? 'Muted' : undefined)} returnFocusTo={muteOpener.current} onCancel={() => setMuteTarget(undefined)} onChoose={(choice) => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, choice).catch(() => undefined); }} />;
+        return <MuteDialog name={nameOf(target)} mutedStatus={muteStatusLabel(muteTimes[muteTarget], now.getTime()) ?? (mutedSet.has(muteTarget) ? 'Muted' : undefined)} current={currentMuteChoice(muteTimes[muteTarget], mutedSet.has(muteTarget))} returnFocusTo={muteOpener.current} onCancel={() => setMuteTarget(undefined)} onChoose={(choice) => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, choice).catch(() => undefined); }} />;
       })()}
     </main>
   );

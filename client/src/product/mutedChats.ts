@@ -58,6 +58,10 @@ export const setChatMute = async (storage: ProductSecureStorage, roomId: string,
   return next;
 };
 
+/** The length to preselect in the mute dialog: Always is known; a timed mute's length is not stored. */
+export const currentMuteChoice = (until: MuteUntil | undefined, mutedNow: boolean): Exclude<MuteChoice, 'off'> | undefined =>
+  mutedNow && (until === null || until === undefined) ? 'always' : undefined;
+
 /** Plain words for how long a chat stays muted. */
 export const muteStatusLabel = (until: MuteUntil | undefined, now: number, locale?: string): string | undefined => {
   if (!isMuteActive(until, now)) return undefined;

@@ -22,7 +22,7 @@ const entry = (at: number, preview: string, extra: Partial<ChatListEntry> = {}):
 describe('Gap 1 chat list rows', () => {
   it('shows every chat its saved last event with a relative time, newest first', () => {
     const html = render({ chatList: { [room(2)]: entry(AT, 'See you at six'), [room(3)]: entry(AT - 3 * 3_600_000, 'Missed voice call', { kind: 'call' }) } });
-    expect(html).toContain('See you at six'); expect(html).toContain('>5m<');
+    expect(html).toContain('<bdi>See you at six</bdi>'); expect(html).toContain('>5m<');
     expect(html).toContain('Missed voice call'); expect(html).toContain('>3h<');
     const order = ['Dad', 'Reyna', 'Mira'].map((name) => html.indexOf(`>${name}<`));
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -51,6 +51,13 @@ describe('mute dialog', () => {
     const html = dialog();
     expect(html).toContain('Mute Mira?'); expect(html).toContain('8 hours'); expect(html).toContain('1 week'); expect(html).toContain('Always');
     expect(html).toMatch(/checked="" value="8h"/); expect(html).not.toContain('Unmute');
+    expect(html).toContain('Calls still ring');
+  });
+  it('preselects Always for an Always mute and nothing for a timed one, so OK cannot change it by accident', () => {
+    const always = renderToStaticMarkup(React.createElement(MuteDialog, { name: 'Mira', mutedStatus: 'Muted', current: 'always', onCancel: () => undefined, onChoose: () => undefined }));
+    expect(always).toMatch(/checked="" value="always"/); expect(always).not.toMatch(/checked="" value="8h"/);
+    const timed = dialog('Muted until 9:30 PM');
+    expect(timed).not.toContain('checked=""'); expect(timed).toMatch(/<button type="button" disabled="">OK<\/button>/);
   });
   it('offers Unmute and says how long while muted', () => {
     const html = dialog('Muted until 9:30 PM');

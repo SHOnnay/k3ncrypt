@@ -79,6 +79,17 @@ for (const theme of THEMES) {
   });
 }
 
+test('an Always-muted chat keeps Always when Enter is pressed in the mute dialog', async ({ page }) => {
+  await openHarness(page, 'paper', listState);
+  await page.locator('.u2-row', { hasText: 'Reyna' }).click({ button: 'right' });
+  await expect(page.getByRole('radio', { name: 'Always' })).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const recorded = await page.evaluate(() => (window as any).__u2.args.filter((entry: unknown[]) => entry[0] === 'setChatMuted'));
+  expect(recorded).toEqual([]);
+});
+
 test('mute dialog traps focus and returns it to the row; the Bugged menu closes on Escape and outside click', async ({ page }) => {
   await openHarness(page, 'bugged', listState);
   const row = page.locator('.u2-row').first();

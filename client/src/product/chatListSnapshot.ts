@@ -29,9 +29,9 @@ export interface ChatListEntry {
 export type ChatListSnapshot = Readonly<Record<string, ChatListEntry>>;
 
 const PAYLOAD = /k3ncrypt-[A-Za-z0-9._:~+/=-]*/g;
-/** One line, at most 64 characters, never a protected reference. */
+/** One line, at most 64 characters, never a protected reference, no control or bidi-override characters. */
 export const previewText = (text: string): string => {
-  const flat = text.replace(PAYLOAD, (token) => token.startsWith('k3ncrypt-file-') ? 'Protected file' : 'Protected message').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const flat = text.replace(PAYLOAD, (token) => token.startsWith('k3ncrypt-file-') ? 'Protected file' : 'Protected message').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim();
   const chars = Array.from(flat);
   return chars.length > CHAT_LIST_PREVIEW_MAX ? chars.slice(0, CHAT_LIST_PREVIEW_MAX).join('') : flat;
 };
@@ -65,8 +65,11 @@ export const entryFromHistory = (messages: readonly Message[]): ChatListEntry | 
   return best;
 };
 
-const sameEntry = (left: ChatListEntry | undefined, right: ChatListEntry): boolean =>
-  !!left && left.kind === right.kind && left.preview === right.preview && left.at === right.at && left.outgoing === right.outgoing && left.delivery === right.delivery;
+const sameMessage = (left: ChatListEntry, right: ChatListEntry): boolean =>
+  left.kind === right.kind && left.preview === right.preview && left.at === right.at && left.outgoing === right.outgoing;
+const sameEntry = (left: ChatListEntry | undefined, right: ChatListEntry): boolean => !!left && sameMessage(left, right) && left.delivery === right.delivery;
+/** Delivery only moves forward for one message, so a tab that saw less cannot roll a tick back. */
+const deliveryRank = (delivery: ChatListDelivery | undefined): number => delivery === 'sent' ? 2 : delivery === 'failed' || delivery === 'held' ? 1 : 0;
 
 /** The newest bounded entries, by time. */
 const bounded = (entries: Record<string, ChatListEntry>): Record<string, ChatListEntry> => {
@@ -85,6 +88,7 @@ export const mergeChatList = (current: ChatListSnapshot, updates: Readonly<Recor
     if (!entry || !roomPattern.test(roomId)) continue;
     const saved = (next ?? current)[roomId];
     if (saved && (entry.at < saved.at || sameEntry(saved, entry))) continue;
+    if (saved && sameMessage(saved, entry) && deliveryRank(entry.delivery) < deliveryRank(saved.delivery)) continue;
     next ??= { ...current };
     next[roomId] = entry;
   }
@@ -129,16 +133,28 @@ export const readChatList = async (storage: ProductSecureStorage): Promise<ChatL
   try { return decodeChatList(await storage.read(TYPE, ID)); } catch { return {}; }
 };
 
-/** Merges with what is saved (another tab may have written newer rows), drops removed chats, and writes. */
+const sameBytes = (left: ArrayBuffer | undefined, right: ArrayBuffer): boolean => {
+  if (!left || left.byteLength !== right.byteLength) return false;
+  const a = new Uint8Array(left); const b = new Uint8Array(right);
+  return a.every((byte, index) => byte === b[index]);
+};
+
+/**
+ * Merges with what is saved (another tab may have written newer rows), drops removed chats, and writes, but only
+ * when that changes the record. A read that fails (locked, busy) writes nothing; only a missing or damaged record
+ * is replaced.
+ */
 export const saveChatList = async (storage: ProductSecureStorage, snapshot: ChatListSnapshot, removed: readonly string[] = []): Promise<ChatListSnapshot> => {
-  const merged = withoutRooms(mergeChatList(await readChatList(storage), snapshot), removed);
-  await storage.write(TYPE, ID, encodeChatList(merged));
+  const bytes = await storage.read(TYPE, ID);
+  const merged = withoutRooms(mergeChatList(decodeChatList(bytes), snapshot), removed);
+  const next = encodeChatList(merged);
+  if (!sameBytes(bytes, next)) await storage.write(TYPE, ID, next);
   return merged;
 };
 
 /** Removing a contact drops its row from the saved record at once. */
 export const dropChatListEntry = async (storage: ProductSecureStorage, roomId: string): Promise<ChatListSnapshot> => {
-  const current = await readChatList(storage);
+  const current = decodeChatList(await storage.read(TYPE, ID));
   const next = withoutRooms(current, [roomId]);
   if (next !== current) await storage.write(TYPE, ID, encodeChatList(next));
   return next;
