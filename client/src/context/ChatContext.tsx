@@ -29,6 +29,8 @@ import { readConversationDescriptors, removeConversationDescriptor, saveConversa
 import { readProfileName, readLocalProfile, writeProfileName } from '../product/profileStore';
 import { readPrivacyPreferences, writePrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
 import { deliverNotification, notificationSenderName } from '../product/notifications';
+import { bootAccountState, lockVaultSession } from '../product/sessionLock';
+import { createIdleLockWatcher } from '../product/idleLock';
 import { addUnread, callAlertKind, clearUnread, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
 import { readMutedChats, setChatMuted as persistChatMuted } from '../product/mutedChats';
 import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemoval';
@@ -285,7 +287,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       await chatInstance.init();
       setChat(chatInstance);
       const metadata = await new IndexedDbVaultPersistence().loadMetadata();
-      setAccountState(metadata ? 'locked' : 'new');
+      setAccountState(bootAccountState(metadata));
     } catch (err) {
       debugError('Chat initialization failed', err);
       throw err;
@@ -1375,6 +1377,23 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setPrivacyPreferences(written);
   }, []);
 
+  // Lock now and idle lock: the vault's own lock, the locked account state, then the boot path again (product/sessionLock).
+  const lockSession = useCallback((endCall?: () => Promise<unknown>): Promise<void> => lockVaultSession({
+    vault: historyVault.current, endCall, showLocked: () => setAccountState('locked'), reload: () => window.location.reload(),
+  }), []);
+  // A call is never cut silently: Lock now asks first and ends it on purpose.
+  const lockNow = useCallback(async (): Promise<void> => {
+    if (!callActiveRef.current) return lockSession();
+    if (!window.confirm('Locking ends your call. Lock now?')) return;
+    return lockSession(() => endCallRef.current());
+  }, [lockSession]);
+  // Idle lock never runs during a call (the person is on it); the count restarts when the call ends.
+  useEffect(() => {
+    if (accountState !== 'ready' || typeof window === 'undefined') return undefined;
+    const watcher = createIdleLockWatcher({ target: [window, document], minutes: privacyPreferences.idleLockMinutes, callInProgress: () => callActiveRef.current, onLock: () => { void lockSession(); } });
+    return () => watcher.stop();
+  }, [accountState, privacyPreferences.idleLockMinutes, lockSession]);
+
   const attachmentRequestHeaders = useCallback(async (operation: 'attachment:create' | 'attachment:read' | 'attachment:write' | 'attachment:delete' = 'attachment:read'): Promise<Record<string, string>> => {
     if (!modern || protocolMode !== 'modern') throw new Error('Protected media requires a modern private session.');
     return modern.attachmentAuthorizationHeaders(operation);
@@ -2083,6 +2102,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setPendingInvitationDismissed,
     setConversationArchived,
     updatePrivacyPreferences,
+    lockNow,
     refreshPermissionStatus,
     attachmentRequestHeaders,
     fileTransferBinding,

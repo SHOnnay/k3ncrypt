@@ -29,6 +29,7 @@ import {
 } from '../common/icons';
 import { SettingsRow } from './SettingsRow';
 import type { NotificationMode } from '../../product/preferences';
+import { IDLE_LOCK_CHOICES, type IdleLockMinutes } from '../../product/idleLock';
 import './SettingsPanel.css';
 import { classifySafeDiagnostic, logSafeFailure, type SafeDiagnosticCode } from '../../product/safeDiagnostics';
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
@@ -57,7 +58,7 @@ const viewTitles: Record<SettingsView, string> = {
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialView = 'settings', onClose }) => {
   const [view, setView] = useState<SettingsView>(initialView);
-  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false } = useChat();
+  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, lockNow, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false } = useChat();
   const [verificationError, setVerificationError] = useState('');
   const [verificationDiagnostic, setVerificationDiagnostic] = useState<SafeDiagnosticCode>();
   useEffect(() => { if (isOpen) setView(initialView); }, [initialView, isOpen]);
@@ -197,8 +198,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <div className="detail-intro"><h3>Your privacy choices</h3><p>Preferences apply in this browser. Fixed protections and browser permissions are shown separately.</p></div>
               <section className="panel-group" aria-labelledby="protection-title"><h4 id="protection-title">App protection</h4><div className="preference-list">
                 <SettingsRow icon={<LockIcon size={17} />} title="Passphrase lock" description="Your keys and saved messages are locked with your passphrase. This can’t be turned off." status={accountState === 'ready' ? 'Unlocked' : accountState === 'locked' ? 'Locked' : 'Not open'} />
+                <label className="settings-row"><span className="settings-row__icon"><LockIcon size={17} /></span><span className="settings-row__copy"><strong>Lock when idle</strong><small>Locks this tab after no typing or pointer use. Not during a call. Other open tabs lock on their own timer.</small></span><select aria-label="Lock when idle" value={privacyPreferences.idleLockMinutes} onChange={(event) => updatePrivacyPreferences({ idleLockMinutes: Number(event.target.value) as IdleLockMinutes })}>{IDLE_LOCK_CHOICES.map((minutes) => <option key={minutes} value={minutes}>{minutes === 0 ? 'Off' : `After ${minutes} minutes`}</option>)}</select></label>
                 <SettingsRow icon={<ShieldIcon size={17} />} title="End-to-end encryption" description="Messages are encrypted on your devices. Checking a contact is a separate step." status="Built in" />
-              </div></section>
+              </div>{lockNow && accountState === 'ready' && <button className="btn btn--secondary" type="button" onClick={() => { void lockNow(); }}>Lock now</button>}</section>
               <section className="panel-group" aria-labelledby="alerts-title"><h4 id="alerts-title">Notifications and previews</h4><div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Allow this open app to show alerts when browser permission is granted</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={event => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
                 {notificationModeRow}

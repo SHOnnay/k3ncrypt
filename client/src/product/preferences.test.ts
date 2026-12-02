@@ -10,7 +10,7 @@ describe('privacy preferences', () => {
     } });
   });
   beforeEach(() => localStorage.clear());
-  it('defaults analytics and previews off', () => expect(readPrivacyPreferences()).toEqual({ notificationsEnabled: true, notificationMode: 'generic', mutedConversations: [], blurSensitiveContent: false, screenPrivacy: false, ringtoneEnabled: true, analytics: false, mediaAutoDownload: false, connectionHelper: true, alwaysRelayCalls: false }));
+  it('defaults analytics and previews off', () => expect(readPrivacyPreferences()).toEqual({ notificationsEnabled: true, notificationMode: 'generic', mutedConversations: [], blurSensitiveContent: false, screenPrivacy: false, ringtoneEnabled: true, analytics: false, mediaAutoDownload: false, connectionHelper: true, alwaysRelayCalls: false, idleLockMinutes: 15 }));
   it('never permits analytics through persisted user input', () => {
     localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ analytics: true, notificationMode: 'preview', mediaAutoDownload: true }));
     expect(readPrivacyPreferences()).toMatchObject({ analytics: false, notificationMode: 'preview', mediaAutoDownload: true });
@@ -31,6 +31,12 @@ describe('privacy preferences', () => {
     writePrivacyPreferences({ ...readPrivacyPreferences(), notificationMode: 'generic' });
     expect(JSON.parse(localStorage.getItem('k3ncrypt:privacy:v1') ?? '{}')).not.toHaveProperty('notificationPreviews');
     expect(readPrivacyPreferences().notificationMode).toBe('generic');
+  });
+  it('keeps the idle lock at 15 minutes by default and accepts only the offered choices', () => {
+    expect(readPrivacyPreferences().idleLockMinutes).toBe(15);
+    for (const minutes of [0, 5, 15, 60] as const) { writePrivacyPreferences({ ...readPrivacyPreferences(), idleLockMinutes: minutes }); expect(readPrivacyPreferences().idleLockMinutes).toBe(minutes); }
+    localStorage.setItem('k3ncrypt:privacy:v1', JSON.stringify({ idleLockMinutes: 7 }));
+    expect(readPrivacyPreferences().idleLockMinutes).toBe(15);
   });
   // Calls milestone 3: the connection helper stays off until the user turns it on.
   it('turns the connection helper on by default, also for people who never chose, and remembers turning it off', () => {

@@ -22,6 +22,16 @@ it('separates implemented preferences from fixed properties and permission repor
   expect(markup).toMatch(/<select aria-label="Notification previews"[^>]*>/);
   expect(markup).toContain('<option value="generic" selected="">Generic: no name, no text</option>');
   expect(markup).toContain('Names and text appear only for checked contacts');
+});
+it('offers Lock now and the idle lock choices in Privacy, 15 minutes by default', () => {
+  mockChat.mockReturnValue({ ...state, privacyPreferences: { ...state.privacyPreferences, idleLockMinutes: 15 }, lockNow: async () => undefined });
+  const markup = render('privacy');
+  expect(markup).toContain('>Lock now</button>');
+  expect(markup).toMatch(/<select aria-label="Lock when idle"[^>]*>/);
+  for (const label of ['Off', 'After 5 minutes', 'After 60 minutes']) expect(markup).toContain(`>${label}</option>`);
+  expect(markup).toContain('<option value="15" selected="">After 15 minutes</option>');
+  mockChat.mockReturnValue({ ...state, accountState: 'locked', lockNow: async () => undefined });
+  expect(render('privacy')).not.toContain('>Lock now</button>');
   expect(markup).toContain('doesn’t lock the app or prevent screenshots');
 });
 it('never calls an HTTP service connection ready solely because device trust is ready', () => {

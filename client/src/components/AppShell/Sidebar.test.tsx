@@ -112,3 +112,11 @@ it('offers notifications only when the context says so, with a plain promise tha
   const html = renderN1({ notificationOffer: true, answerNotificationOffer: async () => undefined });
   expect(html).toContain('Turn on'); expect(html).toContain('Not now'); expect(html).toContain('never shows what the message says');
 });
+// Shared family computers: Lock now sits next to Settings while unlocked, and never on the locked sidebar.
+it('offers Lock now while unlocked only', () => {
+  const props = { isWelcomeActive: true, activeSection: 'chats' as const, onNavigate: () => undefined, onNewConversation: () => undefined, onOpenConversation: () => undefined, onOpenSettings: () => undefined };
+  mockUseChat.mockReturnValue({ conversations: [], messages: [], accountState: 'ready', profileDisplayName: 'Synthetic owner', lockNow: async () => undefined });
+  expect(renderToStaticMarkup(React.createElement(Sidebar, props))).toContain('aria-label="Lock now"');
+  mockUseChat.mockReturnValue({ conversations: [], messages: [], accountState: 'locked', profileDisplayName: 'Synthetic owner', lockNow: async () => undefined });
+  expect(renderToStaticMarkup(React.createElement(Sidebar, props))).not.toContain('Lock now');
+});

@@ -3,7 +3,7 @@ import { badgeLabel } from '../../product/alerts';
 import { contactsCopy } from '../../content/checkCopy';
 import React from 'react';
 import { useChat } from '../../context/ChatContext';
-import { PlusIcon } from '../common/icons';
+import { LockIcon, PlusIcon } from '../common/icons';
 import { ApprovedIcon } from '../common/ApprovedIcon';
 import { Avatar } from '../common/Avatar';
 import { contactDisplayName, copy } from '../../content/copy';
@@ -38,7 +38,7 @@ const formatSidebarTime = (date?: Date): string => {
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection, onNavigate, onNewConversation, onOpenConversation, onOpenSettings, settingsOpen = false }) => {
-  const { channelHash, messages, conversations, savedConversations = conversations, sessionHealth, profileDisplayName, protocolMode, unavailableConversations = [], pendingConversation, conversationOpenError, accountState, unreadCounts = {}, mutedChats = [], setChatMuted, notificationOffer, answerNotificationOffer, pendingRemovals = 0 } = useChat();
+  const { channelHash, messages, conversations, savedConversations = conversations, sessionHealth, profileDisplayName, protocolMode, unavailableConversations = [], pendingConversation, conversationOpenError, accountState, unreadCounts = {}, mutedChats = [], setChatMuted, notificationOffer, answerNotificationOffer, pendingRemovals = 0, lockNow } = useChat();
   // Item 4: nothing about contacts while locked. accountState becomes 'ready' only after vault.unlock()
   // succeeds (openModernVault), so names can appear during the rest of "Unlocking…" but never before.
   if (accountState === 'locked' || accountState === 'checking') return <LockedSidebar />;
@@ -121,6 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
       <div className="sidebar-profile">
         <Avatar label={profileDisplayName} size="small" />
         <span><strong>{profileDisplayName}</strong><small>Your profile · this device</small></span>
+        {lockNow && <button className="sidebar-settings" type="button" onClick={() => { void lockNow(); }} aria-label="Lock now" title="Lock now"><LockIcon size={17} /></button>}
         <button className="sidebar-settings" type="button" onClick={onOpenSettings} aria-label="Open settings"><ApprovedIcon name="settings" size={17} /></button>
       </div>
     </aside>
