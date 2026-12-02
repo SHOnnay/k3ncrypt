@@ -33,8 +33,9 @@ export const baseState = () => ({
 });
 export type U2State = ReturnType<typeof baseState> & Record<string, unknown>;
 
-export async function openHarness(page: Page, theme: Theme, state: Partial<U2State> = {}, extra: Record<string, string> = {}): Promise<void> {
-  await page.clock.setFixedTime(NOW);
+export async function openHarness(page: Page, theme: Theme, state: Partial<U2State> = {}, extra: Record<string, string> = {}, options: { ticking?: boolean } = {}): Promise<void> {
+  // ticking: fake timers so a test can advance the call timer; otherwise only the date is fixed.
+  if (options.ticking) await page.clock.install({ time: NOW }); else await page.clock.setFixedTime(NOW);
   await page.addInitScript(({ theme, state }) => {
     const w = window as any;
     try { localStorage.setItem('k3ncrypt-ui-theme', theme); } catch { /* none */ }
