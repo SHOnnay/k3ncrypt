@@ -24,8 +24,12 @@ export interface DirectoryContact {
   tone: ContactTone;
   section: ContactSectionId;
   reason?: AttentionReason;
-  /** A saved chat: Message opens it. False for an entry that can only be removed or re-invited. */
+  /** Message opens the chat. False for an entry that can only be re-invited or removed, and for a changed number (Check again instead). */
   canOpen: boolean;
+  /** A changed security number: the row offers Check again, which opens the check flow. */
+  checkAgain: boolean;
+  /** A second line for a saved chat that can't be reached right now (no section change). */
+  note?: string;
   /** Archive / Remove / Edit name apply (a saved, readable record). */
   manageable: boolean;
   removable: boolean;
@@ -53,7 +57,13 @@ export interface DirectoryInput {
   /** The open chat and its live identity, which wins over the saved check when it says less. */
   active?: { roomId: string; identity?: LiveIdentity };
   query?: string;
+  /** Every diagnostic, including saved chats kept in the list while their server is unreachable. */
+  availability?: readonly ConversationDiagnostic[];
 }
+
+/** Saved chats that stay listed while they can't be reached; they get a note, not a new section. */
+const REACH_FAILURES = new Set(['NETWORK_FAILURE', 'SERVICE_NOT_READY', 'CONVERSATION_PREKEY_UNAVAILABLE', 'CONVERSATION_ROUTING_AUTHORIZATION_UNAVAILABLE']);
+export const UNBOUND_CAPTION = 'Check this contact again to continue.';
 
 const nameOf = (item: ConversationDescriptor): string => contactDisplayName(item.label, item.roomId, item.remoteDisplayName, item.localNickname);
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -68,9 +78,11 @@ export const letterFor = (name: string): string => {
 /** Where one saved chat belongs. Never "checked" unless the saved check is verified and nothing says it changed. */
 /** Saved values that do not mean a changed security number. Anything else (including a value added later) counts as changed. */
 const NOT_CHANGED: ReadonlySet<string> = new Set(['verified', 'unverified', 'unknown']);
-export const chatPlacement = (saved: SavedCheck | undefined, live?: LiveIdentity): { section: ContactSectionId; caption: string; tone: ContactTone; reason?: AttentionReason } => {
+export const chatPlacement = (saved: SavedCheck | undefined, live?: LiveIdentity, bound = false): { section: ContactSectionId; caption: string; tone: ContactTone; reason?: AttentionReason } => {
   const liveChanged = !!live?.changeStatus && live.changeStatus !== 'unchanged';
   if ((saved !== undefined && !NOT_CHANGED.has(saved)) || liveChanged) return { section: 'attention', caption: CHANGED_CAPTION, tone: 'danger', reason: 'changed' };
+  // A saved identity is recorded for this chat, yet no matching contact could be read: never quietly "not checked".
+  if (saved === 'unknown' && bound && !live) return { section: 'attention', caption: UNBOUND_CAPTION, tone: 'warning', reason: 'other' };
   const liveChecked = live?.verification === 'verified' && live.changeStatus === 'unchanged';
   if (saved === 'verified' && (!live || liveChecked)) return { section: 'checked', caption: CHECK_PILL.checked, tone: 'success' };
   return { section: 'unchecked', caption: saved === 'unverified' || live?.verification === 'unverified' ? CHECK_PILL.unchecked : CHECK_PILL.unavailable, tone: 'muted' };
@@ -91,12 +103,15 @@ export const buildContactDirectory = (input: DirectoryInput): ContactDirectory =
   const everyone: DirectoryContact[] = [];
   for (const chat of input.chats) {
     const live = input.active && input.active.roomId === chat.roomId ? input.active.identity : undefined;
-    everyone.push({ key: chat.roomId, roomId: chat.roomId, name: nameOf(chat), canOpen: true, manageable: true, removable: true, ...chatPlacement(input.verification[chat.roomId], live) });
+    const placement = chatPlacement(input.verification[chat.roomId], live, !!chat.remoteAddress && !!chat.remoteIdentityCommitment);
+    const reach = input.availability?.find((item) => item.roomId === chat.roomId && !!item.code && REACH_FAILURES.has(item.code));
+    everyone.push({ key: chat.roomId, roomId: chat.roomId, name: nameOf(chat), canOpen: placement.reason !== 'changed', checkAgain: placement.reason === 'changed', manageable: true, removable: true, ...(reach ? { note: plainConversationState(reach) } : {}), ...placement });
   }
   input.unavailable.forEach((item, index) => {
     const saved = !!item.roomId && savedRooms.has(item.roomId);
     const readable = saved && !(item.code && INVALID_RECORD.has(item.code));
-    everyone.push({ key: item.roomId ?? `entry-${index}`, roomId: item.roomId, name: item.label, section: 'attention', canOpen: saved, manageable: false, removable: readable, ...attentionFor(item) });
+    const attention = attentionFor(item);
+    everyone.push({ key: item.roomId ?? `entry-${index}`, roomId: item.roomId, name: item.label, section: 'attention', canOpen: saved && attention.reason === 'other', checkAgain: saved && attention.reason === 'changed', manageable: false, removable: readable, ...attention });
   });
   const needle = foldText(input.query ?? '');
   const matchesQuery = (contact: DirectoryContact): boolean => {

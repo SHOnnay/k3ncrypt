@@ -17,6 +17,8 @@ interface WorkspaceSectionProps {
   onNewConversation: () => void;
   /** Contacts' Invite someone / Scan QR / Paste invite link. */
   onInvite?: (entry: InviteEntry) => void;
+  /** A changed security number: open the check flow for that contact. */
+  onCheckContact?: (roomId: string) => void;
 }
 
 /** Today: the time. Earlier: the date. */
@@ -24,7 +26,7 @@ const callTimeLabel = (when: Date): string => when.toDateString() === new Date()
   ? when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   : when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
-export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ section, onOpenConversation, onNewConversation, onInvite }) => {
+export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ section, onOpenConversation, onNewConversation, onInvite, onCheckContact }) => {
   const [callMessage, setCallMessage] = useState('');
   const [startingCall, setStartingCall] = useState<'audio' | 'video'>();
   const [callFilter, setCallFilter] = useState<'all' | 'missed'>('all');
@@ -67,7 +69,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ section, onO
   }, [callBack, channelHash, callLaunchBlockReason]);
 
   if (section === 'contacts') {
-    return <ContactsScreen onOpenConversation={onOpenConversation} onInvite={onInvite ?? (() => onNewConversation())} callMessage={callMessage}
+    return <ContactsScreen onOpenConversation={onOpenConversation} onCheckContact={onCheckContact ?? onOpenConversation} onInvite={onInvite ?? (() => onNewConversation())} callMessage={callMessage}
       canCall={(roomId) => roomId === channelHash && active?.roomId === roomId && !callLaunchBlockReason}
       onCall={(roomId) => { if (roomId === channelHash && !callLaunchBlockReason) void launchCall('audio'); }} />;
   }

@@ -66,6 +66,13 @@
 .contact-row__name { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 1rem; line-height: 22px; font-weight: 600; }
 .contact-row__name bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contact-row__check { flex: none; color: var(--success); }
+.contact-row__note { min-width: 0; overflow: hidden; color: var(--warning); font-size: .8125rem; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.contacts-section--attention .contact-row__note { grid-column: 2 / 4; grid-row: 3; }
+.contacts-head h1:focus { outline: none; }
+.contact-action.contact-action--check { color: #fff; background: var(--danger); }
+.contact-action.contact-action--check:hover { color: #fff; background: color-mix(in srgb, var(--danger) 85%, #000); }
+:root[data-theme='bugged'] .contact-action.contact-action--check { color: var(--danger); border-color: var(--danger); background: transparent; }
+:root[data-theme='bugged'] .contact-action.contact-action--check:hover { color: var(--danger); border-color: var(--danger); }
 .contact-row__caption { min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: .875rem; line-height: 20px; }
 .contact-row__caption-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contact-row--danger .contact-row__caption { color: var(--danger); font-weight: 600; }

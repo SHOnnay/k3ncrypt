@@ -13,6 +13,8 @@ export type InviteEntry = 'invite' | 'scan' | 'join';
 
 interface ContactsScreenProps {
   onOpenConversation: (roomId: string) => void;
+  /** A changed security number: open the check flow for that contact. */
+  onCheckContact?: (roomId: string) => void;
   onInvite: (entry: InviteEntry) => void;
   /** True only when the existing call readiness rules allow calling this contact right now. */
   canCall: (roomId: string) => boolean;
@@ -23,7 +25,7 @@ interface ContactsScreenProps {
 const SECTION_ICON: Record<DirectorySection['id'], 'not checked' | 'check' | 'shield'> = { attention: 'not checked', checked: 'check', unchecked: 'shield' };
 
 /** The ⋯ menu on a row: Edit name, Archive, Remove. Arrow keys move, Escape and Tab close, focus returns to the button. */
-const RowMenu: React.FC<{ contact: DirectoryContact; onEditName: () => void }> = ({ contact, onEditName }) => {
+const RowMenu: React.FC<{ contact: DirectoryContact; onEditName: () => void; onSettled: (ok: boolean, message?: string) => void }> = ({ contact, onEditName, onSettled }) => {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -51,23 +53,26 @@ const RowMenu: React.FC<{ contact: DirectoryContact; onEditName: () => void }> =
       onClick={() => setOpen((value) => !value)}><U2Icon name="more" size={18} /></button>
     {open && <div className="contact-menu__list" role="menu" id={menuId} aria-label={`Actions for ${contact.name}`}>
       {contact.manageable && <button type="button" role="menuitem" className="contact-menu__item" onClick={() => { setOpen(false); trigger.current?.focus(); onEditName(); }}>Edit name</button>}
-      {contact.manageable && <ConversationArchiveButton menuItem className="contact-menu__item" roomId={contact.roomId} name={contact.name} />}
-      {contact.removable && <ConversationArchiveButton menuItem className="contact-menu__item contact-menu__item--danger" roomId={contact.roomId} name={contact.name} verb="Remove" />}
+      {contact.manageable && <ConversationArchiveButton menuItem className="contact-menu__item" roomId={contact.roomId} name={contact.name} onSettled={(ok, message) => { setOpen(false); onSettled(ok, message); }} />}
+      {contact.removable && <ConversationArchiveButton menuItem className="contact-menu__item contact-menu__item--danger" roomId={contact.roomId} name={contact.name} verb="Remove" onSettled={(ok, message) => { setOpen(false); onSettled(ok, message); }} />}
     </div>}
   </span>;
 };
 
 /** Contacts: search, add people, then Needs attention / Checked / Not checked yet with A–Z headers in long sections. */
-export const ContactsScreen: React.FC<ContactsScreenProps> = ({ onOpenConversation, onInvite, canCall, onCall, callMessage }) => {
+export const ContactsScreen: React.FC<ContactsScreenProps> = ({ onOpenConversation, onCheckContact = onOpenConversation, onInvite, canCall, onCall, callMessage }) => {
   const { theme } = useTheme();
   const bugged = theme === 'bugged';
   const { conversations, savedConversations = conversations, savedContactVerification = {}, unavailableConversations = [], channelHash, contactIdentity, setContactNickname } = useChat();
   const [query, setQuery] = useState('');
+  const [notice, setNotice] = useState('');
+  // After Archive or Remove the row may be gone: focus goes to the screen title, and any problem is said outside the menu.
+  const settled = (ok: boolean, message?: string) => { setNotice(ok ? '' : message ?? ''); document.getElementById('contacts-title')?.focus(); };
   const groups = useMemo(() => classifySidebarConversations(savedConversations, unavailableConversations), [savedConversations, unavailableConversations]);
   const directory = useMemo(() => buildContactDirectory({
     chats: groups.chats, unavailable: groups.unavailable, saved: savedConversations, verification: savedContactVerification,
-    active: channelHash ? { roomId: channelHash, identity: contactIdentity } : undefined, query,
-  }), [groups, savedConversations, savedContactVerification, channelHash, contactIdentity, query]);
+    active: channelHash ? { roomId: channelHash, identity: contactIdentity } : undefined, query, availability: unavailableConversations,
+  }), [groups, savedConversations, savedContactVerification, channelHash, contactIdentity, query, unavailableConversations]);
   const trimmed = query.trim();
 
   const editName = (contact: DirectoryContact) => {
@@ -78,22 +83,26 @@ export const ContactsScreen: React.FC<ContactsScreenProps> = ({ onOpenConversati
   };
 
   const row = (contact: DirectoryContact) => {
-    const callable = !!contact.roomId && contact.canOpen && canCall(contact.roomId);
+    // Call needs a checked contact AND the existing readiness rules; nothing else ever gets a Call button.
+    const callable = !!contact.roomId && contact.canOpen && contact.section === 'checked' && canCall(contact.roomId);
     const open = contact.canOpen && contact.roomId ? () => onOpenConversation(contact.roomId!) : undefined;
+    const check = contact.checkAgain && contact.roomId ? () => onCheckContact(contact.roomId!) : undefined;
     return <li key={contact.key} className={`contact-row contact-row--${contact.tone}${contact.roomId === channelHash ? ' contact-row--active' : ''}`}>
       {/* Pointer shortcut only; the Message button is the keyboard path. */}
-      <div className="contact-row__who" onClick={open}>
+      <div className="contact-row__who" onClick={open ?? check}>
         <Avatar label={contact.name} size="medium" />
         <span className="contact-row__copy">
           <span className="contact-row__name"><bdi>{contact.name}</bdi>{contact.section === 'checked' && <U2Icon name="check" size={15} title="Checked" className="contact-row__check" />}</span>
           <span className="contact-row__caption">{contact.tone === 'danger' && <U2Icon name="not checked" size={13} className="contact-row__alert" />}<span className="contact-row__caption-text">{contact.caption}</span></span>
+          {contact.note && <span className="contact-row__note">{contact.note}</span>}
         </span>
       </div>
       <span className="contact-row__actions">
-        {contact.reason === 'reinvite' && <button type="button" className="contact-action contact-action--text" onClick={() => onInvite('invite')} aria-label={`Invite ${contact.name} again`}>Invite</button>}
+        {contact.reason === 'reinvite' && <button type="button" className="contact-action contact-action--text" onClick={() => onInvite('invite')} aria-label={`Invite ${contact.name} again`}>Invite again</button>}
+        {check && <button type="button" className="contact-action contact-action--text contact-action--check" onClick={check} aria-label={`Check ${contact.name} again`}>Check again</button>}
         {open && <button type="button" className="contact-action" aria-label={`Message ${contact.name}`} title="Message" onClick={open}><U2Icon name="chats" size={18} /></button>}
         {callable && <button type="button" className="contact-action contact-action--call" aria-label={`Call ${contact.name}`} title="Voice call" onClick={() => onCall(contact.roomId!)}><U2Icon name="calls" size={18} /></button>}
-        <RowMenu contact={contact} onEditName={() => editName(contact)} />
+        <RowMenu contact={contact} onEditName={() => editName(contact)} onSettled={settled} />
       </span>
     </li>;
   };
@@ -102,7 +111,7 @@ export const ContactsScreen: React.FC<ContactsScreenProps> = ({ onOpenConversati
     <div className="contacts-top">
       <header className="contacts-head">
         <span className="u2-brand-tile contacts-head__tile" aria-hidden="true"><img src="/branding/k3ncrypt-cluster-white.svg" alt="" /></span>
-        <h1>{bugged ? 'contacts' : 'Contacts'}</h1>
+        <h1 id="contacts-title" tabIndex={-1}>{bugged ? 'contacts' : 'Contacts'}</h1>
         {directory.total > 0 && <span className="contacts-head__count">{bugged ? `${directory.total} entries` : `${directory.total} ${directory.total === 1 ? 'person' : 'people'}`}</span>}
       </header>
       <div className="contacts-search" role="search">
@@ -119,13 +128,13 @@ export const ContactsScreen: React.FC<ContactsScreenProps> = ({ onOpenConversati
       <button type="button" className="contacts-action" aria-label="Scan QR" onClick={() => onInvite('scan')}><span className="contacts-action__icon"><U2Icon name="qr" size={20} /></span><span className="contacts-action__glyph" aria-hidden="true">#</span><span className="contacts-action__label">Scan QR</span><span className="contacts-action__cmd" aria-hidden="true">scan_qr</span></button>
       <button type="button" className="contacts-action" aria-label="Paste invite link" onClick={() => onInvite('join')}><span className="contacts-action__icon"><U2Icon name="link" size={20} /></span><span className="contacts-action__glyph" aria-hidden="true">^</span><span className="contacts-action__label">Paste invite link</span><span className="contacts-action__cmd" aria-hidden="true">paste_link</span></button>
     </div>}
-    {callMessage && <p className="contacts-feedback" role="status">{callMessage}</p>}
+    {(callMessage || notice) && <p className="contacts-feedback" role="status">{notice || callMessage}</p>}
 
     {directory.sections.map((section) => <section key={section.id} className={`contacts-section contacts-section--${section.id}`} aria-labelledby={`contacts-${section.id}`}>
       <h2 className="contacts-section__title" id={`contacts-${section.id}`}>
         <U2Icon name={SECTION_ICON[section.id]} size={14} className="contacts-section__icon" />
         <span className="contacts-section__label">{section.title}</span>
-        <span className="contacts-section__count" aria-label={`${section.count} ${section.count === 1 ? 'person' : 'people'}`}>{section.count}</span>
+        <span className="contacts-section__count">{section.count}<span className="u2-sr"> {section.count === 1 ? 'person' : 'people'}</span></span>
       </h2>
       {section.groups.map((group) => group.letter
         ? <div key={group.letter} className="contacts-letter-group" role="group" aria-labelledby={`contacts-${section.id}-${group.letter}`}>

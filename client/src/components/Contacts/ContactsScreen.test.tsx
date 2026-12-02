@@ -1,6 +1,10 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsScreen } from './ContactsScreen';
+import { conversationDiagnostic } from '../../product/conversationEligibility';
+
+/** The saved-check value for a changed security number, from the app's own diagnostic state. */
+const NUMBER_CHANGED = conversationDiagnostic({ roomId: 'x', label: 'x' }, 'PINNED_IDENTITY_CHANGED').state;
 
 const mockUseChat = jest.fn();
 jest.mock('../../context/ChatContext', () => ({ useChat: () => mockUseChat() }));
@@ -46,5 +50,18 @@ describe('Contacts screen', () => {
     expect(html).toContain('Security number changed · check again');
     expect(html).not.toContain('aria-label="Checked"');
     expect(html).not.toContain('contacts-section--checked');
+  });
+
+  it('offers Check again (not Message or Call) for a changed number, Invite again only for an expired one, and notes an unreachable chat', () => {
+    const changed = chat(1, 'Kabir'); const expired = chat(2, 'Rafi'); const away = { ...chat(3, 'Mira'), remoteIdentityCommitment: 'commitment' };
+    const html = render({ conversations: [changed, expired, away], savedContactVerification: { [room(1)]: NUMBER_CHANGED, [room(3)]: 'verified' }, channelHash: room(1),
+      unavailableConversations: [{ roomId: room(2), label: 'Rafi', state: 'terminal', code: 'CONVERSATION_INVITATION_EXPIRED' }, { roomId: room(3), label: 'Mira', state: 'retryable', code: 'NETWORK_FAILURE' }] }, () => true);
+    expect(html).toContain('aria-label="Check Kabir again"');
+    expect(html).not.toContain('aria-label="Message Kabir"');
+    expect(html).not.toContain('aria-label="Call Kabir"');
+    expect(html).toContain('aria-label="Invite Rafi again"');
+    expect(html).not.toContain('aria-label="Message Rafi"');
+    expect(html).toContain('Couldn’t connect. It will try again.');
+    expect(html).toContain('aria-label="Call Mira"');
   });
 });

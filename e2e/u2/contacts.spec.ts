@@ -118,3 +118,31 @@ test('Message opens the chat', async ({ page }) => {
   const calls = await page.evaluate(() => (window as any).__u2.args.filter((entry: unknown[]) => entry[0] === 'openConversation'));
   expect(calls).toHaveLength(1);
 });
+
+test('Scan QR applies once: Back returns to Contacts, and a later Join never starts the camera by itself', async ({ page }) => {
+  await openHarness(page, 'paper', manyState() as never);
+  await openContacts(page);
+  await page.getByRole('button', { name: 'Scan QR' }).click();
+  await expect(page.getByRole('heading', { name: 'Join someone you trust' })).toBeVisible();
+  await page.locator('#back-btn').click();
+  await expect(page.getByRole('main', { name: 'Contacts' })).toBeVisible();
+  await page.getByRole('button', { name: 'Paste invite link' }).click();
+  await expect(page.getByRole('heading', { name: 'Join someone you trust' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Scan invitation QR' })).toBeVisible();
+  await expect(page.locator('video')).toHaveCount(0);
+  await page.locator('#back-btn').click();
+  await page.getByRole('button', { name: 'Chats', exact: true }).click();
+  await page.getByRole('button', { name: 'New conversation' }).click();
+  await page.getByRole('button', { name: 'I have an invitation' }).click();
+  await expect(page.getByRole('button', { name: 'Scan invitation QR' })).toBeVisible();
+  await expect(page.locator('video')).toHaveCount(0);
+});
+
+test('a changed security number offers Check again instead of Message or Call', async ({ page }) => {
+  await openHarness(page, 'paper', manyState() as never);
+  await openContacts(page);
+  await expect(page.getByRole('button', { name: 'Check Kabir again' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Message Kabir' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Invite Rafi again' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Message Rafi' })).toHaveCount(0);
+});

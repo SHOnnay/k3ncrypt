@@ -1,4 +1,4 @@
-import { CHANGED_CAPTION, REINVITE_CAPTION, buildContactDirectory, chatPlacement, letterFor, type SavedCheck } from './contactDirectory';
+import { CHANGED_CAPTION, REINVITE_CAPTION, UNBOUND_CAPTION, buildContactDirectory, chatPlacement, letterFor, type SavedCheck } from './contactDirectory';
 import { conversationDiagnostic } from './conversationEligibility';
 import type { ConversationDescriptor } from './sessionStore';
 
@@ -55,7 +55,10 @@ describe('contact sections', () => {
     const directory = buildContactDirectory({ chats, unavailable, saved: [...chats, expired, gone, broken], verification: { [room(1)]: NUMBER_CHANGED } });
     const attention = directory.sections[0].groups[0].contacts;
     expect(attention.map((contact) => contact.name)).toEqual(['Zed', 'Cousin', 'Old friend', 'Aunt', 'Invalid saved entry']);
-    expect(attention[1]).toMatchObject({ caption: REINVITE_CAPTION, reason: 'reinvite', canOpen: true, removable: true, manageable: false });
+    expect(attention[1]).toMatchObject({ caption: REINVITE_CAPTION, reason: 'reinvite', canOpen: false, checkAgain: false, removable: true, manageable: false });
+    // A changed number offers Check again, not Message.
+    expect(attention[0]).toMatchObject({ reason: 'changed', canOpen: false, checkAgain: true });
+    expect(attention[3]).toMatchObject({ canOpen: true, checkAgain: false });
     expect(attention[3].caption).toBe('Part of this chat’s saved data is missing, so it can’t open.');
     expect(attention[4]).toMatchObject({ canOpen: false, removable: false });
   });
@@ -95,5 +98,22 @@ describe('contact sections', () => {
     expect(letterFor('élan')).toBe('E');
     expect(letterFor('9 lives')).toBe('#');
     expect(letterFor('\u202Ebob')).toBe('B');
+  });
+
+  it('notes a saved chat that cannot be reached right now without moving it', () => {
+    const chats = [chat(1, 'Mira'), chat(2, 'Dad')];
+    const directory = buildContactDirectory({ chats, unavailable: [], saved: chats, verification: { [room(1)]: 'verified', [room(2)]: 'verified' },
+      availability: [conversationDiagnostic(chats[0], 'NETWORK_FAILURE'), conversationDiagnostic(chats[1], 'CONVERSATION_PREKEY_UNAVAILABLE')] });
+    const checked = directory.sections.find((section) => section.id === 'checked')!.groups[0].contacts;
+    expect(checked.map((contact) => contact.note)).toEqual(['Couldn’t connect. It will try again.', 'Couldn’t connect. It will try again.']);
+    expect(directory.sections.map((section) => section.id)).toEqual(['checked']);
+  });
+
+  it('puts an unknown check with a recorded identity in Needs attention', () => {
+    const bound = chat(1, 'Mira', { remoteIdentityCommitment: 'commitment' } as Partial<ConversationDescriptor>);
+    const loose = chat(2, 'Dad');
+    const directory = buildContactDirectory({ chats: [bound, loose], unavailable: [], saved: [bound, loose], verification: { [room(1)]: 'unknown', [room(2)]: 'unknown' } });
+    expect(directory.sections[0].groups[0].contacts[0]).toMatchObject({ name: 'Mira', caption: UNBOUND_CAPTION, canOpen: true });
+    expect(names(directory, 'unchecked')).toEqual(['Dad']);
   });
 });
