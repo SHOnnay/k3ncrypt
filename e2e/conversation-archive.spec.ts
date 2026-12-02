@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { resolve } from 'node:path';
 import { connectedPair } from './usabilityHelpers';
 import { fsUrl } from './fsUrl';
@@ -13,9 +13,15 @@ async function unlock(page: Page) {
   await page.getByRole('button', { name: 'Unlock account', exact: true }).click();
   await page.getByRole('button', { name: 'Contacts', exact: true }).click();
 }
-async function archive(page: Page, name: string, accept = true, verb: 'Archive' | 'Remove' = 'Archive') {
+/** Archive and Remove live in each Contacts row's ⋯ menu. */
+async function openRowMenu(row: Locator) {
+  const more = row.getByRole('button', { name: /^More actions for / });
+  if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+}
+async function archive(page: Page, name: string, accept = true) {
+  await openRowMenu(page.locator('.contact-row').filter({ hasText: name }).last());
   page.once('dialog', dialog => accept ? dialog.accept() : dialog.dismiss());
-  await page.getByRole('button', { name: `${verb} conversation ${name}`, exact: true }).last().click();
+  await page.getByRole('menuitem', { name: `Archive conversation ${name}`, exact: true }).click();
 }
 async function protectedDigests(page: Page) {
   return page.evaluate(async ({ storageModule, persistenceModule, passphrase }) => {
@@ -38,12 +44,12 @@ test('local archive is confirmed, survives unlock, preserves verified identity/h
     await alice.locator('#msg-input').fill('History stays encrypted and saved'); await alice.locator('#send-btn').click();
     await expect(bob.locator('#messages-area')).toContainText('History stays encrypted and saved');
     await alice.getByRole('button', { name: 'Contacts', exact: true }).click();
-    await expect(alice.locator('.workspace-contact').filter({ hasText: 'Bob' })).toContainText('Checked on this device');
+    await expect(alice.locator('.contact-row').filter({ hasText: 'Bob' })).toContainText('Checked on this device');
     const before = await protectedDigests(alice);
     await archive(alice, 'Bob', false);
-    await expect(alice.locator('.workspace-contact').filter({ hasText: 'Bob' })).toHaveCount(1);
+    await expect(alice.locator('.contact-row').filter({ hasText: 'Bob' })).toHaveCount(1);
     await archive(alice, 'Bob');
-    await expect(alice.locator('.workspace-contact').filter({ hasText: 'Bob' })).toHaveCount(0);
+    await expect(alice.locator('.contact-row').filter({ hasText: 'Bob' })).toHaveCount(0);
     await expect(alice.getByRole('region', { name: 'Conversations', exact: true }).locator('.conversation-row').filter({ hasText: 'Bob' })).toHaveCount(0);
     await unlock(alice);
     const archived = alice.locator('details[aria-label="Archived conversations"]');
@@ -51,8 +57,8 @@ test('local archive is confirmed, survives unlock, preserves verified identity/h
     await expect(archived).toContainText('Bob');
     expect(await protectedDigests(alice)).toEqual(before);
     await archived.getByRole('button', { name: 'Restore conversation Bob', exact: true }).click();
-    await expect(alice.locator('.workspace-contact').filter({ hasText: 'Bob' })).toContainText('Checked on this device');
-    await alice.locator('.workspace-contact').filter({ hasText: 'Bob' }).click();
+    await expect(alice.locator('.contact-row').filter({ hasText: 'Bob' })).toContainText('Checked on this device');
+    await alice.locator('.contact-row').filter({ hasText: 'Bob' }).getByRole('button', { name: /^Message / }).click();
     await expect(alice.locator('#messages-area')).toContainText('History stays encrypted and saved');
     await bob.locator('#msg-input').fill('Messaging after local restore'); await bob.locator('#send-btn').click();
     await expect(alice.locator('#messages-area')).toContainText('Messaging after local restore');
@@ -85,21 +91,27 @@ test('expired, deleted, unknown and invalid disposable records stay separate and
     // deleting any backend data or altering the contact's pinned identity.
     await alice.route(`**/api/chat-link/status/${deletedRoom}`, route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"state":"DELETED"}' }));
     await unlock(alice);
-    await expect(alice.locator('.workspace-contact')).toHaveCount(0);
-    const unavailable = alice.getByRole('region', { name: 'Chats that need attention' });
-    await expect(unavailable).toContainText('This chat was closed on the server.');
+    // Nobody is Checked or Not checked yet: every entry is under Needs attention.
+    await expect(alice.locator('.contacts-section--checked, .contacts-section--unchecked')).toHaveCount(0);
+    const unavailable = alice.getByRole('main', { name: 'Contacts' }).getByRole('region', { name: /^Needs attention/ });
+    // Closed on the server (Bob) and the expired invitation both say a new invitation is needed.
+    await expect(unavailable.locator('.contact-row').filter({ hasText: 'Bob' })).toContainText('Needs a new invitation');
+    await expect(unavailable.locator('.contact-row').filter({ hasText: 'Expired test invitation' })).toContainText('Needs a new invitation');
     await expect(unavailable).toContainText('Part of this chat’s saved data is missing, so it can’t open.');
     await expect(unavailable).not.toContainText('CONTACT_REGISTRY_MISSING');
-    await expect(unavailable).toContainText('The invitation expired before it was accepted.');
-    const invalid = unavailable.locator('.workspace-record').filter({ hasText: 'Invalid saved entry' });
-    await expect(invalid.getByRole('button', { name: /^(Archive conversation|Remove contact)/ })).toHaveCount(0);
+    const invalid = unavailable.locator('.contact-row').filter({ hasText: 'Invalid saved entry' });
+    await expect(invalid.getByRole('button', { name: /^More actions for / })).toHaveCount(0);
     // An entry that can't open offers Remove, which is a real removal: it does not come back and is not archived.
+    const bobRow = unavailable.locator('.contact-row').filter({ hasText: 'Bob' });
+    await openRowMenu(bobRow);
+    await expect(alice.getByRole('menuitem', { name: /^Archive conversation/ })).toHaveCount(0);
     alice.once('dialog', dialog => dialog.accept());
-    await alice.getByRole('button', { name: 'Remove contact Bob', exact: true }).last().click();
-    await expect(unavailable).not.toContainText('This chat was closed on the server.');
+    await alice.getByRole('menuitem', { name: 'Remove contact Bob', exact: true }).click();
+    await expect(bobRow).toHaveCount(0);
     await expect(alice.locator('details[aria-label="Archived conversations"]')).toHaveCount(0);
-    const unknown = unavailable.locator('.workspace-record').filter({ hasText: 'saved data is missing' }).filter({ has: alice.getByRole('button', { name: /^Remove contact/ }) });
-    alice.once('dialog', dialog => dialog.accept()); await unknown.getByRole('button', { name: /^Remove contact/ }).click();
+    const unknown = unavailable.locator('.contact-row').filter({ hasText: 'saved data is missing' });
+    await openRowMenu(unknown);
+    alice.once('dialog', dialog => dialog.accept()); await alice.getByRole('menuitem', { name: /^Remove contact/ }).click();
     await expect(unavailable).not.toContainText('00000091');
     const intact = await alice.evaluate(async ({ storageModule, persistenceModule, passphrase }) => {
       const { BrowserSecureStorage } = await import(/* @vite-ignore */ storageModule);

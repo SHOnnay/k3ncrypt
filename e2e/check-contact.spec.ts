@@ -51,8 +51,12 @@ test('new account looks empty: no contacts, own invitation only on the Invite sc
   await expect(page.getByText(/Open pending invitation/)).toHaveCount(0);
   await shoot(page, '01-new-account-chats');
   await page.getByRole('button', { name: 'Contacts', exact: true }).first().click();
-  await expect(page.locator('.workspace-page')).toContainText('No contacts yet.');
-  await expect(page.locator('.workspace-page')).toContainText('Invite someone to start.');
+  // Contacts empty state: no people, Invite as the main action, and never the own pending invitation.
+  const contacts = page.getByRole('main', { name: 'Contacts' });
+  await expect(contacts.getByRole('heading', { name: 'Your people will show up here' })).toBeVisible();
+  await expect(contacts.locator('.contacts-cta')).toHaveText('Invite someone');
+  await expect(contacts.locator('.contact-row')).toHaveCount(0);
+  await expect(contacts).not.toContainText('Your invitation');
   await shoot(page, '02-new-account-contacts');
   await page.locator('.new-conversation').click();
   await expect(page.getByRole('heading', { name: 'Invite someone' })).toBeVisible();

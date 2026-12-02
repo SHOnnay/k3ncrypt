@@ -99,17 +99,19 @@ test('independent accounts connect, exchange claimed names, explicitly verify, a
   await mark.click(); await bob.getByRole('button', { name: 'Back to chat' }).click();
   await expect(bob.locator('.chat-header')).toContainText('Checked on this device');
   await alice.getByRole('button', { name: 'Close settings' }).click();
-  await alice.getByRole('button', { name: 'Open settings' }).click(); await alice.getByRole('button', { name: 'Profile' }).click();
+  await alice.getByRole('button', { name: 'Open settings' }).click(); await alice.locator('.settings-row').filter({ hasText: 'Profile' }).click();
   await alice.locator('#local-profile-name').fill('Alice Updated'); await alice.getByRole('button', { name: 'Save display name' }).click();
   await expect(bob.locator('.chat-header')).toContainText('Alice Updated');
   await expect(bob.locator('.chat-header')).toContainText('Checked on this device');
   await alice.getByRole('button', { name: 'Close settings' }).click();
   await bob.getByRole('button', { name: 'Contacts', exact: true }).click();
   bob.once('dialog', async (dialog) => { await dialog.accept('My sister'); });
-  await bob.locator('.workspace-contact__edit').first().click();
+  // Edit name lives in each row's ⋯ menu.
+  await bob.locator('.contact-row').first().getByRole('button', { name: /^More actions for / }).click();
+  await bob.getByRole('menuitem', { name: 'Edit name' }).click();
   await bob.getByRole('button', { name: 'Chats', exact: true }).click();
   await expect(bob.locator('.chat-header')).toContainText('My sister');
-  await alice.getByRole('button', { name: 'Open settings' }).click(); await alice.getByRole('button', { name: 'Profile' }).click();
+  await alice.getByRole('button', { name: 'Open settings' }).click(); await alice.locator('.settings-row').filter({ hasText: 'Profile' }).click();
   await alice.locator('#local-profile-name').fill('Alice Again'); await alice.getByRole('button', { name: 'Save display name' }).click();
   await expect(bob.locator('.chat-header')).toContainText('My sister');
   // Reopen checks that trust and the existing local account survive unlocking.
