@@ -9,6 +9,7 @@ import { useChat } from './context/ChatContext';
 import { SetupOverlay, type SetupEntry } from './components/SetupOverlay/SetupOverlay';
 import { sharedSearchIndex } from './product/messageSearch';
 import { clearMessageFocus } from './product/messageFocus';
+import { PendingCheck } from './product/pendingCheck';
 import { ChatContainer } from './components/ChatContainer/ChatContainer';
 import { Sidebar } from './components/AppShell/Sidebar';
 import { SettingsPanel } from './components/Settings/SettingsPanel';
@@ -55,20 +56,17 @@ const AppContent: React.FC = () => {
     setError(safeFailureCopy('conversation-open', code));
   };
   // Contacts → "Check again" on a changed security number: the check panel works on the open chat's identity.
-  const pendingCheck = React.useRef<{ roomId: string; until: number }>();
+  const pendingCheck = React.useRef(new PendingCheck()).current;
   const checkContact = (roomId: string) => {
     if (roomId === channelHash) { openVerification(); return; }
-    pendingCheck.current = { roomId, until: Date.now() + 15_000 };
     setActiveSection('chats');
     beginConversationOpen(roomId);
+    pendingCheck.request(roomId);
   };
-  useEffect(() => {
-    const pending = pendingCheck.current;
-    if (!pending || pending.roomId !== channelHash) return;
-    pendingCheck.current = undefined;
-    if (Date.now() < pending.until) openVerification();
-  }, [channelHash]);
+  useEffect(() => { if (pendingCheck.landed(channelHash)) openVerification(); }, [channelHash]);
+  useEffect(() => { if (accountState !== 'ready') pendingCheck.clear(); }, [accountState]);
   const beginConversationOpen = (roomId: string) => {
+    pendingCheck.opening(roomId);
     setPhoneChatOpen(true);
     setError('');
     setErrorDiagnostic(undefined);

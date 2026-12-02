@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { mapLimit, useChatSearch } from './useChatSearch';
+import { mapLimit, staleRooms, useChatSearch } from './useChatSearch';
 import { sharedSearchIndex } from '../../product/messageSearch';
 
 const mockUseChat = jest.fn();
@@ -37,5 +37,18 @@ describe('history reads', () => {
     const out = await mapLimit([1, 2, 3, 4, 5, 6, 7], 3, async (value) => { running += 1; peak = Math.max(peak, running); await new Promise((resolve) => setTimeout(resolve, 2)); running -= 1; return value * 2; });
     expect(out).toEqual([2, 4, 6, 8, 10, 12, 14]);
     expect(peak).toBe(3);
+  });
+});
+
+describe('which chats to read again', () => {
+  const base = { openHasMessages: true, activity: () => 5, asOf: () => 5 as number | undefined };
+  it('reads the open chat after a new session emptied the index, even though it has live messages', () => {
+    expect(staleRooms(['open', 'other'], { ...base, openRoom: 'open', indexed: () => false })).toEqual(['open', 'other']);
+  });
+  it('skips the open chat once its live messages are indexed, and up-to-date chats', () => {
+    expect(staleRooms(['open', 'other'], { ...base, openRoom: 'open', indexed: () => true })).toEqual([]);
+  });
+  it('reads a chat again when its activity is newer than what was indexed', () => {
+    expect(staleRooms(['other'], { ...base, indexed: () => true, activity: () => 9 })).toEqual(['other']);
   });
 });
