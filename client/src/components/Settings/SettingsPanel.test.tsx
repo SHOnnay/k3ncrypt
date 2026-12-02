@@ -8,6 +8,7 @@ jest.mock('./SettingsPanel.css', () => ({}));
 jest.mock('../common/Avatar.css', () => ({}));
 jest.mock('../common/StatusPill.css', () => ({}));
 jest.mock('../common/ThemeSwitcher.css', () => ({}));
+jest.mock('../ChatList/ChatListScreen.css', () => ({}));
 const state = { channelHash: 'room', profileDisplayName: 'Alice', protocolMode: 'modern', ownFingerprint: 'local-identity', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'denied' }, privacyPreferences: { notificationsEnabled: true, notificationMode: 'generic', blurSensitiveContent: false, mutedConversations: [] } };
 const render = (initialView: 'privacy' | 'devices' | 'network' | 'verification' | 'advanced') => renderToStaticMarkup(createElement(SettingsPanel, { isOpen: true, initialView, onClose: () => undefined }));
 beforeEach(() => mockChat.mockReturnValue(state));
@@ -116,4 +117,15 @@ it('shows the current conversation security details under Advanced', () => {
   const markup = render('advanced');
   expect(markup).toContain('This conversation'); expect(markup).toContain('Message path'); expect(markup).toContain('Relay');
   expect(markup).toContain('Relay acknowledgements are not signed peer receipts');
+});
+it('per-chat mute opens the same timed choices and says how long the chat stays muted', () => {
+  const view = 'notifications' as unknown as 'privacy';
+  mockChat.mockReturnValue({ ...state, setChatMuted: async () => undefined, muteTimes: {} });
+  const off = render(view);
+  expect(off).toMatch(/<button type="button" class="settings-row" aria-haspopup="dialog"[^>]*>.*Mute this conversation/);
+  expect(off).not.toContain('Muted');
+  mockChat.mockReturnValue({ ...state, setChatMuted: async () => undefined, muteTimes: { room: null }, mutedChats: ['room'] });
+  expect(render(view)).toContain('Muted. No sound or system notification');
+  mockChat.mockReturnValue({ ...state, setChatMuted: async () => undefined, muteTimes: { room: Date.now() - 1 }, mutedChats: [] });
+  expect(render(view)).not.toContain('Muted');
 });

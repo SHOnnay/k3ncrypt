@@ -1,40 +1,57 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { MUTE_CHOICES, type MuteChoice } from '../../product/mutedChats';
 import './ChatListScreen.css';
 
-interface MuteDialogProps { name: string; muted: boolean; onCancel: () => void; onConfirm: () => void; returnFocusTo?: HTMLElement | null }
+interface MuteDialogProps {
+  name: string;
+  /** Set while the chat is muted: "Muted" or "Muted until …". */
+  mutedStatus?: string;
+  onCancel: () => void;
+  onChoose: (choice: MuteChoice) => void;
+  returnFocusTo?: HTMLElement | null;
+}
 
 /**
- * Mute dialog. The web client keeps one mute setting per chat (sound off, badge still counts), so the dialog
- * offers that setting only; timed mutes (8 hours, 1 week) need a stored expiry the client does not have.
- * Tapping outside or pressing Escape closes it.
+ * Mute dialog, like Android: 8 hours, 1 week or Always, and Unmute while muted. Mute turns off sound and
+ * notifications for the chat; the unread badge still counts. Tapping outside or pressing Escape closes it.
  */
-export const MuteDialog: React.FC<MuteDialogProps> = ({ name, muted, onCancel, onConfirm, returnFocusTo }) => {
+export const MuteDialog: React.FC<MuteDialogProps> = ({ name, mutedStatus, onCancel, onChoose, returnFocusTo }) => {
+  const [choice, setChoice] = useState<Exclude<MuteChoice, 'off'>>('8h');
   const okRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const cancel = useRef(onCancel); cancel.current = onCancel;
   useEffect(() => {
     okRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { cancel.current(); return; }
+      // Captured first and kept here, so a panel underneath (Settings) neither closes nor moves focus.
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel.current(); return; }
       if (event.key !== 'Tab') return;
-      // Focus trap: Tab and Shift+Tab stay between the dialog's buttons.
-      const buttons = Array.from(boxRef.current?.querySelectorAll<HTMLElement>('button') ?? []);
-      if (buttons.length === 0) return;
-      const first = buttons[0]; const last = buttons[buttons.length - 1];
+      event.stopPropagation();
+      // Focus trap: Tab and Shift+Tab stay inside the dialog (the chosen option, then the buttons).
+      const stops = Array.from(boxRef.current?.querySelectorAll<HTMLElement>('input:checked, button') ?? []);
+      if (stops.length === 0) return;
+      const first = stops[0]; const last = stops[stops.length - 1];
       if (!boxRef.current?.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
       else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); returnFocusTo?.focus?.(); };
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('keydown', onKey, true); returnFocusTo?.focus?.(); };
   }, [returnFocusTo]);
   return <div className="u2-dialog-scrim" onClick={onCancel}>
-    <div className="u2-dialog" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="u2-mute-title" onClick={(event) => event.stopPropagation()}>
-      <h2 id="u2-mute-title">{muted ? `Unmute ${name}?` : `Mute ${name}?`}</h2>
-      <p>{muted ? 'Sound turns back on for this chat.' : 'No sound for this chat until you unmute it. The unread badge still counts.'}</p>
+    <div className="u2-dialog" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="u2-mute-title" aria-describedby="u2-mute-help" onClick={(event) => event.stopPropagation()}>
+      <h2 id="u2-mute-title">{`Mute ${name}?`}</h2>
+      <p id="u2-mute-help">{mutedStatus ? `${mutedStatus}. Choose a new length, or unmute.` : 'No sound or notification for this chat. The unread badge still counts.'}</p>
+      <div className="u2-mute-choices" role="radiogroup" aria-label="Mute for">
+        {MUTE_CHOICES.map((item) => <label key={item.choice} className="u2-mute-choice">
+          <input type="radio" name="u2-mute-length" value={item.choice} checked={choice === item.choice} onChange={() => setChoice(item.choice)} />
+          <span>{item.label}</span>
+        </label>)}
+      </div>
       <div className="u2-dialog__actions">
+        {mutedStatus && <button type="button" className="u2-dialog__lead" onClick={() => onChoose('off')}>Unmute</button>}
         <button type="button" onClick={onCancel}>Cancel</button>
-        <button type="button" ref={okRef} onClick={onConfirm}>OK</button>
+        <button type="button" ref={okRef} onClick={() => onChoose(choice)}>OK</button>
       </div>
     </div>
   </div>;

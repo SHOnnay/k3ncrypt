@@ -5,6 +5,7 @@ import { conversationDiagnostic } from '../../product/conversationEligibility';
 const mockUseChat = jest.fn();
 jest.mock('../../context/ChatContext', () => ({ useChat: () => mockUseChat() }));
 jest.mock('./AppShell.css', () => ({}));
+jest.mock('../ChatList/ChatListScreen.css', () => ({}));
 jest.mock('../common/Avatar.css', () => ({}));
 const descriptor = { version: 1 as const, roomId: '11111111-1111-4111-8111-111111111111', controlCapability: 'a'.repeat(43),
   remoteAddress: 'synthetic-peer', remoteIdentityCommitment: 'K3 ' + 'A'.repeat(43), label: 'Saved friend', updatedAt: 1,
@@ -119,4 +120,23 @@ it('offers Lock now while unlocked only', () => {
   expect(renderToStaticMarkup(React.createElement(Sidebar, props))).toContain('aria-label="Lock now"');
   mockUseChat.mockReturnValue({ conversations: [], messages: [], accountState: 'locked', profileDisplayName: 'Synthetic owner', lockNow: async () => undefined });
   expect(renderToStaticMarkup(React.createElement(Sidebar, props))).not.toContain('Lock now');
+});
+// Gap 1: every saved chat shows its last event, newest first.
+it('shows each saved chat its last event, time and relay tick, ordered by last activity', () => {
+  const second = { ...descriptor, roomId: '22222222-2222-4222-8222-222222222222', label: 'Other friend', updatedAt: 2 };
+  const third = { ...descriptor, roomId: '33333333-3333-4333-8333-333333333333', label: 'Quiet friend', updatedAt: 0 };
+  const at = Date.UTC(2026, 11, 2, 9, 4);
+  const html = renderN1({ conversations: [descriptor, second, third], chatList: {
+    [descriptor.roomId]: { kind: 'text', preview: 'Older line', at, outgoing: false },
+    [second.roomId]: { kind: 'text', preview: 'Newest line', at: at + 60_000, outgoing: true, delivery: 'sent' },
+  } });
+  expect(html.indexOf('Other friend')).toBeLessThan(html.indexOf('Saved friend'));
+  expect(html.indexOf('Saved friend')).toBeLessThan(html.indexOf('Quiet friend'));
+  expect(html).toContain('Older line'); expect(html).toContain('Newest line'); expect(html).toContain('>Sent<');
+  expect(html).toContain(`dateTime="${new Date(at).toISOString()}"`);
+  expect(html.match(/Saved on this device/g)).toHaveLength(1);
+});
+it('opens the timed mute choices from the mute button instead of toggling', () => {
+  const html = renderN1({ mutedChats: [descriptor.roomId], muteTimes: { [descriptor.roomId]: null }, setChatMuted: async () => undefined });
+  expect(html).toContain('aria-haspopup="dialog"'); expect(html).toContain('title="Muted"');
 });

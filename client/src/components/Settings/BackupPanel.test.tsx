@@ -9,6 +9,7 @@ jest.mock('./SettingsPanel.css', () => ({}));
 jest.mock('../common/Avatar.css', () => ({}));
 jest.mock('../common/StatusPill.css', () => ({}));
 jest.mock('../common/ThemeSwitcher.css', () => ({}));
+jest.mock('../ChatList/ChatListScreen.css', () => ({}));
 const state = { channelHash: '', profileDisplayName: 'Alice', protocolMode: 'modern', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'unknown' }, privacyPreferences: { notificationsEnabled: false, notificationPreviews: false, blurSensitiveContent: false, mutedConversations: [] } };
 const backup = { hasKey: async () => false, lastBackupAt: async () => undefined, newKey: async () => { throw new Error('unused'); }, commit: async () => undefined, build: async () => { throw new Error('unused'); }, confirmSaved: async () => false };
 

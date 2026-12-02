@@ -106,8 +106,13 @@ export interface ChatContextType {
 
   /** N1: unread messages per chat (this session), chats muted on this device (encrypted), and the one-time notification offer. */
   unreadCounts?: Readonly<Record<string, number>>;
+  /** Chats muted right now (a timed mute that has ended is not listed). */
   mutedChats?: readonly string[];
-  setChatMuted?: (roomId: string, muted: boolean) => Promise<void>;
+  /** Mute end time per chat: a number is when it ends, `null` is Always. Encrypted vault, in memory while unlocked. */
+  muteTimes?: import('../product/mutedChats').MuteTimes;
+  setChatMuted?: (roomId: string, choice: import('../product/mutedChats').MuteChoice) => Promise<void>;
+  /** Gap 1: each chat's last event for the list (encrypted vault, in memory while unlocked). */
+  chatList?: import('../product/chatListSnapshot').ChatListSnapshot;
   notificationOffer?: boolean;
   answerNotificationOffer?: (accept: boolean) => Promise<void>;
 

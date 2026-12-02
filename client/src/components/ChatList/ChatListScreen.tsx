@@ -5,7 +5,10 @@ import { U2Icon } from '../common/U2Icon';
 import { contactDisplayName } from '../../content/copy';
 import { badgeLabel } from '../../product/alerts';
 import { classifySidebarConversations } from '../../product/conversationEligibility';
-import { clockRowTime, conversationRowPreview, relativeRowTime } from '../../product/chatListRows';
+import { clockRowTime, conversationRowPreview, relativeRowTime, rowEntry } from '../../product/chatListRows';
+import { orderByActivity } from '../../product/chatListSnapshot';
+import { RowDelivery } from './RowDelivery';
+import { muteStatusLabel } from '../../product/mutedChats';
 import { useTheme } from '../../theme/ThemeContext';
 import { MuteDialog } from './MuteDialog';
 import './ChatListScreen.css';
@@ -41,7 +44,7 @@ export const Highlight: React.FC<{ text: string; query: string }> = ({ text, que
 export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversation, onNewConversation, onOpenSettings }) => {
   const { theme } = useTheme();
   const bugged = theme === 'bugged';
-  const { channelHash, messages, conversations, savedConversations = conversations, sessionHealth, protocolMode, unavailableConversations = [], pendingConversation, conversationOpenError, unreadCounts = {}, mutedChats = [], setChatMuted } = useChat();
+  const { channelHash, messages, conversations, savedConversations = conversations, sessionHealth, protocolMode, unavailableConversations = [], pendingConversation, conversationOpenError, unreadCounts = {}, mutedChats = [], muteTimes = {}, setChatMuted, chatList = {} } = useChat();
   const [filter, setFilter] = useState<Filter>('all');
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
@@ -68,12 +71,14 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
   }, [menuOpen]);
   const groups = useMemo(() => classifySidebarConversations(savedConversations, unavailableConversations), [savedConversations, unavailableConversations]);
   const latest = messages.at(-1);
+  // Most recent activity first (saved last events, or the open chat's newest message).
+  const ordered = orderByActivity(groups.chats, Object.fromEntries(groups.chats.flatMap((item) => { const entry = rowEntry(item.roomId, { channelHash, latest, chatList }); return entry ? [[item.roomId, entry]] : []; })));
   const now = new Date();
   const nameOf = (conversation: typeof conversations[number]) => contactDisplayName(conversation.label, conversation.roomId, conversation.remoteDisplayName, conversation.localNickname);
   const unreadTotal = Object.values(unreadCounts).reduce((sum, value) => sum + value, 0);
   const mutedSet = new Set(mutedChats);
   const needle = query.trim().toLocaleLowerCase();
-  const rows = groups.chats.filter((conversation) => {
+  const rows = ordered.filter((conversation) => {
     const unread = unreadCounts[conversation.roomId] ?? 0;
     if (!searching && filter === 'unread' && unread === 0) return false;
     if (!searching && filter === 'muted' && !mutedSet.has(conversation.roomId)) return false;
@@ -115,19 +120,20 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
         {rows.map((conversation) => {
           const unread = unreadCounts[conversation.roomId] ?? 0;
           const muted = mutedSet.has(conversation.roomId);
-          const open = channelHash === conversation.roomId;
           const name = nameOf(conversation);
-          const preview = conversationRowPreview(conversation, { channelHash, latest, protocolMode, sessionHealth, pendingConversation, conversationOpenError, unavailable: unavailableConversations });
+          const preview = conversationRowPreview(conversation, { channelHash, latest, protocolMode, sessionHealth, pendingConversation, conversationOpenError, unavailable: unavailableConversations, chatList });
+          const entry = rowEntry(conversation.roomId, { channelHash, latest, chatList });
+          const showsEvent = !!entry?.preview && preview === entry.preview;
           return <li key={conversation.roomId}>
             <button type="button" className={`u2-row ${unread > 0 ? 'u2-row--unread' : ''}`} onClick={() => onOpenConversation(conversation.roomId)} onContextMenu={(event) => { if (setChatMuted) { event.preventDefault(); muteOpener.current = event.currentTarget; setMuteTarget(conversation.roomId); } }}>
               <Avatar label={name} size="medium" />
               <span className="u2-row__copy">
                 <span className="u2-row__top">
                   <span className="u2-row__name"><Highlight text={name} query={searching ? query : ''} />{muted && <U2Icon name="notifications" size={13} title="Muted" className="u2-row__muted" />}</span>
-                  <time className="u2-row__time">{open ? time(latest?.timestamp) : ''}</time>
+                  <time className="u2-row__time" dateTime={entry ? new Date(entry.at).toISOString() : undefined}>{entry ? time(new Date(entry.at)) : ''}</time>
                 </span>
                 <span className="u2-row__bottom">
-                  <span className="u2-row__preview">{preview}</span>
+                  <span className="u2-row__preview">{showsEvent && <RowDelivery entry={entry} />}{preview}</span>
                   {unread > 0 && <span className={`u2-badge ${muted ? 'u2-badge--muted' : ''}`}><span aria-hidden="true">{badgeLabel(unread)}</span><span className="u2-sr">{unread} unread</span></span>}
                 </span>
               </span>
@@ -144,7 +150,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
       {muteTarget && setChatMuted && (() => {
         const target = groups.chats.find((item) => item.roomId === muteTarget);
         if (!target) return null;
-        return <MuteDialog name={nameOf(target)} muted={mutedSet.has(muteTarget)} returnFocusTo={muteOpener.current} onCancel={() => setMuteTarget(undefined)} onConfirm={() => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, !mutedSet.has(roomId)).catch(() => undefined); }} />;
+        return <MuteDialog name={nameOf(target)} mutedStatus={muteStatusLabel(muteTimes[muteTarget], now.getTime()) ?? (mutedSet.has(muteTarget) ? 'Muted' : undefined)} returnFocusTo={muteOpener.current} onCancel={() => setMuteTarget(undefined)} onChoose={(choice) => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, choice).catch(() => undefined); }} />;
       })()}
     </main>
   );

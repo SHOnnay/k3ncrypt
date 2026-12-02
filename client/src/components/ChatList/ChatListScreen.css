@@ -54,5 +54,12 @@
 .u2-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; }
 .u2-dialog__actions button { min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--radius-md); color: var(--brand); background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
 .u2-dialog__actions button:hover { background: var(--brand-soft); }
+.u2-dialog__actions .u2-dialog__lead { margin-right: auto; }
+.u2-mute-choices { display: grid; gap: 2px; margin: -4px 0 12px; }
+.u2-mute-choice { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 4px; border-radius: var(--radius-md); font-size: .9375rem; cursor: pointer; }
+.u2-mute-choice:hover { background: var(--surface-tint); }
+.u2-mute-choice input { width: 18px; height: 18px; margin: 0; accent-color: var(--brand); }
+.u2-row__tick { flex: none; display: inline-flex; margin-right: 4px; color: var(--muted); vertical-align: -2px; }
+.u2-row__failed { color: var(--danger); font-weight: 600; }
 @media (min-width: 621px) { .u2-chats { padding-bottom: 0; } .u2-fab { position: absolute; bottom: 18px; } }
 :root[data-theme='slate'] .u2-brand-tile img { filter: brightness(0) opacity(.92); }
