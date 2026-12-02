@@ -44,11 +44,11 @@ export async function openHarness(page: Page, theme: Theme, state: Partial<U2Sta
     let snapshot: any = reviveDates({ ...state });
     snapshot.plaintextSession = { isCurrent: () => true };
     w.__u2 = { state: () => snapshot, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
-      update: (next: any) => { snapshot = { ...snapshot, ...reviveDates({ ...next }) }; listeners.forEach(fn => fn()); }, calls: [] as string[] };
+      update: (next: any) => { snapshot = { ...snapshot, ...reviveDates({ ...next }) }; listeners.forEach(fn => fn()); }, calls: [] as string[], args: [] as unknown[] };
   }, { theme, state: { ...baseState(), ...state } });
   await page.route('**/src/context/ChatContext.tsx*', route => route.fulfill({ contentType: 'text/javascript', body: `
     const verbs = /^(set|start|open|answer|refresh|send|retry|delete|accept|decline|end|toggle|create|join|initialize|lock|unlock|cancel|clear|mark|archive|restore|remove|write|save|update|approve|reject|revoke|enroll|check|verify|unverify|report|reset|record|request|confirm|prepare|restore|dismiss)([A-Z]|$)/;
-    export const useChat = () => new Proxy({}, { get: (_t, key) => { const s = window.__u2.state(); if (key in s) return s[key]; if (typeof key === 'string' && verbs.test(key)) return async (...args) => { window.__u2.calls.push(key); }; return undefined; }, has: () => true });
+    export const useChat = () => new Proxy({}, { get: (_t, key) => { const s = window.__u2.state(); if (key in s) return s[key]; if (typeof key === 'string' && verbs.test(key)) return async (...args) => { window.__u2.calls.push(key); window.__u2.args.push([key, args]); }; return undefined; }, has: () => true });
     export const ChatProvider = ({children}) => children;
   `}));
   await page.route('**/src/context/FileContext.tsx*', route => route.fulfill({ contentType: 'text/javascript', body: `

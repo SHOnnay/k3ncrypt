@@ -20,7 +20,7 @@ import { useConnectionHelperOffer } from '../../calls/useConnectionHelperOffer';
 import './CallOverlay.css';
 
 export const CallOverlay: React.FC = () => {
-  const { callActive, callStatus, isIncomingCall, callLifecycleState, callMediaMode, localCallStream, remoteCallStream, microphoneMuted, cameraEnabled, callError, endCall, acceptCall, rejectCall, cancelCall, setMicrophoneMuted, setCameraEnabled, privacyPreferences, conversations, channelHash, activeCallRoomId, contactIdentity } = useChat();
+  const { callActive, callStatus, isIncomingCall, callLifecycleState, callMediaMode, localCallStream, remoteCallStream, microphoneMuted, cameraEnabled, callError, endCall, acceptCall, rejectCall, cancelCall, setMicrophoneMuted, setCameraEnabled, privacyPreferences, conversations, channelHash, activeCallRoomId, contactIdentity, savedContactVerification = {} } = useChat();
   const { duration, formatDuration, startTimer, stopTimer } = useCallTimer();
   const helper = useConnectionHelperOffer();
   const remoteAudio = useRef<HTMLAudioElement>(null);
@@ -93,7 +93,11 @@ export const CallOverlay: React.FC = () => {
   const callConversation = conversations.find((conversation) => conversation.roomId === (activeCallRoomId ?? channelHash));
   const callContact = contactDisplayName(callConversation?.label, activeCallRoomId ?? channelHash, callConversation?.remoteDisplayName, callConversation?.localNickname);
   // Shown only when the existing trust state says the contact is checked and unchanged.
-  const contactChecked = contactIdentity?.verification === 'verified' && contactIdentity.changeStatus === 'unchanged';
+  // The call may be for another room than the open chat, so use that room's own saved state.
+  const callRoomId = activeCallRoomId ?? channelHash;
+  const contactChecked = callRoomId === channelHash
+    ? contactIdentity?.verification === 'verified' && contactIdentity.changeStatus === 'unchanged'
+    : savedContactVerification[callRoomId] === 'verified';
   const mediaControlsReady = ['connecting', 'connected'].includes(callLifecycleState);
 
   return (

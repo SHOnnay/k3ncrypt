@@ -92,6 +92,7 @@ const AppContent: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
 
+  const listShown = isPhone && activeSection === 'chats' && !phoneChatOpen && !showSetup && accountState === 'ready';
   return (
     <div className={`app-shell ${privacyPreferences.blurSensitiveContent && backgrounded ? 'app-shell--privacy-blur' : ''} ${isPhone && activeSection === 'chats' && phoneChatOpen && !showSetup ? 'app-shell--in-chat' : ''}`}>
       <Sidebar
@@ -114,11 +115,13 @@ const AppContent: React.FC = () => {
           window.history.replaceState(null, '', window.location.pathname);
           setShowSetup(false);
         }} isHidden={!showSetup} />
-        {isPhone && activeSection === 'chats' && !phoneChatOpen && !showSetup && accountState === 'ready' ? <ChatListScreen
-          onOpenConversation={(roomId) => beginConversationOpen(roomId)}
-          onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }}
-          onOpenSettings={() => setShowSettings(true)} /> : activeSection === 'chats' ? <MediaProvider workflow={mediaWorkflow}><FileProvider>
-          <ChatContainer isHidden={showSetup} onBack={isPhone ? () => setPhoneChatOpen(false) : undefined} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onVerifyContact={openVerification} />
+        {activeSection === 'chats' ? <MediaProvider workflow={mediaWorkflow}><FileProvider>
+          {/* The chat stays mounted (hidden) behind the phone list, so transfers, drafts and recordings are not dropped by Back. */}
+          {listShown && <ChatListScreen
+            onOpenConversation={(roomId) => beginConversationOpen(roomId)}
+            onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }}
+            onOpenSettings={() => setShowSettings(true)} />}
+          <ChatContainer isHidden={showSetup || listShown} onBack={isPhone ? () => setPhoneChatOpen(false) : undefined} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onVerifyContact={openVerification} />
         </FileProvider></MediaProvider> : !showSetup && <WorkspaceSection section={activeSection} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onOpenConversation={(roomId) => {
           setActiveSection('chats');
           beginConversationOpen(roomId);

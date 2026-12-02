@@ -39,7 +39,9 @@ const write = (key: string, value: string): void => {
 };
 const pick = <T extends string>(value: string | null, allowed: readonly T[], fallback: T): T => (allowed as readonly string[]).includes(value ?? '') ? value as T : fallback;
 
-const readThemePreference = (): ThemePreference => pick(read(THEME_PREFERENCE_KEY), ['paper', 'slate', 'bugged', 'system'] as const, 'paper');
+/** Owner-direction default, not yet confirmed: flip this one constant to change what a first run uses. */
+export const DEFAULT_THEME_PREFERENCE: ThemePreference = 'system';
+const readThemePreference = (): ThemePreference => pick(read(THEME_PREFERENCE_KEY), ['paper', 'slate', 'bugged', 'system'] as const, DEFAULT_THEME_PREFERENCE);
 const prefersDark = (): boolean => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
 const THEME_COLOR: Record<ThemeName, string> = { paper: '#eee9df', slate: '#171b21', bugged: '#0a1220' };
 

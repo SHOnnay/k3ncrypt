@@ -28,3 +28,11 @@ test('call screen: muted state is pressed, the lock note appears only for a chec
   await openHarness(page, 'bugged', callState());
   await expect(page.locator('.call-kicker')).toHaveText('Private audio call, checked contact');
 });
+
+// The check status in a call belongs to the call's own room, not to whichever chat is open.
+test('call for another room: no "checked contact" from the open chat identity', async ({ page }) => {
+  await openHarness(page, 'bugged', callState({ activeCallRoomId: ROOMS.dad, savedContactVerification: { [ROOMS.mira]: 'verified', [ROOMS.dad]: 'unverified' } }));
+  await expect(page.locator('.call-kicker')).toHaveText('Private audio call');
+  await openHarness(page, 'bugged', callState({ activeCallRoomId: ROOMS.dad, savedContactVerification: { [ROOMS.mira]: 'unverified', [ROOMS.dad]: 'verified' } }));
+  await expect(page.locator('.call-kicker')).toHaveText('Private audio call, checked contact');
+});
