@@ -59,7 +59,7 @@ const viewTitles: Record<SettingsView, string> = {
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialView = 'settings', onClose }) => {
   const [view, setView] = useState<SettingsView>(initialView);
-  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false, backupVault } = useChat();
+  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false, backup } = useChat();
   const [verificationError, setVerificationError] = useState('');
   const [verificationDiagnostic, setVerificationDiagnostic] = useState<SafeDiagnosticCode>();
   useEffect(() => { if (isOpen) setView(initialView); }, [initialView, isOpen]);
@@ -285,7 +285,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
             </section>
           )}
 
-          {view === 'backup' && <BackupPanel vault={backupVault} />}
+          {view === 'backup' && <BackupPanel backup={backup} />}
 
           {view === 'verification' && <section className="settings-detail verification-view">
             {protocolMode === 'modern' && accountState === 'ready' && ownFingerprint ? <VerificationPanel

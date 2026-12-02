@@ -1,18 +1,21 @@
+import { readFileSync, readdirSync, statSync } from 'fs';
+import { join, resolve } from 'path';
 import { BrowserSecureStorage } from '../../../service/src/storage/secureVault';
 import { MemoryVaultPersistence } from '../../../service/src/storage/persistence';
 import { openBackupArchive, parseRecoveryWords } from '../../../service/src/backup/backupV1Open';
 import {
-  BACKUP_KEY_TYPE, WEB_HISTORY_TYPES, WEB_IDENTITY_KIT_TYPES, WEB_PICKLE_KEY_NAMESPACE, backupKindOf, commitRecoveryKey, confirmationMatches,
-  exportBackup, hasRecoveryKey, lastBackupAt, newRecoveryKey, pickConfirmationPositions, type BackupFile, type BackupVault,
+  BACKUP_KEY_TYPE, RecoveryKeyNotSavedError, WEB_HISTORY_TYPES, WEB_IDENTITY_KIT_TYPES, WEB_PICKLE_KEY_NAMESPACE, backupKindOf, buildBackup, checkVaultPassphrase,
+  commitRecoveryKey, confirmSavedBackup, confirmationMatches, createWebBackup, hasRecoveryKey, lastBackupAt, newRecoveryKey, pickConfirmationPositions, type BackupVault,
 } from './backupExport';
 
 const bytes = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer;
 const text = (value: Uint8Array): string => new TextDecoder().decode(value);
 const NOW = new Date(2026, 11, 2, 9, 5).getTime();
+const PASSPHRASE = 'correct horse battery staple';
 
-const seededVault = async (): Promise<BrowserSecureStorage> => {
-  const vault = new BrowserSecureStorage(new MemoryVaultPersistence());
-  await vault.initializeWithPassphrase('correct horse battery staple');
+const seededVault = async (persistence = new MemoryVaultPersistence()): Promise<BrowserSecureStorage> => {
+  const vault = new BrowserSecureStorage(persistence);
+  await vault.initializeWithPassphrase(PASSPHRASE);
   await vault.write('vodozemac-account', 'local', bytes('encrypted-account-pickle'));
   await vault.write('product-session', 'conversations', bytes('[{"roomId":"r1"}]'));
   await vault.write('contact-identity', 'remote-address-1', bytes('{"identityId":"K3 TEST","verification":"verified"}'));
@@ -28,18 +31,21 @@ const seededVault = async (): Promise<BrowserSecureStorage> => {
 };
 
 const confirmTyped = (words: readonly string[], askAt: readonly number[]): string[] => askAt.map((position) => ` ${words[position].toUpperCase()} `);
+const withKey = async (vault: BackupVault): Promise<string> => {
+  const pending = await newRecoveryKey();
+  const words = pending.words.join(' ');
+  await commitRecoveryKey(vault, pending, confirmTyped(pending.words, pending.askAt));
+  return words;
+};
 
-describe('web backup export', () => {
+describe('web backup recovery key', () => {
   it('keeps a new key only after 3 words are typed back, and never stores the words', async () => {
     const vault = await seededVault();
     expect(await hasRecoveryKey(vault)).toBe(false);
-    const wrong = await newRecoveryKey();
-    expect(wrong.askAt).toHaveLength(3);
-    await expect(commitRecoveryKey(vault, wrong, ['nope', 'nope', 'nope'])).rejects.toThrow('do not match');
-    expect(wrong.archiveKey.every((byte) => byte === 0)).toBe(true);
-    expect(await hasRecoveryKey(vault)).toBe(false);
-
     const pending = await newRecoveryKey();
+    expect(pending.askAt).toHaveLength(3);
+    await expect(commitRecoveryKey(vault, pending, ['nope', 'nope', 'nope'])).rejects.toThrow('do not match');
+    expect(await hasRecoveryKey(vault)).toBe(false);
     const typed = confirmTyped(pending.words, pending.askAt);
     expect(confirmationMatches(pending, typed)).toBe(true);
     await commitRecoveryKey(vault, pending, typed);
@@ -48,24 +54,61 @@ describe('web backup export', () => {
     expect((await vault.listRecordIds(BACKUP_KEY_TYPE, 10)).recordIds).toEqual(['archive-key']);
   });
 
-  it('refuses to export without a recovery key', async () => {
-    await expect(exportBackup(await seededVault(), () => undefined, NOW)).rejects.toThrow('Create a recovery key first.');
+  it('B1: a failed save wipes the key, a retry is refused, and an all-zero key is never stored or used', async () => {
+    const vault = await seededVault();
+    let failures = 1;
+    const flaky: BackupVault = Object.assign(Object.create(vault) as BrowserSecureStorage, {
+      write: async (type: string, id: string, value: ArrayBuffer) => { if (type === BACKUP_KEY_TYPE && failures-- > 0) throw new Error('quota'); return vault.write(type, id, value); },
+    });
+    const pending = await newRecoveryKey();
+    const typed = confirmTyped(pending.words, pending.askAt);
+    await expect(commitRecoveryKey(flaky, pending, typed)).rejects.toBeInstanceOf(RecoveryKeyNotSavedError);
+    expect(pending.archiveKey.every((byte) => byte === 0)).toBe(true);
+    // Retrying with the same (now wiped) key is refused even though the vault would accept the write now.
+    await expect(commitRecoveryKey(flaky, pending, typed)).rejects.toBeInstanceOf(RecoveryKeyNotSavedError);
+    expect(await hasRecoveryKey(vault)).toBe(false);
+    // An all-zero key that somehow got stored is never used to seal.
+    await vault.write(BACKUP_KEY_TYPE, 'archive-key', new ArrayBuffer(32));
+    await expect(buildBackup(vault, NOW)).rejects.toThrow('damaged');
   });
 
-  it('exports a dated kit and history that open with the words, with only the listed records', async () => {
+  it('S3: a new recovery key clears "Last backup"', async () => {
     const vault = await seededVault();
-    const pending = await newRecoveryKey();
-    const words = pending.words.join(' ');
-    await commitRecoveryKey(vault, pending, confirmTyped(pending.words, pending.askAt));
-    const saved: BackupFile[] = [];
-    const names = await exportBackup(vault, (file) => { saved.push({ name: file.name, bytes: file.bytes.slice() }); }, NOW);
-    expect(names).toEqual(['k3ncrypt-identity-kit-20261202-0905.k3b', 'k3ncrypt-history-20261202-0905.k3b']);
+    await withKey(vault);
+    const prepared = await buildBackup(vault, NOW);
+    expect(await confirmSavedBackup(vault, prepared, prepared.files.map((file) => file.bytes.slice()))).toBe(true);
     expect(await lastBackupAt(vault)).toBe(NOW);
+    await withKey(vault);
+    expect(await lastBackupAt(vault)).toBeUndefined();
+  });
+
+  it('re-authentication accepts only the vault passphrase and never writes', async () => {
+    const persistence = new MemoryVaultPersistence();
+    await seededVault(persistence);
+    const metadata = await persistence.loadMetadata();
+    expect(await checkVaultPassphrase(PASSPHRASE, async () => metadata)).toBe(true);
+    expect(await checkVaultPassphrase('wrong passphrase here', async () => metadata)).toBe(false);
+    expect(await checkVaultPassphrase(PASSPHRASE, async () => undefined)).toBe(false);
+    expect(await persistence.loadMetadata()).toBe(metadata);
+  });
+});
+
+describe('web backup export', () => {
+  it('refuses to build without a recovery key', async () => {
+    await expect(buildBackup(await seededVault(), NOW)).rejects.toThrow('Create a recovery key first.');
+  });
+
+  it('builds a dated web kit and history that open with the words, with only the listed records', async () => {
+    const vault = await seededVault();
+    const words = await withKey(vault);
+    const prepared = await buildBackup(vault, NOW);
+    expect(prepared.files.map((file) => file.name)).toEqual(['k3ncrypt-web-identity-kit-20261202-0905.k3b', 'k3ncrypt-web-history-20261202-0905.k3b']);
+    expect(await lastBackupAt(vault)).toBeUndefined();
 
     const parsed = await parseRecoveryWords(words);
     if (parsed.kind !== 'ok') throw new Error('words did not parse');
-    const kit = await openBackupArchive(saved[0].bytes, parsed.archiveKey, 'identity-kit');
-    const history = await openBackupArchive(saved[1].bytes, parsed.archiveKey, 'history');
+    const kit = await openBackupArchive(prepared.files[0].bytes, parsed.archiveKey, 'identity-kit');
+    const history = await openBackupArchive(prepared.files[1].bytes, parsed.archiveKey, 'history');
     expect(kit.createdAt).toBe(NOW);
     expect(kit.records.map((record) => `${record.ns}|${record.id}`).sort()).toEqual([
       'web:contact-identity|remote-address-1', 'web:pickle-key|local', 'web:product-session|conversations', 'web:vodozemac-account|local',
@@ -75,18 +118,22 @@ describe('web backup export', () => {
     await vault.withVodozemacPickleKey(async (key) => { expect(Buffer.from(pickle).equals(Buffer.from(key))).toBe(true); });
     expect(history.records.map((record) => `${record.ns}|${record.id}`).sort()).toEqual(['web:product-messages|room-1', 'web:product-unread|all']);
     expect(text(history.records[0].v)).toContain('hello');
-    // A kit never opens as history, and the second file is not readable without the words.
-    await expect(openBackupArchive(saved[0].bytes, parsed.archiveKey, 'history')).rejects.toThrow();
-    const other = await parseRecoveryWords((await newRecoveryKey()).words.join(' '));
-    if (other.kind === 'ok') await expect(openBackupArchive(saved[1].bytes, other.archiveKey, 'history')).rejects.toThrow();
+    await expect(openBackupArchive(prepared.files[0].bytes, parsed.archiveKey, 'history')).rejects.toThrow();
   });
 
-  it('does not record a backup when saving a file fails', async () => {
+  it('S1: records "Last backup" only when both saved files are picked back unchanged', async () => {
     const vault = await seededVault();
-    const pending = await newRecoveryKey();
-    await commitRecoveryKey(vault, pending, confirmTyped(pending.words, pending.askAt));
-    await expect(exportBackup(vault, () => { throw new Error('disk full'); }, NOW)).rejects.toThrow('disk full');
+    await withKey(vault);
+    const prepared = await buildBackup(vault, NOW);
+    const [kit, history] = prepared.files.map((file) => file.bytes.slice());
+    expect(await confirmSavedBackup(vault, prepared, [kit])).toBe(false);
+    const changed = history.slice(); changed[changed.length - 1] ^= 1;
+    expect(await confirmSavedBackup(vault, prepared, [kit, changed])).toBe(false);
+    const older = await buildBackup(vault, NOW - 60_000);
+    expect(await confirmSavedBackup(vault, prepared, older.files.map((file) => file.bytes))).toBe(false);
     expect(await lastBackupAt(vault)).toBeUndefined();
+    expect(await confirmSavedBackup(vault, prepared, [history, kit])).toBe(true);
+    expect(await lastBackupAt(vault)).toBe(NOW);
   });
 
   it('never exports sessions, outboxes, device state, settings or the backup key', () => {
@@ -109,15 +156,21 @@ describe('web backup export', () => {
         const value = new TextEncoder().encode(`${recordType}/${recordId}`); handed.push(value); return value.buffer as ArrayBuffer;
       },
       write: async () => undefined,
+      delete: async () => undefined,
       listRecordIds: async (recordType) => ({ recordIds: ['local'], truncated: recordType === truncatedType }),
       withVodozemacPickleKey: async (operation) => operation(new Uint8Array(32).fill(1)),
     });
-    await expect(exportBackup(fake('product-messages'), () => undefined, NOW)).rejects.toThrow('Too many saved records');
+    await expect(buildBackup(fake('product-messages'), NOW)).rejects.toThrow('Too many saved records');
     expect(handed.length).toBeGreaterThan(0);
     expect(handed.every((value) => value.every((byte) => byte === 0))).toBe(true);
     handed.length = 0;
-    await exportBackup(fake(), () => undefined, NOW);
+    await buildBackup(fake(), NOW);
     expect(handed.every((value) => value.every((byte) => byte === 0))).toBe(true);
+  });
+
+  it('S4: the UI surface has only the backup actions, not vault reads or writes', async () => {
+    const surface = createWebBackup(await seededVault());
+    expect(Object.keys(surface).sort()).toEqual(['build', 'commit', 'confirmSaved', 'hasKey', 'lastBackupAt', 'newKey']);
   });
 
   it('asks for 3 different positions out of 24, evenly', () => {
@@ -131,5 +184,24 @@ describe('web backup export', () => {
     let call = 0;
     // A draw in the biased top sliver is skipped.
     expect(pickConfirmationPositions((out) => { out[0] = [0xffff_ffff, 5, 5, 1, 30][call++]; return out; })).toEqual([1, 5, 6]);
+  });
+});
+
+describe('backup code boundaries', () => {
+  const root = resolve(__dirname, '../../..');
+  const sourceFiles = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? sourceFiles(path) : /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
+  });
+
+  it('no product code imports the test-only archive opener', () => {
+    const offenders = [...sourceFiles(join(root, 'client/src')), ...sourceFiles(join(root, 'service/src'))]
+      .filter((path) => !path.endsWith('backupV1Open.ts') && readFileSync(path, 'utf8').includes('backupV1Open'));
+    expect(offenders).toEqual([]);
+  });
+
+  it('the SDK exports no nonce or randomness test hooks', () => {
+    const sdk = readFileSync(join(root, 'service/src/sdk.ts'), 'utf8');
+    expect(sdk).not.toMatch(/sealBackupArchiveWithNonce|generateRecoveryKeyFrom|backupV1Open/);
   });
 });

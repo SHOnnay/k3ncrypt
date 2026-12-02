@@ -1,17 +1,20 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { BACKUP_WORDS } from './backupWords';
-import { archiveKeyFor, backupFileName, generateRecoveryKey, recoveryWordsFor, sealBackupArchive } from './backupV1';
+import { archiveKeyFor, backupFileName, generateRecoveryKey, generateRecoveryKeyFrom, recoveryWordsFor, sealBackupArchive, sealBackupArchiveWithNonce } from './backupV1';
 import { openBackupArchive, parseRecoveryWords } from './backupV1Open';
 
 // Same file as Android's app/src/test/resources/backup-v1/fixture.properties, made independently with Node crypto.
 const fixtureText = readFileSync(resolve(__dirname, '../../../protocol-fixtures/v1/backup-v1.properties'), 'utf8');
-const property = (name: string): string => {
-    const line = fixtureText.split('\n').find((entry) => entry.startsWith(`${name}=`));
+// Web history vector, made with Node crypto from a hand-built JSON string (not this code), for Android to check later.
+const webHistoryText = readFileSync(resolve(__dirname, '../../../protocol-fixtures/v1/backup-v1-web-history.properties'), 'utf8');
+const property = (name: string, text = fixtureText): string => {
+    const line = text.split('\n').find((entry) => entry.startsWith(`${name}=`));
     if (!line) throw new Error(`missing fixture ${name}`);
     return line.slice(name.length + 1).trim();
 };
-const hex = (name: string): Uint8Array => Uint8Array.from(property(name).match(/../g)!.map((pair) => parseInt(pair, 16)));
+const fromHex = (value: string): Uint8Array => Uint8Array.from(value.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+const hex = (name: string, text = fixtureText): Uint8Array => fromHex(property(name, text));
 const toHex = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 const kitRecords = [{ ns: 'contact-nickname', id: 'hash-1', v: new TextEncoder().encode('Ammu') }];
 
@@ -29,8 +32,22 @@ describe('Backup v1 known answers (Android fixture)', () => {
     });
 
     it('seals the fixture identity kit byte for byte', async () => {
-        const sealed = await sealBackupArchive('identity-kit', kitRecords, 1_800_000_000_000, hex('archiveKeyHex'), hex('kitNonceHex'));
+        const sealed = await sealBackupArchiveWithNonce('identity-kit', kitRecords, 1_800_000_000_000, hex('archiveKeyHex'), hex('kitNonceHex'));
         expect(toHex(sealed)).toBe(property('kitSealedHex'));
+    });
+
+    it('seals the web history vector (several records, empty and binary values) byte for byte, and opens it', async () => {
+        const records = [0, 1, 2, 3].map((index) => {
+            const [ns, id, value] = property(`record${index}`, webHistoryText).split('|');
+            return { ns, id, v: fromHex(value) };
+        });
+        const createdAt = Number(property('historyCreatedAt', webHistoryText));
+        expect(property('archiveKeyHex', webHistoryText)).toBe(property('archiveKeyHex'));
+        const sealed = await sealBackupArchiveWithNonce('history', records, createdAt, hex('archiveKeyHex'), hex('historyNonceHex', webHistoryText));
+        expect(toHex(sealed)).toBe(property('historySealedHex', webHistoryText));
+        const opened = await openBackupArchive(sealed, hex('archiveKeyHex'), 'history');
+        expect(opened.records.map((record) => [record.ns, record.id, toHex(record.v)])).toEqual(records.map((record) => [record.ns, record.id, toHex(record.v)]));
+        await expect(openBackupArchive(sealed, hex('archiveKeyHex'), 'identity-kit')).rejects.toThrow('not the expected backup file');
     });
 
     it('opens the fixture kit with the fixture key, and only as a kit', async () => {
@@ -67,7 +84,8 @@ describe('Backup v1 fails closed', () => {
 
     it('rejects bad key and nonce sizes when sealing', async () => {
         await expect(sealBackupArchive('history', [], 1, new Uint8Array(31))).rejects.toThrow();
-        await expect(sealBackupArchive('history', [], 1, new Uint8Array(32), new Uint8Array(11))).rejects.toThrow();
+        await expect(sealBackupArchiveWithNonce('history', [], 1, new Uint8Array(32).fill(1), new Uint8Array(11))).rejects.toThrow();
+        await expect(sealBackupArchive('history', [], 1, new Uint8Array(32))).rejects.toThrow('damaged');
         await expect(recoveryWordsFor(new Uint8Array(22))).rejects.toThrow();
     });
 });
@@ -96,7 +114,7 @@ describe('Backup v1 words', () => {
 
     it('wipes the entropy it was given after making a key', async () => {
         let seen: Uint8Array | undefined;
-        await generateRecoveryKey((bytes) => { bytes.set(hex('entropyHex')); seen = bytes; return bytes; });
+        await generateRecoveryKeyFrom((bytes) => { bytes.set(hex('entropyHex')); seen = bytes; return bytes; });
         expect(seen && seen.every((byte) => byte === 0)).toBe(true);
     });
 });
@@ -113,9 +131,12 @@ describe('Backup v1 archives', () => {
         expect(opened.records.map((record) => [record.ns, record.id, toHex(record.v)])).toEqual(records.map((record) => [record.ns, record.id, toHex(record.v)]));
     });
 
-    it('names files with a local yyyyMMdd-HHmm stamp, like Android', () => {
+    it('names web files with a web- part and a local yyyyMMdd-HHmm stamp', () => {
         const at = new Date(2026, 11, 2, 9, 5).getTime();
-        expect(backupFileName('identity-kit', at)).toBe('k3ncrypt-identity-kit-20261202-0905.k3b');
-        expect(backupFileName('history', at)).toBe('k3ncrypt-history-20261202-0905.k3b');
+        expect(backupFileName('identity-kit', at)).toBe('k3ncrypt-web-identity-kit-20261202-0905.k3b');
+        expect(backupFileName('history', at)).toBe('k3ncrypt-web-history-20261202-0905.k3b');
+        // Android's restore looks for these prefixes; web files must never match them.
+        expect(backupFileName('identity-kit', at).startsWith('k3ncrypt-identity-kit')).toBe(false);
+        expect(backupFileName('history', at).startsWith('k3ncrypt-history-')).toBe(false);
     });
 });

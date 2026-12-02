@@ -34,6 +34,7 @@ test('backup: new key after re-entry and a 3-word check, then two dated files th
   await expect(alice.getByText('Restore from backup')).toHaveCount(0);
 
   await alice.getByRole('button', { name: 'Create recovery key' }).click();
+  await expect(alice.locator('#backup-passphrase')).toHaveAttribute('autocomplete', 'off');
   await alice.locator('#backup-passphrase').fill('not-the-right-passphrase');
   await alice.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(alice.getByText('That passphrase is not right.')).toBeVisible({ timeout: 30_000 });
@@ -55,21 +56,34 @@ test('backup: new key after re-entry and a 3-word check, then two dated files th
   await expect(alice.getByText('Recovery key saved. Now back up.')).toBeVisible();
   await expect(alice.getByRole('button', { name: 'Make a new recovery key' })).toBeVisible();
 
+  await expect(alice.getByText('Not backed up with this key yet')).toBeVisible();
+
   await alice.getByRole('button', { name: 'Back up now' }).click();
   await alice.locator('#backup-passphrase').fill(passphrase);
-  const downloads: import('@playwright/test').Download[] = [];
-  alice.on('download', (download) => downloads.push(download));
   await alice.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(alice.getByText(/^Last backup: /)).toBeVisible({ timeout: 30_000 });
-  await expect.poll(() => downloads.length, { timeout: 15_000 }).toBe(2);
+  const saveButtons = alice.getByTestId('backup-save-step').getByRole('button', { name: /^Save k3ncrypt-web-/ });
+  await expect(saveButtons).toHaveCount(2, { timeout: 30_000 });
+  const downloads: import('@playwright/test').Download[] = [];
+  for (const index of [0, 1]) {
+    const next = alice.waitForEvent('download');
+    await saveButtons.nth(index).click();
+    downloads.push(await next);
+  }
   const names = downloads.map((download) => download.suggestedFilename());
-  expect(names[0]).toMatch(/^k3ncrypt-identity-kit-\d{8}-\d{4}\.k3b$/);
-  expect(names[1]).toMatch(/^k3ncrypt-history-\d{8}-\d{4}\.k3b$/);
+  expect(names[0]).toMatch(/^k3ncrypt-web-identity-kit-\d{8}-\d{4}\.k3b$/);
+  expect(names[1]).toMatch(/^k3ncrypt-web-history-\d{8}-\d{4}\.k3b$/);
+  const paths = await Promise.all(downloads.map(async (download) => (await download.path())!));
+  // Nothing counts as a backup until the saved files are picked back: one file is not enough.
+  await alice.locator('#backup-check-files').setInputFiles([{ name: names[0], mimeType: 'application/octet-stream', buffer: readFileSync(paths[0]) }]);
+  await expect(alice.getByText('Those are not both files from this backup.')).toBeVisible();
+  await alice.locator('#backup-check-files').setInputFiles(paths.map((path, index) => ({ name: names[index], mimeType: 'application/octet-stream', buffer: readFileSync(path) })));
+  await expect(alice.getByText('Both backup files are saved.')).toBeVisible({ timeout: 15_000 });
+  await expect(alice.getByText(/^Last backup: /)).toBeVisible();
 
   const parsed = await parseRecoveryWords(words.join(' '));
   if (parsed.kind !== 'ok') throw new Error('the shown words did not parse');
-  const kit = await openBackupArchive(new Uint8Array(readFileSync((await downloads[0].path())!)), parsed.archiveKey, 'identity-kit');
-  const history = await openBackupArchive(new Uint8Array(readFileSync((await downloads[1].path())!)), parsed.archiveKey, 'history');
+  const kit = await openBackupArchive(new Uint8Array(readFileSync(paths[0])), parsed.archiveKey, 'identity-kit');
+  const history = await openBackupArchive(new Uint8Array(readFileSync(paths[1])), parsed.archiveKey, 'history');
   const kitTypes = new Set(kit.records.map((record) => record.ns));
   for (const ns of ['web:vodozemac-account', 'web:pickle-key', 'web:product-profile']) expect(kitTypes).toContain(ns);
   expect(kit.records.find((record) => record.ns === 'web:pickle-key')!.v.byteLength).toBe(32);

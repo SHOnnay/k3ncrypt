@@ -43,7 +43,8 @@ export const archiveKeyFor = async (entropy: Uint8Array): Promise<Uint8Array> =>
 /** A freshly made recovery key: the words to show once and the derived archive key. The entropy is wiped. */
 export interface NewRecoveryKey { words: string[]; archiveKey: Uint8Array; }
 
-export const generateRecoveryKey = async (random: (bytes: Uint8Array) => Uint8Array = (bytes) => globalThis.crypto.getRandomValues(bytes)): Promise<NewRecoveryKey> => {
+/** Test hook: `random` fills the entropy. Product code uses generateRecoveryKey (system random only). */
+export const generateRecoveryKeyFrom = async (random: (bytes: Uint8Array) => Uint8Array): Promise<NewRecoveryKey> => {
     const entropy = random(new Uint8Array(BACKUP_ENTROPY_BYTES));
     try {
         return { words: await recoveryWordsFor(entropy), archiveKey: await archiveKeyFor(entropy) };
@@ -52,13 +53,18 @@ export const generateRecoveryKey = async (random: (bytes: Uint8Array) => Uint8Ar
     }
 };
 
+export const generateRecoveryKey = (): Promise<NewRecoveryKey> => generateRecoveryKeyFrom((bytes) => globalThis.crypto.getRandomValues(bytes));
+
+/** True when every byte is zero: such a key is never used to seal or kept as a recovery key. */
+export const isZeroKey = (key: Uint8Array): boolean => key.every((byte) => byte === 0);
+
 /**
  * "K3B1" | kind | 12-byte nonce | AES-256-GCM(key, nonce, json, aad = "K3B1" | kind). The JSON is
  * { version: 1, kind, createdAt, records: [{ ns, id, v: base64url }] } in exactly this key order (same bytes as Android).
  */
-export const sealBackupArchive = async (kind: BackupKind, records: readonly BackupRecord[], createdAt: number, key: Uint8Array,
-    nonce: Uint8Array = globalThis.crypto.getRandomValues(new Uint8Array(BACKUP_NONCE_BYTES))): Promise<Uint8Array> => {
+export const sealBackupArchiveWithNonce = async (kind: BackupKind, records: readonly BackupRecord[], createdAt: number, key: Uint8Array, nonce: Uint8Array): Promise<Uint8Array> => {
     if (key.byteLength !== 32 || nonce.byteLength !== BACKUP_NONCE_BYTES) throw new Error('Invalid backup key or nonce.');
+    if (isZeroKey(key)) throw new Error('The recovery key is damaged.');
     if (!Number.isSafeInteger(createdAt) || createdAt < 0) throw new Error('Invalid backup time.');
     const aad = new Uint8Array([...BACKUP_MAGIC, BACKUP_KIND_CODE[kind]]);
     const json = new TextEncoder().encode(JSON.stringify({
@@ -76,10 +82,18 @@ export const sealBackupArchive = async (kind: BackupKind, records: readonly Back
     }
 };
 
-/** Dated names, like Android: a new export never overwrites an earlier kit. Local time, yyyyMMdd-HHmm. */
+/** Product sealing: always a fresh random nonce. The nonce hook above is for known-answer tests only. */
+export const sealBackupArchive = (kind: BackupKind, records: readonly BackupRecord[], createdAt: number, key: Uint8Array): Promise<Uint8Array> =>
+    sealBackupArchiveWithNonce(kind, records, createdAt, key, globalThis.crypto.getRandomValues(new Uint8Array(BACKUP_NONCE_BYTES)));
+
+/**
+ * Web file names, dated in local time (yyyyMMdd-HHmm) so a new export never overwrites an earlier kit. The `web-` part
+ * keeps them out of Android's restore lookup (`k3ncrypt-identity-kit…`, `k3ncrypt-history-…`): web records are in
+ * the web vault's own formats, so a restore must refuse a kit from the other platform rather than drop its records.
+ */
 export const backupFileName = (kind: BackupKind, at: number): string => {
     const date = new Date(at);
     const two = (value: number) => String(value).padStart(2, '0');
     const stamp = `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}-${two(date.getHours())}${two(date.getMinutes())}`;
-    return kind === 'identity-kit' ? `k3ncrypt-identity-kit-${stamp}.k3b` : `k3ncrypt-history-${stamp}.k3b`;
+    return kind === 'identity-kit' ? `k3ncrypt-web-identity-kit-${stamp}.k3b` : `k3ncrypt-web-history-${stamp}.k3b`;
 };

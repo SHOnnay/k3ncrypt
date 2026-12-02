@@ -1,8 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  checkVaultPassphrase, commitRecoveryKey, confirmationMatches, downloadBackupFile, exportBackup, hasRecoveryKey, lastBackupAt, newRecoveryKey,
-  type BackupFile, type BackupVault, type PendingRecoveryKey,
-} from '../../product/backupExport';
+import { RecoveryKeyNotSavedError, checkVaultPassphrase, confirmationMatches, downloadBackupFile, type BackupFile, type PendingRecoveryKey, type PreparedBackup, type WebBackup } from '../../product/backupExport';
 
 /** Plain words from docs/design/BACKUP_V1.md, for a browser: what no backup can bring back. */
 export const WEB_NEVER_RECOVERABLE = [
@@ -13,19 +10,24 @@ export const WEB_NEVER_RECOVERABLE = [
   'Your passphrase and this browser’s settings (set them again when you restore).',
 ];
 
-type Step = { kind: 'idle' } | { kind: 'passphrase'; then: 'words' | 'export' } | { kind: 'words'; pending: PendingRecoveryKey };
+type Step =
+  | { kind: 'idle' }
+  | { kind: 'passphrase'; then: 'words' | 'export' }
+  | { kind: 'words'; pending: PendingRecoveryKey }
+  | { kind: 'save'; prepared: PreparedBackup };
 
 interface BackupPanelProps {
-  vault?: BackupVault;
-  /** Injected in tests; the browser default unlocks a separate vault handle and locks it again. */
+  backup?: WebBackup;
+  /** Injected in tests; the browser default unlocks a separate, read-only vault handle and locks it again. */
   checkPassphrase?: (secret: string) => Promise<boolean>;
-  save?: (file: BackupFile) => void | Promise<void>;
+  save?: (file: BackupFile) => void;
 }
 
 const noAutofill = { autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'none', spellCheck: false } as const;
+const safeMessage = (error: unknown): string => error instanceof Error && /^[A-Z][\w ,.'’]+$/.test(error.message) ? error.message : 'Try again.';
 
-/** Settings › Backup: recovery key, "Back up now" (two downloads) and the never-recoverable list. No restore (K3-308). */
-export const BackupPanel: React.FC<BackupPanelProps> = ({ vault, checkPassphrase = checkVaultPassphrase, save = downloadBackupFile }) => {
+/** Settings › Backup: recovery key, "Back up now" (two downloads, then a saved-files check) and the never-recoverable list. No restore (K3-308). */
+export const BackupPanel: React.FC<BackupPanelProps> = ({ backup, checkPassphrase = checkVaultPassphrase, save = downloadBackupFile }) => {
   const [hasKey, setHasKey] = useState<boolean>();
   const [last, setLast] = useState<number>();
   const [step, setStep] = useState<Step>({ kind: 'idle' });
@@ -34,20 +36,25 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ vault, checkPassphrase
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const pendingRef = useRef<PendingRecoveryKey>();
-
-  useEffect(() => {
-    let live = true;
-    if (!vault) return;
-    void Promise.all([hasRecoveryKey(vault), lastBackupAt(vault)]).then(([key, at]) => { if (live) { setHasKey(key); setLast(at); } }).catch(() => undefined);
-    return () => { live = false; };
-  }, [vault]);
-  // Leaving the page discards a key that was never confirmed.
-  useEffect(() => () => { pendingRef.current?.wipe(); pendingRef.current = undefined; }, []);
-  useEffect(() => { if (!vault) { pendingRef.current?.wipe(); pendingRef.current = undefined; setStep({ kind: 'idle' }); } }, [vault]);
-
-  if (!vault) return <div className="unavailable-card"><strong>Unlock required</strong><p>Unlock this device to make a backup.</p></div>;
+  // The backup surface this page may still act for; cleared when it changes or the page closes.
+  const liveBackup = useRef<WebBackup>();
 
   const discardPending = () => { pendingRef.current?.wipe(); pendingRef.current = undefined; };
+  const refresh = async (from: WebBackup) => {
+    const [key, at] = await Promise.all([from.hasKey(), from.lastBackupAt()]);
+    if (liveBackup.current === from) { setHasKey(key); setLast(at); }
+  };
+  useEffect(() => {
+    liveBackup.current = backup;
+    if (backup) void refresh(backup).catch(() => undefined);
+    else { discardPending(); setStep({ kind: 'idle' }); }
+    return () => { liveBackup.current = undefined; };
+  }, [backup]);
+  // Leaving the page discards a key that was never confirmed.
+  useEffect(() => () => discardPending(), []);
+
+  if (!backup) return <div className="unavailable-card"><strong>Unlock required</strong><p>Unlock this device to make a backup.</p></div>;
+
   const cancel = () => { discardPending(); setSecret(''); setTyped(['', '', '']); setStep({ kind: 'idle' }); };
 
   const afterPassphrase = async (then: 'words' | 'export') => {
@@ -58,19 +65,20 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ vault, checkPassphrase
       if (!ok) { setMessage('That passphrase is not right.'); return; }
       if (then === 'words') {
         discardPending();
-        const pending = await newRecoveryKey();
+        const pending = await backup.newKey();
+        // The page may have closed (or the vault locked) while the key was being made.
+        if (liveBackup.current !== backup) { pending.wipe(); return; }
         pendingRef.current = pending;
         setTyped(['', '', '']);
         setStep({ kind: 'words', pending });
         return;
       }
-      setStep({ kind: 'idle' });
-      const names = await exportBackup(vault, save);
-      setLast(await lastBackupAt(vault));
-      setMessage(`Backed up: ${names.join(', ')}. Keep both files somewhere safe, away from this browser.`);
+      const prepared = await backup.build();
+      if (liveBackup.current !== backup) return;
+      setStep({ kind: 'save', prepared });
     } catch (error) {
       setStep({ kind: 'idle' });
-      setMessage(`Backup failed: ${error instanceof Error && /^[A-Z][\w ,.'’]+$/.test(error.message) ? error.message : 'try again.'}`);
+      setMessage(`Backup failed: ${safeMessage(error)}`);
     } finally { setBusy(false); }
   };
 
@@ -78,22 +86,40 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ vault, checkPassphrase
     if (!confirmationMatches(pending, typed)) { setMessage('Those words do not match. Look at your paper again.'); return; }
     setBusy(true);
     try {
-      await commitRecoveryKey(vault, pending, typed);
-      pendingRef.current = undefined;
-      setHasKey(true); setTyped(['', '', '']); setStep({ kind: 'idle' });
+      await backup.commit(pending, typed);
       setMessage('Recovery key saved. Now back up.');
-    } catch { setMessage('The recovery key could not be saved. Try again.'); }
+    } catch (error) {
+      // The pending key is wiped either way; never offer to save it again.
+      setMessage(error instanceof RecoveryKeyNotSavedError ? error.message : 'The recovery key could not be saved. Start again for new words.');
+    } finally {
+      pendingRef.current = undefined;
+      setTyped(['', '', '']); setStep({ kind: 'idle' }); setBusy(false);
+      await refresh(backup).catch(() => undefined);
+    }
+  };
+
+  const checkSaved = async (prepared: PreparedBackup, files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true); setMessage('');
+    try {
+      const picked = await Promise.all(Array.from(files).map(async (file) => new Uint8Array(await file.arrayBuffer())));
+      if (await backup.confirmSaved(prepared, picked)) {
+        setStep({ kind: 'idle' });
+        setMessage('Both backup files are saved. Keep them somewhere safe, away from this browser.');
+        await refresh(backup);
+      } else setMessage('Those are not both files from this backup. Choose the two files you just saved.');
+    } catch { setMessage('The files could not be checked. Try again.'); }
     finally { setBusy(false); }
   };
 
   return (
     <section className="settings-detail" aria-label="Backup">
-      <div className="detail-intro"><h3>Backup</h3><p>A backup keeps your identity, your checked contacts and your messages in two files you download. Nothing is uploaded. Restoring a backup in the web app is not available yet.</p></div>
+      <div className="detail-intro"><h3>Backup</h3><p>A backup keeps your identity, your checked contacts and your messages in two files you save. Nothing is uploaded. Restoring a backup in the web app is not available yet.</p></div>
 
       {step.kind === 'passphrase' && (
         <div className="unavailable-card profile-name-card">
           <label htmlFor="backup-passphrase">Enter your passphrase to continue</label>
-          <input id="backup-passphrase" className="message-input" type="password" value={secret} disabled={busy} {...noAutofill} autoComplete="current-password"
+          <input id="backup-passphrase" name="k3-backup-recheck" className="message-input" type="password" value={secret} disabled={busy} {...noAutofill}
             onChange={(event) => setSecret(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && secret) void afterPassphrase(step.then); }} />
           <button className="btn btn--primary" type="button" disabled={busy || !secret} onClick={() => void afterPassphrase(step.then)}>Continue</button>
           <button className="btn btn--secondary" type="button" disabled={busy} onClick={cancel}>Cancel</button>
@@ -119,6 +145,18 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ vault, checkPassphrase
         </div>
       )}
 
+      {step.kind === 'save' && (
+        <div className="unavailable-card profile-name-card" data-testid="backup-save-step">
+          <strong>Save both files, then choose them below to check they were saved.</strong>
+          {step.prepared.files.map((file) => (
+            <button key={file.name} className="btn btn--secondary" type="button" disabled={busy} onClick={() => save(file)}>Save {file.name}</button>
+          ))}
+          <label htmlFor="backup-check-files">Choose the two saved files</label>
+          <input id="backup-check-files" type="file" multiple accept=".k3b" disabled={busy} onChange={(event) => void checkSaved(step.prepared, event.target.files)} />
+          <button className="btn btn--secondary" type="button" disabled={busy} onClick={cancel}>Cancel</button>
+        </div>
+      )}
+
       {step.kind === 'idle' && (
         <div className="preference-list">
           <div className="state-card"><div>
@@ -129,8 +167,8 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ vault, checkPassphrase
             </button>
           </div></div>
           <div className="state-card"><div>
-            <strong>{last ? `Last backup: ${new Date(last).toLocaleString()}` : 'Not backed up yet'}</strong>
-            <p>Downloads an identity kit and an encrypted history file. Each backup has new, dated file names.</p>
+            <strong>{last ? `Last backup: ${new Date(last).toLocaleString()}` : hasKey ? 'Not backed up with this key yet' : 'Not backed up yet'}</strong>
+            <p>Makes an identity kit and an encrypted history file. Each backup has new, dated file names.</p>
             <button className="btn btn--primary" type="button" disabled={busy || !hasKey} onClick={() => { setMessage(''); setStep({ kind: 'passphrase', then: 'export' }); }}>Back up now</button>
           </div></div>
         </div>

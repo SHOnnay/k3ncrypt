@@ -15,7 +15,7 @@ export { setConfig } from './configContext';
 export { BrowserSecureStorage, PRODUCTION_ARGON2ID_PARAMETERS } from './storage/secureVault';
 export { IndexedDbVaultPersistence, MemoryVaultPersistence } from './storage/persistence';
 export { IndexedDbPublicPreferences } from './storage/publicPreferences';
-export { backupFileName, generateRecoveryKey, sealBackupArchive } from './backup/backupV1';
+export { backupFileName, generateRecoveryKey, isZeroKey, sealBackupArchive } from './backup/backupV1';
 export type { BackupKind, BackupRecord, NewRecoveryKey } from './backup/backupV1';
 export { VodozemacCryptoSession, VODOZEMAC_ENVELOPE_VERSION, VODOZEMAC_STRATEGY_ID } from './core/vodozemacCryptoSession';
 export type { VodozemacSessionHandle } from './core/vodozemacCryptoSession';

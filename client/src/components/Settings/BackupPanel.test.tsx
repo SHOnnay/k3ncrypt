@@ -10,7 +10,7 @@ jest.mock('../common/Avatar.css', () => ({}));
 jest.mock('../common/StatusPill.css', () => ({}));
 jest.mock('../common/ThemeSwitcher.css', () => ({}));
 const state = { channelHash: '', profileDisplayName: 'Alice', protocolMode: 'modern', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'unknown' }, privacyPreferences: { notificationsEnabled: false, notificationPreviews: false, blurSensitiveContent: false, mutedConversations: [] } };
-const vault = { read: async () => undefined, write: async () => undefined, listRecordIds: async () => ({ recordIds: [], truncated: false }), withVodozemacPickleKey: async <T,>(operation: (key: Uint8Array) => Promise<T>) => operation(new Uint8Array(32)) };
+const backup = { hasKey: async () => false, lastBackupAt: async () => undefined, newKey: async () => { throw new Error('unused'); }, commit: async () => undefined, build: async () => { throw new Error('unused'); }, confirmSaved: async () => false };
 
 it('offers Backup once in Settings, next to Devices', () => {
   mockChat.mockReturnValue(state);
@@ -26,7 +26,7 @@ it('asks to unlock first when the vault is not open, and never offers restore', 
 });
 
 it('shows the key and backup actions, the not-yet-backed-up state and the never-recoverable list', () => {
-  const markup = renderToStaticMarkup(createElement(BackupPanel, { vault }));
+  const markup = renderToStaticMarkup(createElement(BackupPanel, { backup }));
   expect(markup).toContain('Recovery key'); expect(markup).toContain('Not backed up yet'); expect(markup).toContain('Back up now');
   expect(markup).toContain('Restoring a backup in the web app is not available yet.');
   for (const item of WEB_NEVER_RECOVERABLE) expect(markup).toContain(item);
