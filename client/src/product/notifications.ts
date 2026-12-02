@@ -19,7 +19,8 @@ const genericBody: Record<ProductNotification['kind'], string> = {
   message: 'New message', 'group-message': 'New group message', 'incoming-call': 'Incoming call', 'missed-call': 'Missed call', security: 'Security update',
 };
 
-const safe = (value: string, size: number): string => value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, size);
+/** Removes control and invisible format characters (bidi overrides, zero-width) and line separators, then cuts by character. */
+const safe = (value: string, size: number): string => Array.from(value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim()).slice(0, size).join('');
 
 /** Same rule as Android localNotificationText: names and text only for checked contacts, and only as far as the mode allows. */
 const notificationBody = (event: ProductNotification, mode: NotificationMode): string => {
@@ -28,9 +29,10 @@ const notificationBody = (event: ProductNotification, mode: NotificationMode): s
   const name = safe(event.sender ?? '', 40);
   if (!name) return generic;
   const text = (event.kind === 'message' || event.kind === 'group-message') && mode === 'preview' ? event.preview : undefined;
-  if (!text) return `${generic} from ${name}`;
-  // File and media references carry key material; they are never shown as text.
-  return `${name}: ${text.startsWith('k3ncrypt-') ? 'Protected file' : safe(text, 120)}`;
+  const cleaned = text ? safe(text, 120) : '';
+  if (!cleaned) return `${generic} from ${name}`;
+  // File and media references carry key material; they are never shown as text. Checked after cleaning.
+  return `${name}: ${cleaned.startsWith('k3ncrypt-') ? 'Protected file' : cleaned}`;
 };
 
 /** The local name for a contact, or nothing. Never the room-derived fallback label, so no part of a room id reaches an alert. */
@@ -40,23 +42,48 @@ export const notificationSenderName = (descriptor: { label?: string; remoteDispl
   return name === contactDisplayName(undefined, undefined) ? undefined : name;
 };
 
-/** Incoming and missed alerts for one chat share a tag, so a missed call replaces its ringing alert. */
-const notificationTag = (event: ProductNotification): string => {
-  const kind = event.kind === 'incoming-call' || event.kind === 'missed-call' ? 'call' : event.kind;
-  return `k3ncrypt:${kind}:${event.conversationId ?? 'account'}`;
+// Tags are visible to the operating system, so they carry a random alias per room that lasts for this page only.
+const roomAliases = new Map<string, string>();
+const roomAlias = (roomId: string): string => {
+  let alias = roomAliases.get(roomId);
+  if (!alias) {
+    const bytes = new Uint8Array(8); globalThis.crypto.getRandomValues(bytes);
+    alias = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    roomAliases.set(roomId, alias);
+  }
+  return alias;
 };
+
+/** Incoming and missed alerts for one chat share a tag, so a missed call replaces its ringing alert. */
+export const notificationTag = (kind: ProductNotification['kind'], conversationId: string | undefined): string =>
+  `k3ncrypt:${kind === 'incoming-call' || kind === 'missed-call' ? 'call' : kind}:${conversationId ? roomAlias(conversationId) : 'account'}`;
 
 /** Produces metadata-minimizing notification text after a client event is authenticated. The title never names anyone. */
 export const notificationPayload = (event: ProductNotification, preferences: PrivacyPreferences): NotificationPayload | undefined => {
   if (!preferences.notificationsEnabled || (event.conversationId && preferences.mutedConversations.includes(event.conversationId))) return undefined;
-  return { title: 'K3NCRYPT', body: notificationBody(event, preferences.notificationMode), tag: notificationTag(event), silent: event.kind === 'incoming-call' };
+  return { title: 'K3NCRYPT', body: notificationBody(event, preferences.notificationMode), tag: notificationTag(event.kind, event.conversationId), silent: event.kind === 'incoming-call' };
+};
+
+// Alerts shown by this page, so they can be closed when a call stops ringing or the app locks.
+const openNotifications = new Set<{ tag: string; close(): void }>();
+
+/** Closes this page's alerts with that tag, or all of them. */
+export const closeNotifications = (tag?: string): void => {
+  for (const notification of Array.from(openNotifications)) {
+    if (tag !== undefined && notification.tag !== tag) continue;
+    openNotifications.delete(notification);
+    try { notification.close(); } catch { /* already gone */ }
+  }
 };
 
 export const browserNotificationBoundary = (): NotificationBoundary | undefined => {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return undefined;
   return { show: (payload, onClick) => {
     const notification = new Notification(payload.title, { body: payload.body, tag: payload.tag, silent: payload.silent });
-    if (onClick) notification.onclick = () => { notification.close(); onClick(); };
+    const entry = { tag: payload.tag, close: () => notification.close() };
+    openNotifications.add(entry);
+    notification.onclose = () => { openNotifications.delete(entry); };
+    if (onClick) notification.onclick = () => { openNotifications.delete(entry); notification.close(); onClick(); };
   } };
 };
 
