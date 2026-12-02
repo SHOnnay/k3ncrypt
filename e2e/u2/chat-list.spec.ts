@@ -13,6 +13,11 @@ for (const theme of THEMES) {
     await expect(page.getByRole('main', { name: 'Chats' })).toBeVisible();
     await expect(page.locator('.u2-row')).toHaveCount(3);
     await expect(page.locator('.u2-row').first()).toContainText('Sending the contract');
+    // Gap 1: every chat shows its last event and time, newest first; your own last message carries the relay tick.
+    await expect(page.locator('.u2-row').nth(1)).toContainText('Dinner at 7? I will bring the dessert');
+    await expect(page.locator('.u2-row').nth(2)).toContainText('Thanks, got it');
+    await expect(page.locator('.u2-row').nth(2).locator('.u2-row__tick--sent')).toHaveCount(1);
+    await expect(page.locator('.u2-row').getByText('Saved on this device')).toHaveCount(0);
     await expect(page).toHaveScreenshot(`chat-list-${theme.label}.png`);
     expect(errors).toEqual([]);
   });
@@ -35,7 +40,7 @@ test('Bugged filter chips use unread and muted data and line up with the avatars
   await expect(page).toHaveScreenshot('chat-list-bugged-muted-filter.png');
 });
 
-test('search covers names and the open chat messages; mute dialog toggles the real setting', async ({ page }) => {
+test('search covers names and the open chat messages; mute dialog sets a timed mute', async ({ page }) => {
   await openHarness(page, 'paper', listState);
   await page.getByRole('button', { name: 'Search chats' }).click();
   await page.getByRole('textbox', { name: 'Search names and messages' }).fill('mi');
@@ -44,9 +49,15 @@ test('search covers names and the open chat messages; mute dialog toggles the re
   await page.getByRole('button', { name: 'Close search' }).click();
   await page.locator('.u2-row').first().click({ button: 'right' });
   await expect(page.getByRole('dialog')).toContainText('Mute Mira?');
+  await expect(page.getByRole('radio', { name: '8 hours' })).toBeChecked();
+  await page.getByRole('radio', { name: '1 week' }).check();
   await page.getByRole('button', { name: 'OK' }).click();
+  // A muted chat offers Unmute.
+  await page.locator('.u2-row', { hasText: 'Reyna' }).click({ button: 'right' });
+  await expect(page.getByRole('dialog')).toContainText('Muted. Choose a new length, or unmute.');
+  await page.getByRole('button', { name: 'Unmute' }).click();
   const recorded = await page.evaluate(() => (window as any).__u2.args.filter((entry: unknown[]) => entry[0] === 'setChatMuted'));
-  expect(recorded).toEqual([['setChatMuted', [ROOMS.mira, true]]]);
+  expect(recorded).toEqual([['setChatMuted', [ROOMS.mira, '1w']], ['setChatMuted', [ROOMS.reyna, 'off']]]);
 });
 
 for (const theme of THEMES) {
@@ -75,9 +86,11 @@ test('mute dialog traps focus and returns it to the row; the Bugged menu closes 
   const dialog = page.getByRole('dialog');
   await expect(page.getByRole('button', { name: 'OK' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await page.keyboard.press('Tab');
+  await expect(page.getByRole('radio', { name: '8 hours' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
   await expect(page.getByRole('button', { name: 'OK' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(row).toBeFocused();

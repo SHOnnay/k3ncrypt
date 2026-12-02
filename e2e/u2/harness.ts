@@ -23,7 +23,12 @@ export const baseState = () => ({
   contactIdentity: { verification: 'verified', changeStatus: 'unchanged', identityId: 'id-mira', contactId: 'addr-Mira' },
   conversations: [descriptor(ROOMS.mira, 'Mira', 3), descriptor(ROOMS.dad, 'Dad', 2), descriptor(ROOMS.reyna, 'Reyna', 1)],
   savedContactVerification: { [ROOMS.mira]: 'verified', [ROOMS.dad]: 'verified', [ROOMS.reyna]: 'unverified' },
-  unavailableConversations: [], callHistory: [], unreadCounts: { [ROOMS.mira]: 2, [ROOMS.dad]: 1 }, mutedChats: [ROOMS.reyna],
+  unavailableConversations: [], callHistory: [], unreadCounts: { [ROOMS.mira]: 2, [ROOMS.dad]: 1 }, mutedChats: [ROOMS.reyna], muteTimes: { [ROOMS.reyna]: null },
+  // Gap 1: saved last events (the vault's chat-list record) for the chats that are not open.
+  chatList: {
+    [ROOMS.dad]: { kind: 'text', preview: 'Dinner at 7? I will bring the dessert', at: Date.parse(at(20, 15)), outgoing: false },
+    [ROOMS.reyna]: { kind: 'text', preview: 'Thanks, got it', at: Date.parse(at(18, 40, 1)), outgoing: true, delivery: 'sent' },
+  },
   profileDisplayName: 'Sam', privacyPreferences: { blurSensitiveContent: false, notifyPreviews: false },
   permissionStatus: { microphone: 'prompt', camera: 'prompt' }, callLifecycleState: 'idle', callActive: false,
   messages: [
