@@ -11,6 +11,13 @@ export interface ReceiveContext {
   readonly notificationsEnabled: boolean;
 }
 
+/** A saved mute end time: `null` is Always, a number is the moment the mute ends. Missing means not muted. */
+export type MuteUntil = number | null;
+export const MUTE_EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
+export const MUTE_ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** Muted while the end time is still ahead; from the end time on, the chat alerts again. */
+export const isMuteActive = (until: MuteUntil | undefined, now: number): boolean => until === null || (typeof until === 'number' && now < until);
+
 export interface ReceivePlan { readonly unread: boolean; readonly sound: boolean; readonly notify: boolean; }
 
 /**
@@ -42,3 +49,41 @@ export const tabTitle = (baseTitle: string, total: number): string => total > 0 
 /** Ask once, after the first chat exists, and only while the browser still has no answer. */
 export const shouldOfferNotificationPermission = (state: { permission: NotificationPermission | 'unsupported'; hasChat: boolean; alreadyOffered: boolean }): boolean =>
   state.permission === 'default' && state.hasChat && !state.alreadyOffered;
+
+export interface CallAlertContext {
+  readonly pageVisible: boolean;
+  /** document.hasFocus(): false when another window is in front of a visible tab. */
+  readonly pageFocused: boolean;
+  readonly muted: boolean;
+  readonly notificationsEnabled: boolean;
+  readonly permission: NotificationPermission | 'unsupported';
+}
+
+/** A call alert is only for someone not looking at the app: hidden tab or unfocused window, chat not muted, permission granted. */
+export const shouldAlertCall = (context: CallAlertContext): boolean =>
+  (!context.pageVisible || !context.pageFocused) && !context.muted && context.notificationsEnabled && context.permission === 'granted';
+
+export interface CallAlertUpdate {
+  readonly callId: string;
+  readonly state: string;
+  /** Set when local call history recorded this call's end. */
+  readonly outcome?: 'completed' | 'missed' | 'declined' | 'canceled' | 'failed';
+  readonly direction?: 'incoming' | 'outgoing';
+}
+
+/** Which alert a call update deserves: one per ringing call, and one when an incoming call ends unanswered. */
+export const callAlertKind = (update: CallAlertUpdate, alreadyRung: ReadonlySet<string>): 'incoming-call' | 'missed-call' | undefined => {
+  if (update.state === 'ringing') return alreadyRung.has(update.callId) ? undefined : 'incoming-call';
+  return update.outcome === 'missed' && update.direction === 'incoming' ? 'missed-call' : undefined;
+};
+
+/**
+ * One step per call update. `rung` holds calls that are ringing now. The ringing alert is closed once, on that
+ * call's move out of ringing, so a duplicate ending or the next call never removes a missed-call alert.
+ */
+export const callAlertStep = (update: CallAlertUpdate, rung: Set<string>): { alert: 'incoming-call' | 'missed-call' | undefined; closeRinging: boolean } => {
+  const alert = callAlertKind(update, rung);
+  if (update.state === 'ringing') { rung.add(update.callId); return { alert, closeRinging: false }; }
+  const closeRinging = rung.delete(update.callId);
+  return { alert, closeRinging };
+};

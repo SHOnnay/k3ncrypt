@@ -1,3 +1,4 @@
+import { createWebBackup } from '../product/backupExport';
 import { enrichInvitationExpiries } from '../product/invitationExpiryEnrichment';
 import { probeConversationRoom, probeInvitationExpiry } from '../product/conversationRoom';
 import { ConversationSelection, commitPreparedSelection } from '../product/conversationSelection';
@@ -25,17 +26,22 @@ import { debugError } from '../utils/debug';
 import { bindPageHideCallTermination } from '../calls/pagehideTermination';
 import { CALLS_PAUSED_NUMBER_CHANGED, CHECK_BEFORE_CALLING, callAttemptClearsError, checkFailureKind } from '../calls/callLaunchReadiness';
 import { loadVodozemacBindings } from '../crypto/vodozemacModule';
-import { readConversationDescriptors, removeConversationDescriptor, saveConversationDescriptor, updateConversationDescriptor, type ConversationDescriptor } from '../product/sessionStore';
+import { readConversationDescriptors, readRemovedRooms, removeConversationDescriptor, saveConversationDescriptor, updateConversationDescriptor, type ConversationDescriptor } from '../product/sessionStore';
 import { readProfileName, readLocalProfile, writeProfileName } from '../product/profileStore';
-import { readPrivacyPreferences, writePrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
-import { deliverNotification } from '../product/notifications';
-import { addUnread, clearUnread, planIncomingMessage, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
-import { readMutedChats, setChatMuted as persistChatMuted } from '../product/mutedChats';
+import { PRIVACY_PREFERENCES_KEY, readPrivacyPreferences, updateStoredPrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
+import { closeNotifications, deliverNotification, notificationSenderName, notificationTag } from '../product/notifications';
+import { bootAccountState, createLockGate, lockVaultSession, openLockChannel } from '../product/sessionLock';
+import { callKeepsAppInUse, createIdleLockWatcher } from '../product/idleLock';
+import { addUnread, callAlertStep, clearUnread, isMuteActive, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
+import { mutedRooms, nextMuteExpiry, readMuteTimes, setChatMute, type MuteChoice, type MuteTimes } from '../product/mutedChats';
+import { dropChatListEntry, entryFromHistory, mergeChatList, readChatList, saveChatList, withoutRooms, type ChatListEntry, type ChatListSnapshot } from '../product/chatListSnapshot';
 import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemoval';
 import { readUnread, sanitizeUnread, writeUnread } from '../product/unreadStore';
 import { playMessageSound } from '../utils/sounds';
 import { prepareHeldTextRetry, prepareMessageAcceptance, readMessages, writeMessages } from '../product/messageStore';
+import { readSearchHistory } from '../product/searchHistory';
 import { createRoomState, updateRoomState, type RoomState } from '../product/roomState';
+import { NOT_SENT_STILL_OPENING, QueuedSends, flushQueuedSends, isQueuedSendId, openableWhileJoining, queuedSendAllowed } from '../product/queuedSends';
 import { encodeSignedModernInvitation, type ParsedModernInvite } from '../utils/urlHash';
 
 import { PROFILE_PREFIX, decodeProfileMessage, encodeProfileMessage, prepareProfileAcceptance } from '../product/profileMetadata';
@@ -192,15 +198,34 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [channelHash, setChannelHash] = useState<string>('');
   const [roomStates, setRoomStates] = useState<Record<string, RoomState<ModernConversation>>>({});
   const roomStatesRef = useRef(roomStates); roomStatesRef.current = roomStates;
-  const [pendingConversation, setPendingConversation] = useState<{ roomId: string; operationId: number }>();
+  const [pendingConversation, setPendingConversation] = useState<{ roomId: string; operationId: number; fallback?: boolean }>();
   const [conversationOpenError, setConversationOpenError] = useState<{ roomId: string; operationId: number; code: SafeDiagnosticCode }>();
   const conversationOpenGeneration = useRef(0);
   const roomObservation = useRef<AbortController>();
   useEffect(() => () => roomObservation.current?.abort(), []);
   const [activeCallRoomId, setActiveCallRoomId] = useState<string>();
   const activeCallRoomIdRef = useRef<string>();
-  const activeRoom = channelHash ? roomStates[channelHash] : undefined;
-  const messages = activeRoom?.messages ?? [];
+  // Web gap 5: with no chat on screen yet (after unlock, the first chat tapped on a phone, or only your own
+  // unanswered invitation joined), the saved chat being opened is shown at once, so its history and composer are
+  // there while the room joins. Only an accepted, established saved contact qualifies; a chat already on screen is
+  // never replaced before the new one is ready.
+  const joinedDescriptor = channelHash ? conversations.find((item) => item.roomId === channelHash) : undefined;
+  const chatOnScreen = Boolean(channelHash) && !(joinedDescriptor?.relationship === 'invitation' && !joinedDescriptor.remoteAddress);
+  // A fallback candidate of the unlock restore (the first saved chat failed) is never shown: the composer must not
+  // move to another contact under the person's typing. A contact whose number changed is never shown here either.
+  const openingDescriptor = !chatOnScreen && pendingConversation && !pendingConversation.fallback && pendingConversation.roomId !== channelHash
+    && openableWhileJoining(savedContactVerification[pendingConversation.roomId])
+    ? conversations.find((item) => item.roomId === pendingConversation.roomId &&
+      item.relationship === 'accepted' && item.bootstrapState === 'ESTABLISHED' && Boolean(item.remoteAddress) && Boolean(item.remoteIdentityCommitment) && !item.locallyArchived) : undefined;
+  const openingRoomId = openingDescriptor?.roomId;
+  const displayedRoomId = openingRoomId || channelHash || '';
+  /** What the chat on screen shows (may be a chat still opening). Only the message list and composer read it. */
+  const displayedMessages = (displayedRoomId ? roomStates[displayedRoomId]?.messages : undefined) ?? [];
+  /** The joined room's own history: the only list that is persisted, diagnosed or retried under channelHash. */
+  const joinedRoom = channelHash ? roomStates[channelHash] : undefined;
+  const joinedMessages = joinedRoom?.messages;
+  // `messages` keeps its meaning (the joined room's list, paired with channelHash by every other reader).
+  const messages = joinedMessages ?? [];
   const setRoomState = useCallback((roomId: string, update: Partial<Omit<RoomState<ModernConversation>, 'roomId'>>) => {
     setRoomStates(current => updateRoomState(current, roomId, update));
   }, []);
@@ -216,29 +241,52 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [setRoomMessages]);
   // N1: unread badges, per-chat mute (encrypted vault), message sound and background notification.
   const [unreadCounts, setUnreadCounts] = useState<UnreadCounts>({});
-  const [mutedChats, setMutedChats] = useState<string[]>([]);
-  const mutedChatsRef = useRef(mutedChats); mutedChatsRef.current = mutedChats;
+  // Mute end times per chat (null = Always). `muteClock` moves on when a timed mute ends, so the list redraws then.
+  const [muteTimes, setMuteTimes] = useState<MuteTimes>({});
+  const muteTimesRef = useRef(muteTimes); muteTimesRef.current = muteTimes;
+  const [muteClock, setMuteClock] = useState(() => Date.now());
+  const mutedChats = useMemo(() => mutedRooms(muteTimes, muteClock), [muteTimes, muteClock]);
+  const mutedNow = (roomId: string): boolean => isMuteActive(muteTimesRef.current[roomId], Date.now());
   const openRoomRef = useRef(channelHash); openRoomRef.current = channelHash;
+  /** Writes a pending chat-list snapshot now (page hide, lock). Set by the chat-list block below. */
+  const flushChatListRef = useRef<() => Promise<void>>(async () => undefined);
   const [notificationOfferAnswered, setNotificationOfferAnswered] = useState(false);
-  const alertIncomingMessage = useCallback((roomId: string, text: string): void => {
+  /** `senderChecked`: the contact is checked on this device and unchanged. Only then may an alert name them (see product/notifications). */
+  const alertIncomingMessage = useCallback((roomId: string, text: string, senderChecked = false): void => {
     const preferences = privacyPreferencesRef.current;
     const plan = planIncomingMessage({
       roomId, openRoomId: openRoomRef.current || undefined,
       pageVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
-      muted: mutedChatsRef.current.includes(roomId), soundsEnabled: preferences.ringtoneEnabled, notificationsEnabled: preferences.notificationsEnabled,
+      muted: mutedNow(roomId), soundsEnabled: preferences.ringtoneEnabled, notificationsEnabled: preferences.notificationsEnabled,
     });
     if (plan.unread) setUnreadCounts((current) => addUnread(current, roomId));
     if (plan.sound) playMessageSound();
     if (plan.notify) {
-      const descriptor = conversationsRef.current.find((item) => item.roomId === roomId);
-      const sender = descriptor ? contactDisplayName(descriptor.label, roomId, descriptor.remoteDisplayName, descriptor.localNickname) : undefined;
+      const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
       // The encrypted vault list is the only mute list here; the old plain list must not silently block notifications.
-      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), preview: text }, { ...preferences, mutedConversations: [] });
+      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), senderChecked, preview: text }, { ...preferences, mutedConversations: [] }, undefined, () => window.focus());
     }
+  }, []);
+  // Call alerts while the tab is open but not looked at. One per ringing call; a missed call replaces it (shared tag).
+  const ringingCallAlerts = useRef(new Set<string>());
+  const alertCall = useCallback((kind: 'incoming-call' | 'missed-call', roomId: string, senderChecked: boolean): void => {
+    const preferences = privacyPreferencesRef.current;
+    if (!shouldAlertCall({
+      pageVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
+      pageFocused: typeof document === 'undefined' || document.hasFocus(),
+      // Mute silences messages, not calls (like WhatsApp): a call in a muted chat still rings and still alerts.
+      muted: false, notificationsEnabled: preferences.notificationsEnabled,
+      permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+    })) return;
+    const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
+    // Clicking brings this tab forward; the call overlay is already on screen while the call rings.
+    deliverNotification({ kind, conversationId: roomId, ...(sender ? { sender } : {}), senderChecked },
+      { ...preferences, mutedConversations: [] }, undefined, () => window.focus());
   }, []);
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const localCallHistory = useRef(new LocalCallHistory());
   const historyVault = useRef(vault); historyVault.current = vault;
+  const lockGate = useRef(createLockGate());
   const [callActive, setCallActive] = useState<boolean>(false);
   const [callStatus, setCallStatus] = useState<string>('');
   const [callDuration, setCallDuration] = useState<number>(0);
@@ -252,6 +300,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [cameraEnabled, setCameraEnabledState] = useState(false);
   const [callError, setCallError] = useState<string>();
   useEffect(() => { if (callAttemptClearsError(callLifecycleState)) setCallError(undefined); }, [callLifecycleState]);
+  const callLifecycleRef = useRef(callLifecycleState); callLifecycleRef.current = callLifecycleState;
   const callActiveRef = useRef(callActive);
   const modernCallIdRef = useRef(modernCallId);
   callActiveRef.current = callActive;
@@ -270,7 +319,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       await chatInstance.init();
       setChat(chatInstance);
       const metadata = await new IndexedDbVaultPersistence().loadMetadata();
-      setAccountState(metadata ? 'locked' : 'new');
+      setAccountState(bootAccountState(metadata));
     } catch (err) {
       debugError('Chat initialization failed', err);
       throw err;
@@ -305,6 +354,11 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setModernCallComposition(null);
       setModernCallId(undefined);
       setActiveCallRoomId(undefined);
+      // The call receiver is gone, so no call can still be active (a stale flag would also pause the idle lock).
+      callActiveRef.current = false;
+      setCallActive(false);
+      setIsIncomingCall(false);
+      setCallLifecycleState('idle');
       const linkObj = await chat.getLink();
       return { roomId: linkObj.hash, secret: linkObj.secret, controlCapability: linkObj.controlCapability, link: linkObj.link, absoluteLink: linkObj.absoluteLink };
     } catch (err) {
@@ -316,8 +370,19 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const openModernVault = async (passphrase: string): Promise<BrowserSecureStorage> => {
     const persistence = new IndexedDbVaultPersistence();
     const vault = new BrowserSecureStorage(persistence);
-    if (await persistence.loadMetadata()) await vault.unlock(passphrase);
-    else await vault.initializeWithPassphrase(passphrase);
+    lockGate.current.beginUnlock();
+    try {
+      if (await persistence.loadMetadata()) await vault.unlock(passphrase);
+      else await vault.initializeWithPassphrase(passphrase);
+    } catch (error) { lockGate.current.cancelUnlock(); throw error; }
+    // Another tab locked while the key was being derived: lock again instead of opening.
+    if (lockGate.current.finishUnlock()) {
+      vault.lock();
+      setAccountState('locked');
+      window.location.reload();
+      throw new Error('Locked from another tab.');
+    }
+    historyVault.current = vault;
     setVault(vault);
     setProfileDisplayNameState(await readProfileName(vault).catch(() => undefined) ?? 'You');
     setAccountState('ready');
@@ -357,6 +422,12 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           return;
         }
         const event = localCallHistory.current.observe(session);
+        const { alert: callAlert, closeRinging } = callAlertStep({ callId: session.callId, state: session.state, outcome: event?.callEvent?.outcome, direction: event?.callEvent?.direction }, ringingCallAlerts.current);
+        // When this call stops ringing (answered, declined, ended, missed), its ringing alert goes, even with the tab in front.
+        if (closeRinging) closeNotifications(notificationTag('incoming-call', session.conversationId));
+        // Read the contact fresh: a name may appear only while it is still checked and unchanged.
+        if (callAlert) void conversation.getContact().then((contact) => contact?.verification === 'verified' && contact.changeStatus === 'unchanged', () => false)
+          .then((senderChecked) => alertCall(callAlert, session.conversationId, senderChecked));
         if (event) {
           void writeMessages(receiverVault, session.conversationId, [event]).then(() => {
             if (historyVault.current !== receiverVault || receiverVault.isLocked()) return;
@@ -715,7 +786,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           afterCommit: async () => {
             setMessages((previous) => previous.some((item) => item.id === envelopeId) ? previous : [...previous, message]);
             if (message.text.startsWith('k3ncrypt-file-')) setRoomState(descriptor.roomId, { fileReferences: [...new Set([...(roomStatesRef.current[descriptor.roomId]?.fileReferences ?? []), message.text])] });
-            alertIncomingMessage(descriptor.roomId, message.text);
+            const sender = await conversation.getContact().catch(() => undefined);
+            alertIncomingMessage(descriptor.roomId, message.text, sender?.verification === 'verified' && sender.changeStatus === 'unchanged');
             if (selectedConversation.current === conversation && conversation.hasEstablishedSession()) {
               const contact = await conversation.getContact();
               if (!callActiveRef.current && contact?.verification === 'verified' && contact.changeStatus === 'unchanged') {
@@ -922,7 +994,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           ...(snapshot?.inboundFailureCategory ? { inboundFailureCategory: snapshot.inboundFailureCategory } : {}),
           ...(snapshot?.connectionFailureCategory ? { connectionFailureCategory: snapshot.connectionFailureCategory } : {}),
           selectedRoom: channelHash,
-          activeMessageMetadata: messages.map(message => ({ id: message.id, type: message.type, ...(message.delivery ? { delivery: message.delivery } : {}), textLength: message.text.length })),
+          activeMessageMetadata: (joinedMessages ?? []).map(message => ({ id: message.id, type: message.type, ...(message.delivery ? { delivery: message.delivery } : {}), textLength: message.text.length })),
         };
       };
       target.__K3NCRYPT_TEST_ROOM_LIFECYCLE__ = async () => {
@@ -947,16 +1019,17 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       };
     }
     return () => { delete target.__K3NCRYPT_ACTIVE_CRYPTO_DIAGNOSTICS__; delete target.__K3NCRYPT_TEST_ROOM_LIFECYCLE__; };
-  }, [channelHash, messages, vault]);
+  }, [channelHash, joinedMessages, vault]);
 
   useEffect(() => {
-    const history = activeRoom?.messages;
+    // Only the joined room's own list, and never a waiting "Sending…" placeholder (those live in memory only).
+    const history = joinedMessages?.filter((message) => !isQueuedSendId(message.id));
     const roomId = channelHash;
     if (roomId && history) {
       for (const message of history) testOnlyMessageFlow(message.id, roomId, 'react-history-projection', message.delivery ?? 'accepted');
     }
     if (vault && channelHash && protocolMode === 'modern' && history) void writeMessages(vault, channelHash, history).catch((error) => debugError('Message history persistence failed', error));
-  }, [activeRoom?.messages, channelHash, protocolMode, vault]);
+  }, [joinedMessages, channelHash, protocolMode, vault]);
 
   const createModernChannel = useCallback(async (passphrase: string, displayName?: string): Promise<string> => {
     if (!chat) throw new Error('Chat not initialized');
@@ -1004,6 +1077,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               const peer = await background.getContact();
               return { updates: await prepareProfileAcceptance(vault, descriptor.roomId, text, peer?.changeStatus === 'unchanged' ? peer.identityId : undefined), afterCommit: async () => { await refreshConversations(vault); } };
             }
+            // Known gap (predates the chat-list snapshot): a message accepted on this short profile connection goes
+            // to the encrypted history only, not to roomStates, so its chat-list row updates when the chat is opened.
             return { updates: [await prepareMessageAcceptance(vault, descriptor.roomId, { ...displayMessage('contact', text, 'received'), id })] };
           });
           await shareProfile(background, vault, details.ownFingerprint);
@@ -1055,10 +1130,11 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const reconnectFirstConversation = async (secureVault: BrowserSecureStorage, descriptors: ConversationDescriptor[]): Promise<void> => {
     const operationId = ++conversationOpenGeneration.current;
     const current = () => conversationOpenGeneration.current === operationId && !secureVault.isLocked();
+    let attempt = 0;
     for (const descriptor of descriptors) {
       if (descriptor.locallyArchived) continue;
       if (!current()) return;
-      setPendingConversation({ roomId: descriptor.roomId, operationId });
+      setPendingConversation({ roomId: descriptor.roomId, operationId, ...(attempt++ > 0 ? { fallback: true } : {}) });
       try {
         // Startup keeps the room-status probe so server-side expiry or deletion is reported at unlock;
         // it runs after the unlock screen has closed.
@@ -1252,9 +1328,114 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     [chat, modern]
   );
 
+  // Web gap 5 (Android K3-202): Send while the chat is still joining. Memory only; see product/queuedSends.
+  const queuedSends = useRef(new QueuedSends());
+  const refusedQueuedSends = useRef(new Map<string, { roomId: string; text: string }>());
+  const [queuedSendVersion, setQueuedSendVersion] = useState(0);
+  const queueableDescriptor = (roomId: string, text: string): ConversationDescriptor | undefined => {
+    if (!roomId || roomId !== displayedRoomId || !vault || vault.isLocked() || accountState !== 'ready' || text.startsWith('k3ncrypt-')) return undefined;
+    if (!openableWhileJoining(savedContactVerification[roomId])) return undefined;
+    const descriptor = conversationsRef.current.find((item) => item.roomId === roomId);
+    return descriptor && descriptor.relationship === 'accepted' && descriptor.bootstrapState === 'ESTABLISHED' && descriptor.remoteAddress && descriptor.remoteIdentityCommitment
+      ? descriptor : undefined;
+  };
+
+  /** The normal encrypted send for a joined room, replacing a queued "Sending…" placeholder in place. */
+  const sendQueuedText = async (conversation: ModernConversation, secureVault: BrowserSecureStorage, ownAddress: string, roomId: string, text: string, placeholderId: string): Promise<void> => {
+    const outgoing = { ...displayMessage(ownAddress, text, 'sent'), delivery: 'pending' as const };
+    const place = (message: Message) => setRoomMessages(roomId, (current) => current.some((item) => item.id === placeholderId)
+      ? current.map((item) => item.id === placeholderId ? message : item) : [...current, message]);
+    try {
+      const clientId = await conversation.sendWithReceipt(text, async (id) => prepareMessageAcceptance(secureVault, roomId, { ...outgoing, id }));
+      const accepted = acceptedDeliveries.current.delete(clientId);
+      const rejected = rejectedDeliveries.current.delete(clientId);
+      place({ ...outgoing, id: clientId, relayAccepted: storedDeliveries.current.delete(clientId) || accepted, delivery: accepted ? 'accepted' : rejected ? 'failed' : 'pending' });
+    } catch (error) {
+      place({ ...outgoing, delivery: 'failed' });
+      debugError('Message send failed', error);
+      throw error;
+    }
+  };
+
+  /** Nothing was sent. The text stays visible as "Not sent"; Retry (joined room only) goes through the normal send. */
+  const refuseQueued = (entry: { id: string; roomId: string; text: string }): void => {
+    refusedQueuedSends.current.set(entry.id, { roomId: entry.roomId, text: entry.text });
+    setRoomMessages(entry.roomId, (current) => current.map((item) => item.id === entry.id ? { ...item, delivery: 'held' } : item));
+  };
+
+  // An open that ends without joining that chat (failed, superseded, or the restore moved on) does not leave texts
+  // "Sending…" to go out much later: they become "Not sent".
+  const lastPendingRoom = useRef<string>();
+  useEffect(() => {
+    const previous = lastPendingRoom.current;
+    lastPendingRoom.current = pendingConversation?.roomId;
+    if (!previous || previous === pendingConversation?.roomId || previous === channelHash) return;
+    queuedSends.current.takeAll(previous).forEach(refuseQueued);
+  }, [pendingConversation, channelHash]);
+
+  // Joined: send what waited for this room, once each, in order, after the same identity checks.
+  useEffect(() => {
+    const roomId = channelHash;
+    if (!roomId || protocolMode !== 'modern' || !modern || !vault || !userId || queuedSends.current.size(roomId) === 0) return;
+    const conversation = modern; const secureVault = vault; const ownAddress = userId;
+    const ready = () => openRoomRef.current === roomId && selectedConversation.current === conversation && historyVault.current === secureVault && !secureVault.isLocked();
+    void flushQueuedSends(queuedSends.current, roomId, {
+      ready,
+      allowed: async (entry) => conversation.hasEstablishedSession() && conversation.getSessionHealth() !== 'unhealthy' &&
+        queuedSendAllowed(entry.pin, await conversation.getContact(), conversationsRef.current.find((item) => item.roomId === roomId)),
+      send: (entry) => sendQueuedText(conversation, secureVault, ownAddress, roomId, entry.text, entry.id),
+      refused: refuseQueued,
+    });
+  }, [channelHash, modern, protocolMode, queuedSendVersion, userId, vault]);
+
+  // Lock or leaving the account: forget everything that waited (it was never stored).
+  useEffect(() => {
+    if (plaintextSession) return;
+    const dropped = new Set(queuedSends.current.dropAll());
+    refusedQueuedSends.current.forEach((_, id) => dropped.add(id));
+    refusedQueuedSends.current.clear();
+    if (dropped.size) setRoomStates((current) => Object.fromEntries(Object.entries(current).map(([roomId, room]) =>
+      [roomId, room.messages.some((item) => dropped.has(item.id)) ? { ...room, messages: room.messages.filter((item) => !dropped.has(item.id)) } : room])));
+  }, [plaintextSession]);
+
+  // A removed chat loses its waiting texts.
+  useEffect(() => {
+    const dropped = queuedSends.current.retainRooms(new Set(conversations.map((item) => item.roomId)));
+    dropped.forEach((ids, roomId) => setRoomMessages(roomId, (current) => current.filter((item) => !ids.includes(item.id))));
+    refusedQueuedSends.current.forEach((item, id) => { if (!conversations.some((saved) => saved.roomId === item.roomId)) refusedQueuedSends.current.delete(id); });
+  }, [conversations, setRoomMessages]);
+
+  // A chat shown while it opens gets its saved history at once (read from this device only).
+  useEffect(() => {
+    const roomId = openingRoomId; const secureVault = vault;
+    if (!roomId || !secureVault || secureVault.isLocked()) return undefined;
+    let live = true;
+    void readMessages(secureVault, roomId).then((history) => {
+      if (!live || historyVault.current !== secureVault) return;
+      setRoomMessages(roomId, (current) => {
+        const known = new Set(current.map((item) => item.id));
+        const missing = history.filter((item) => !known.has(item.id));
+        return missing.length ? [...missing, ...current].sort((left, right) => left.timestamp.getTime() - right.timestamp.getTime()) : current;
+      });
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [openingRoomId, vault, setRoomMessages]);
+
   // Send message
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, roomId?: string) => {
+      const target = roomId ?? channelHash;
+      const joined = protocolMode === 'modern' && Boolean(modern && vault && userId) && target === channelHash;
+      if (target && (!joined || queuedSends.current.busy(target))) {
+        const descriptor = queueableDescriptor(target, text);
+        if (descriptor) {
+          const entry = queuedSends.current.enqueue(target, text, { contactId: descriptor.remoteAddress!, identityId: descriptor.remoteIdentityCommitment! });
+          addMessage(target, { ...displayMessage(userId || 'me', text, 'sent'), id: entry.id, delivery: 'pending' });
+          setQueuedSendVersion((value) => value + 1);
+          return;
+        }
+        if (target !== channelHash) throw new Error(target === openingRoomId ? NOT_SENT_STILL_OPENING : 'Chat not ready');
+      }
       if (!userId || (protocolMode === 'legacy' && !chat) || (protocolMode === 'modern' && (!modern || !vault || !channelHash))) throw new Error('Chat not ready');
       const ownerRoomId = channelHash || 'legacy';
       const outgoing = { ...displayMessage(userId, text, 'sent'), delivery: 'pending' as const };
@@ -1296,11 +1477,19 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         throw err;
       }
     },
-    [addMessage, channelHash, chat, modern, protocolMode, userId, vault]
+    [addMessage, channelHash, chat, modern, protocolMode, userId, vault, displayedRoomId, accountState]
   );
 
   const retryMessage = useCallback(async (messageId: string): Promise<void> => {
-    const failed = messages.find((message) => message.id === messageId && message.type === 'sent' && ['failed', 'held'].includes(message.delivery ?? ''));
+    // Retry acts on the joined room only; a chat still opening offers no Retry.
+    if (openingRoomId) throw new Error('Message retry is unavailable.');
+    const refusedQueued = refusedQueuedSends.current.get(messageId);
+    if (refusedQueued && refusedQueued.roomId === channelHash) {
+      refusedQueuedSends.current.delete(messageId);
+      setRoomMessages(refusedQueued.roomId, (current) => current.filter((message) => message.id !== messageId));
+      return sendMessage(refusedQueued.text, refusedQueued.roomId);
+    }
+    const failed = (joinedMessages ?? []).find((message) => message.id === messageId && message.type === 'sent' && ['failed', 'held'].includes(message.delivery ?? ''));
     if (!failed) throw new Error('Message retry is unavailable.');
     const roomId = channelHash;
     if (failed.delivery === 'held') {
@@ -1338,7 +1527,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setRoomMessages(roomId, (current) => current.map((message) => message.id === messageId ? { ...message, delivery: 'failed' } : message));
       throw error;
     }
-  }, [addMessage, channelHash, chat, messages, modern, protocolMode, setRoomMessages, userId, vault]);
+  }, [addMessage, channelHash, chat, joinedMessages, modern, openingRoomId, protocolMode, sendMessage, setRoomMessages, userId, vault]);
 
   useEffect(() => {
     const retry = () => { if (modern) void modern.retryPending(); };
@@ -1348,10 +1537,55 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const updatePrivacyPreferences = useCallback((next: Partial<PrivacyPreferences>): void => {
     // The ref is updated at once so a call started right after (connection helper retry) sees the change.
-    const written = writePrivacyPreferences({ ...privacyPreferencesRef.current, ...next, analytics: false });
+    // Merged onto what is saved now, so values another tab saved meanwhile are kept.
+    const written = updateStoredPrivacyPreferences(next);
     privacyPreferencesRef.current = written;
     setPrivacyPreferences(written);
   }, []);
+
+  // Lock now and idle lock: the vault's own lock, the locked account state, then the boot path again (product/sessionLock).
+  const lockChannel = useRef<{ announce(): void; close(): void }>();
+  const lockSession = useCallback(async (options: { endCall?: () => Promise<unknown>; announce?: boolean } = {}): Promise<void> => {
+    // The last chat-list rows reach the vault before it locks and the page reloads.
+    await flushChatListRef.current().catch(() => undefined);
+    return lockVaultSession({
+    vault: historyVault.current, endCall: options.endCall, announce: options.announce ? () => lockChannel.current?.announce() : undefined,
+    closeAlerts: () => closeNotifications(), showLocked: () => setAccountState('locked'), reload: () => window.location.reload(),
+    });
+  }, []);
+  // A call is never cut silently: Lock now asks first and ends it on purpose.
+  const lockNow = useCallback(async (): Promise<void> => {
+    if (!callActiveRef.current) return lockSession({ announce: true });
+    if (!window.confirm('Locking ends your call and locks every open tab. Lock now?')) return;
+    return lockSession({ endCall: () => endCallRef.current(), announce: true });
+  }, [lockSession]);
+  // Lock now in any tab locks this one too; a call here ends, because the lock was explicit.
+  // Open from boot, so a tab that is still unlocking hears it too (product/sessionLock createLockGate).
+  useEffect(() => {
+    const channel = openLockChannel(() => {
+      if (lockGate.current.remoteLock() !== 'lock-now') return;
+      void lockSession({ endCall: callActiveRef.current ? () => endCallRef.current() : undefined });
+    });
+    lockChannel.current = channel;
+    return () => { channel.close(); if (lockChannel.current === channel) lockChannel.current = undefined; };
+  }, [lockSession]);
+  // Another tab changed a setting: take it, so this tab never writes its old value back.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== null && event.key !== PRIVACY_PREFERENCES_KEY) return;
+      const current = readPrivacyPreferences();
+      privacyPreferencesRef.current = current;
+      setPrivacyPreferences(current);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  // Idle lock never runs during a call (the person is on it); the count restarts when the call ends.
+  useEffect(() => {
+    if (accountState !== 'ready' || typeof window === 'undefined') return undefined;
+    const watcher = createIdleLockWatcher({ target: [window, document], minutes: privacyPreferences.idleLockMinutes, callInProgress: () => callKeepsAppInUse(callActiveRef.current, callLifecycleRef.current), onLock: () => { void lockSession(); } });
+    return () => watcher.stop();
+  }, [accountState, privacyPreferences.idleLockMinutes, lockSession]);
 
   const attachmentRequestHeaders = useCallback(async (operation: 'attachment:create' | 'attachment:read' | 'attachment:write' | 'attachment:delete' = 'attachment:read'): Promise<Record<string, string>> => {
     if (!modern || protocolMode !== 'modern') throw new Error('Protected media requires a modern private session.');
@@ -1867,9 +2101,12 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (live) muxConversations.current.delete(live);
     await purgeRemovedConversation(vault, roomId, descriptor.remoteAddress);
     await purgeProductRecords(vault, roomId);
-    if (mutedChatsRef.current.includes(roomId)) setMutedChats(await persistChatMuted(vault, roomId, false).catch(() => mutedChatsRef.current));
+    if (roomId in muteTimesRef.current) setMuteTimes(await setChatMute(vault, roomId, 'off', Date.now()).catch(() => muteTimesRef.current));
     setUnreadCounts((current) => clearUnread(current, roomId));
     setRoomStates((current) => { const next = { ...current }; delete next[roomId]; return next; });
+    // Gap 1: the removed chat's last event goes from memory and from the encrypted record at once.
+    setChatList((current) => withoutRooms(current, [roomId]));
+    await dropChatListEntry(vault, roomId).catch(() => undefined);
     setUnavailableConversations((items) => items.filter((item) => item.roomId !== roomId));
     if (openRoomRef.current === roomId) {
       setModern(null); setModernCallComposition(null); setModernCallId(undefined); setProtocolMode('legacy'); setChannelHash(''); setIsConnected(false);
@@ -1904,6 +2141,9 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setCallHistory(buildCallHistory(rooms));
   }, [vault, accountState, savedConversations]);
   useEffect(() => { if (accountState !== 'ready') setCallHistory([]); }, [accountState]);
+  // Search: one saved chat's decrypted history, read on this device only while unlocked. Never fetched from the network.
+  const readRoomHistory = useCallback((roomId: string): Promise<Message[]> =>
+    readSearchHistory({ storage: vault, ready: accountState === 'ready', saved: savedConversations }, roomId), [vault, accountState, savedConversations]);
   useEffect(() => {
     let active = true;
     if (!vault || !channelHash || accountState !== 'ready') { setFileDetails({}); return undefined; }
@@ -1921,17 +2161,73 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (roomId === channelHash) setFileDetails((current) => ({ ...current, [transferId]: details }));
   }, [vault, accountState, channelHash]);
 
-  // N1: mute list lives in the encrypted vault; the old plain-localStorage list only seeds it once.
+  // N1: mute times live in the encrypted vault; the old plain-localStorage list only seeds it once (as Always).
   useEffect(() => {
     let active = true;
-    if (!vault || accountState !== 'ready') { setMutedChats([]); return undefined; }
-    void readMutedChats(vault, privacyPreferencesRef.current.mutedConversations).then((list) => { if (active) setMutedChats(list); }).catch(() => undefined);
+    if (!vault || accountState !== 'ready') { setMuteTimes({}); return undefined; }
+    void readMuteTimes(vault, privacyPreferencesRef.current.mutedConversations).then((times) => { if (active) setMuteTimes(times); }).catch(() => undefined);
     return () => { active = false; };
   }, [vault, accountState]);
-  const setChatMuted = useCallback(async (roomId: string, muted: boolean): Promise<void> => {
+  useEffect(() => {
+    const now = Date.now();
+    // Loaded or changed while the clock was behind: catch up once, then wait for the next end time.
+    if (mutedRooms(muteTimes, muteClock).length !== mutedRooms(muteTimes, now).length) { setMuteClock(now); return undefined; }
+    const next = nextMuteExpiry(muteTimes, now);
+    if (next === undefined) return undefined;
+    const timer = window.setTimeout(() => setMuteClock(Date.now()), Math.min(next - now + 50, 2_147_000_000));
+    return () => window.clearTimeout(timer);
+  }, [muteTimes, muteClock]);
+  const setChatMuted = useCallback(async (roomId: string, choice: MuteChoice): Promise<void> => {
     if (!vault || accountState !== 'ready') return;
-    setMutedChats(await persistChatMuted(vault, roomId, muted, privacyPreferencesRef.current.mutedConversations));
+    setMuteTimes(await setChatMute(vault, roomId, choice, Date.now(), privacyPreferencesRef.current.mutedConversations));
   }, [vault, accountState]);
+  // Gap 1: each chat's last event for the list, from the encrypted vault. Updated from every room's messages in
+  // memory (incoming, sent, call events, a loaded history), so it follows exactly what this tab has seen.
+  const [chatList, setChatList] = useState<ChatListSnapshot>({});
+  const chatListLoadedFor = useRef<BrowserSecureStorage>();
+  useEffect(() => {
+    if (!vault || accountState !== 'ready') { chatListLoadedFor.current = undefined; setChatList({}); return undefined; }
+    let active = true;
+    void Promise.all([readChatList(vault), readRemovedRooms(vault)]).then(([saved, removed]) => {
+      if (!active || vault.isLocked()) return;
+      chatListLoadedFor.current = vault;
+      // Rows that changed while the saved record was loading are merged, not lost.
+      setChatList((current) => withoutRooms(mergeChatList(saved, current), removed));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [vault, accountState]);
+  useEffect(() => {
+    if (!vault || accountState !== 'ready' || vault.isLocked()) return;
+    const updates: Record<string, ChatListEntry | undefined> = {};
+    for (const [roomId, room] of Object.entries(roomStates)) if (room.messages.length > 0) updates[roomId] = entryFromHistory(room.messages.slice(-20));
+    setChatList((current) => mergeChatList(current, updates));
+  }, [roomStates, vault, accountState]);
+  // Writes are debounced; page hide and lock write the pending rows at once.
+  const chatListPending = useRef<{ vault: BrowserSecureStorage; rows: ChatListSnapshot }>();
+  const flushChatList = useCallback(async (): Promise<void> => {
+    const pending = chatListPending.current;
+    chatListPending.current = undefined;
+    if (!pending || pending.vault.isLocked() || historyVault.current !== pending.vault) return;
+    await saveChatList(pending.vault, pending.rows, await readRemovedRooms(pending.vault));
+  }, []);
+  flushChatListRef.current = flushChatList;
+  useEffect(() => {
+    if (!vault || accountState !== 'ready' || chatListLoadedFor.current !== vault || vault.isLocked()) return undefined;
+    // Only rows of saved chats are written; a removed chat is never written back.
+    const known = new Set(savedConversations.map((item) => item.roomId));
+    const rows = Object.fromEntries(Object.entries(chatList).filter(([roomId]) => known.has(roomId)));
+    if (Object.keys(rows).length === 0) return undefined;
+    chatListPending.current = { vault, rows };
+    const timer = window.setTimeout(() => { void flushChatList().catch(() => undefined); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [chatList, savedConversations, vault, accountState, flushChatList]);
+  useEffect(() => {
+    const flush = () => { void flushChatList().catch(() => undefined); };
+    const onHidden = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHidden);
+    return () => { window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', onHidden); };
+  }, [flushChatList]);
   // Reading a chat clears its badge: when it is open and the page is visible, now or when the tab returns to the front.
   useEffect(() => {
     const clearIfSeen = () => { if (channelHash && document.visibilityState === 'visible') setUnreadCounts((current) => clearUnread(current, channelHash)); };
@@ -1974,20 +2270,25 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (accept && typeof Notification !== 'undefined') await Notification.requestPermission().catch(() => undefined);
   }, []);
 
+  const backup = useMemo(() => accountState === 'ready' && vault && !vaultLocked ? createWebBackup(vault) : undefined, [accountState, vault, vaultLocked]);
   const value: ChatContextType = {
     unreadCounts,
     mutedChats,
+    muteTimes,
     setChatMuted,
+    chatList,
     notificationOffer,
     answerNotificationOffer,
     plaintextSession,
     chat,
     userId,
     channelHash,
+    openingRoomId,
     pendingConversation,
     conversationOpenError,
     activeCallRoomId,
     messages,
+    displayedMessages,
     isConnected,
     callActive,
     callStatus,
@@ -2012,6 +2313,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     savedConversations,
     callHistory,
     refreshCallHistory,
+    readRoomHistory,
     fileDetailsForReference,
     rememberFileDetails: rememberFileDetailsForRoom,
     savedContactVerification,
@@ -2021,6 +2323,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     sessionError,
     sessionNote,
     turnConfigured,
+    backup,
     sessionHealth,
     syncStatus,
     privacyPreferences,
@@ -2061,6 +2364,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setPendingInvitationDismissed,
     setConversationArchived,
     updatePrivacyPreferences,
+    lockNow,
     refreshPermissionStatus,
     attachmentRequestHeaders,
     fileTransferBinding,

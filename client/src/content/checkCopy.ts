@@ -55,9 +55,9 @@ export const checkCopy = {
 export const connectionCopy = {
   connected: 'Connected',
   connecting: 'Connecting…',
-  connectingHelp: 'Messages will send when connected.',
+  connectingHelp: 'Messages will send when you’re back online.',
   offline: 'You’re offline.',
-  offlineHelp: 'Messages will send when you’re back.',
+  offlineHelp: 'Messages will send when you’re back online.',
 };
 
 export const serverCopy = {

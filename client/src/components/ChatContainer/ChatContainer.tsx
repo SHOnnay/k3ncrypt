@@ -17,19 +17,30 @@ import { callStartFailureMessage } from '../../calls/callLaunchReadiness';
 import { CallOutcome } from './CallOutcome';
 import { emptyStateOpenStatus } from '../../product/conversationOpenCopy';
 import { contactDisplayName } from '../../content/copy';
+import { useFiles } from '../../context/FileContext';
+import { fileTransferCopy } from '../../product/fileTransferCopy';
+import { pendingUserWork } from '../../product/connectionStatus';
 
 interface ChatContainerProps {
   isHidden: boolean;
   onNewConversation: () => void;
   onVerifyContact: () => void;
+  /** Phone only: goes back up one level to the chat list. */
+  onBack?: () => void;
 }
 
-export const ChatContainer: React.FC<ChatContainerProps> = ({ isHidden, onNewConversation, onVerifyContact }) => {
-  const { startCall, startVideoCall, callLifecycleState, callError: remoteCallError, conversations, channelHash, protocolMode, pendingConversation, conversationOpenError } = useChat();
+export const ChatContainer: React.FC<ChatContainerProps> = ({ isHidden, onNewConversation, onVerifyContact, onBack }) => {
+  const { startCall, startVideoCall, callLifecycleState, callError: remoteCallError, conversations, channelHash, openingRoomId, protocolMode, pendingConversation, conversationOpenError, messages: joinedMessages, displayedMessages } = useChat();
+  const messages = displayedMessages ?? joinedMessages;
+  const { transfer } = useFiles();
   const [isStartingCall, setIsStartingCall] = useState<boolean>(false);
   const [callError, setCallError] = useState('');
   const isCallBusy = ['initiating', 'ringing', 'incoming', 'connecting', 'connected', 'ending'].includes(callLifecycleState);
-  const activeDescriptor = conversations.find((conversation) => conversation.roomId === channelHash);
+  // Web gap 5: a saved chat that is still opening (no other chat on screen) is shown at once.
+  const displayedRoomId = openingRoomId || channelHash || '';
+  const activeDescriptor = conversations.find((conversation) => conversation.roomId === displayedRoomId);
+  const [draftTyped, setDraftTyped] = useState(false);
+  const pendingWork = pendingUserWork({ messages, transferActive: fileTransferCopy(transfer).active, draftTyped });
   // Bug A: your own unaccepted invitation is not a chat. Its room stays connected underneath so
   // the first introduction can arrive; the chat area shows the empty state until someone accepts.
   const activeIsOwnInvitation = activeDescriptor?.relationship === 'invitation' && !activeDescriptor.remoteAddress;
@@ -84,11 +95,11 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ isHidden, onNewCon
     <>
       <CheckContactProvider value={onVerifyContact}>
       <div id="chat-container" className={`chat-container ${isHidden ? 'hidden' : ''}`}>
-        <ChatHeader onStartCall={handleStartCall} onStartVideoCall={handleStartVideoCall} disableStartCall={isCallBusy || isStartingCall} />
+        <ChatHeader pendingWork={pendingWork} onBack={onBack} onStartCall={handleStartCall} onStartVideoCall={handleStartVideoCall} disableStartCall={isCallBusy || isStartingCall} />
         {(callError || remoteCallError) && <div className="chat-call-error" role="alert">{remoteCallError || callError}</div>}
         {!callError && !remoteCallError && <CallOutcome />}
         <MessagesArea />
-        <ChatFooter onVerifyContact={onVerifyContact} />
+        <ChatFooter onVerifyContact={onVerifyContact} onDraftTyped={setDraftTyped} />
       </div>
       </CheckContactProvider>
     </>

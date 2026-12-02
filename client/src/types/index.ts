@@ -54,10 +54,14 @@ export interface ChatContextType {
   chat: IChatE2EE | null;
   userId: string;
   channelHash: string;
-  pendingConversation?: { roomId: string; operationId: number };
+  /** Web gap 5: the saved chat shown while it opens, when no other chat is on screen (none joined yet, or only your own unanswered invitation). */
+  openingRoomId?: string;
+  pendingConversation?: { roomId: string; operationId: number; fallback?: boolean };
   conversationOpenError?: { roomId: string; operationId: number; code: import('../product/safeDiagnostics').SafeDiagnosticCode };
   activeCallRoomId?: string;
   messages: Message[];
+  /** Web gap 5: the list of the chat on screen, which may be one still opening (openingRoomId). */
+  displayedMessages?: Message[];
   isConnected: boolean;
   callActive: boolean;
   callStatus: string;
@@ -84,6 +88,8 @@ export interface ChatContextType {
   /** UX A8: calls across saved chats, newest first, from local encrypted history. Empty while locked. */
   callHistory?: import('../product/callHistory').CallHistoryEntry[];
   refreshCallHistory?: () => Promise<void>;
+  /** Search: one saved chat's local decrypted history while unlocked; empty when locked or unknown. */
+  readRoomHistory?: (roomId: string) => Promise<Message[]>;
   /** UX A9: names and types of files in the open chat, keyed by transfer ID; remembered locally, encrypted. */
   fileDetailsForReference?: (reference: string) => import('../product/fileDetails').FileDetails | undefined;
   rememberFileDetails?: (roomId: string, reference: string, details: import('../product/fileDetails').FileDetails) => Promise<void>;
@@ -97,6 +103,8 @@ export interface ChatContextType {
   sessionNote?: string;
   /** True once the relay has handed out a real TURN server; "Always relay calls" is hidden until then. */
   turnConfigured?: boolean;
+  /** Backup v1 export, only while the vault is unlocked. A narrow surface, never the vault itself. No restore (K3-308). */
+  backup?: import('../product/backupExport').WebBackup;
   sessionHealth: 'healthy' | 'unhealthy' | 'renewal-pending';
   syncStatus: 'unavailable' | 'recovering' | 'ready' | 'blocked';
   privacyPreferences: PrivacyPreferences;
@@ -104,8 +112,13 @@ export interface ChatContextType {
 
   /** N1: unread messages per chat (this session), chats muted on this device (encrypted), and the one-time notification offer. */
   unreadCounts?: Readonly<Record<string, number>>;
+  /** Chats muted right now (a timed mute that has ended is not listed). */
   mutedChats?: readonly string[];
-  setChatMuted?: (roomId: string, muted: boolean) => Promise<void>;
+  /** Mute end time per chat: a number is when it ends, `null` is Always. Encrypted vault, in memory while unlocked. */
+  muteTimes?: import('../product/mutedChats').MuteTimes;
+  setChatMuted?: (roomId: string, choice: import('../product/mutedChats').MuteChoice) => Promise<void>;
+  /** Gap 1: each chat's last event for the list (encrypted vault, in memory while unlocked). */
+  chatList?: import('../product/chatListSnapshot').ChatListSnapshot;
   notificationOffer?: boolean;
   answerNotificationOffer?: (accept: boolean) => Promise<void>;
 
@@ -127,7 +140,8 @@ export interface ChatContextType {
   confirmDeviceEnrollment: () => Promise<void>;
   revokeDevice: (deviceId: string) => Promise<void>;
   joinChannel: (roomId: string, secret: string, controlCapability: string) => Promise<void>;
-  sendMessage: (text: string) => Promise<void>;
+  /** `roomId` defaults to the open chat. While that chat is still joining, the text waits and is sent once it joins. */
+  sendMessage: (text: string, roomId?: string) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   startCall: () => Promise<void>;
   startVideoCall: () => Promise<void>;
@@ -149,6 +163,8 @@ export interface ChatContextType {
   setPendingInvitationDismissed: (roomId: string, dismissed: boolean) => Promise<void>;
   setConversationArchived: (roomId: string, archived: boolean) => Promise<void>;
   updatePrivacyPreferences: (next: Partial<PrivacyPreferences>) => void;
+  /** Locks this tab's vault now and returns to the locked account screen. Optional so older test doubles still type-check. */
+  lockNow?: () => Promise<void>;
   refreshPermissionStatus: () => Promise<void>;
   fileTransferBinding: (verified: boolean) => Promise<import('@chat-e2ee/service').FileBinding>;
   attachmentRequestHeaders: (operation?: 'attachment:create' | 'attachment:read' | 'attachment:write' | 'attachment:delete') => Promise<Record<string, string>>;

@@ -10,3 +10,7 @@
 /* K3-307: quiet, centered, never styled as a trust badge. */
 .session-note { align-self: center; margin: 8px auto; padding: 3px 12px; border-radius: 999px; font-size: 12px;
   color: var(--text-muted, #767C84); background: color-mix(in srgb, currentColor 8%, transparent); text-align: center; }
+
+/* Opened from a search result: a brief ring around the found message. */
+.message.message--found { outline: 2px solid var(--brand); outline-offset: 3px; transition: outline-color .6s ease; }
+@media (prefers-reduced-motion: reduce) { .message.message--found { transition: none; } }

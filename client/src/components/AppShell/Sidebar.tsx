@@ -1,14 +1,18 @@
-import { callRowSummary } from '../../product/callHistory';
 import { badgeLabel } from '../../product/alerts';
 import { contactsCopy } from '../../content/checkCopy';
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { useChat } from '../../context/ChatContext';
-import { PlusIcon } from '../common/icons';
+import { LockIcon, PlusIcon } from '../common/icons';
 import { ApprovedIcon } from '../common/ApprovedIcon';
+import { U2Icon } from '../common/U2Icon';
 import { Avatar } from '../common/Avatar';
 import { contactDisplayName, copy } from '../../content/copy';
-import { classifySidebarConversations, conversationStateCopy, plainConversationState } from '../../product/conversationEligibility';
-import { conversationRowOpenStatus } from '../../product/conversationOpenCopy';
+import { classifySidebarConversations, plainConversationState } from '../../product/conversationEligibility';
+import { conversationRowPreview, relativeRowTime, rowEntry } from '../../product/chatListRows';
+import { orderByActivity } from '../../product/chatListSnapshot';
+import { currentMuteChoice, muteStatusLabel } from '../../product/mutedChats';
+import { MuteDialog } from '../ChatList/MuteDialog';
+import { RowDelivery } from '../ChatList/RowDelivery';
 import { ConversationArchiveButton } from './ConversationArchiveButton';
 import './AppShell.css';
 
@@ -32,18 +36,24 @@ interface SidebarProps {
   settingsOpen?: boolean;
 }
 
-const formatSidebarTime = (date?: Date): string => {
+/** Clock time today, then the weekday or a short date. */
+const formatSidebarTime = (date: Date | undefined, now: Date): string => {
   if (!date) return '';
+  if (date.toDateString() !== now.toDateString()) return relativeRowTime(date, now);
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection, onNavigate, onNewConversation, onOpenConversation, onOpenSettings, settingsOpen = false }) => {
-  const { channelHash, messages, conversations, savedConversations = conversations, sessionHealth, profileDisplayName, protocolMode, unavailableConversations = [], pendingConversation, conversationOpenError, accountState, unreadCounts = {}, mutedChats = [], setChatMuted, notificationOffer, answerNotificationOffer, pendingRemovals = 0 } = useChat();
+  const { channelHash, messages, conversations, savedConversations = conversations, sessionHealth, profileDisplayName, protocolMode, unavailableConversations = [], pendingConversation, conversationOpenError, accountState, unreadCounts = {}, mutedChats = [], muteTimes = {}, setChatMuted, chatList = {}, notificationOffer, answerNotificationOffer, pendingRemovals = 0, lockNow } = useChat();
   // Item 4: nothing about contacts while locked. accountState becomes 'ready' only after vault.unlock()
   // succeeds (openModernVault), so names can appear during the rest of "Unlocking…" but never before.
+  const [muteTarget, setMuteTarget] = useState<string>();
+  const muteOpener = useRef<HTMLElement | null>(null);
   if (accountState === 'locked' || accountState === 'checking') return <LockedSidebar />;
   const latest = messages.at(-1);
+  const now = new Date();
   const groups = classifySidebarConversations(savedConversations, unavailableConversations);
+  const chats = orderByActivity(groups.chats, Object.fromEntries(groups.chats.flatMap((item) => { const entry = rowEntry(item.roomId, { channelHash, latest, chatList }); return entry ? [[item.roomId, entry]] : []; })));
   const settleRows = shouldSettleRows(groups.chats.length > 0, Date.now());
   const displayName = (conversation: typeof conversations[number]) => contactDisplayName(conversation.label, conversation.roomId, conversation.remoteDisplayName, conversation.localNickname);
 
@@ -63,18 +73,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
       </button>
 
       <nav className="primary-navigation" aria-label="Main navigation">
-        <button type="button" className={activeSection === 'chats' ? 'active' : ''} onClick={() => onNavigate('chats')} aria-current={activeSection === 'chats' ? 'page' : undefined}><ApprovedIcon name="chat" /><span>Chats</span></button>
-        <button type="button" className={activeSection === 'contacts' ? 'active' : ''} onClick={() => onNavigate('contacts')} aria-current={activeSection === 'contacts' ? 'page' : undefined}><ApprovedIcon name="contacts" /><span>Contacts</span></button>
-        <button type="button" className={activeSection === 'calls' ? 'active' : ''} onClick={() => onNavigate('calls')} aria-current={activeSection === 'calls' ? 'page' : undefined}><ApprovedIcon name="call" /><span>Calls</span></button>
-        <button type="button" className={settingsOpen ? 'active' : ''} onClick={onOpenSettings} aria-current={settingsOpen ? 'page' : undefined}><ApprovedIcon name="settings" /><span>Settings</span></button>
+        <button type="button" className={activeSection === 'chats' ? 'active' : ''} onClick={() => onNavigate('chats')} aria-current={activeSection === 'chats' ? 'page' : undefined}><U2Icon name="chats" size={20} /><span>Chats</span></button>
+        <button type="button" className={activeSection === 'contacts' ? 'active' : ''} onClick={() => onNavigate('contacts')} aria-current={activeSection === 'contacts' ? 'page' : undefined}><U2Icon name="contacts" size={20} /><span>Contacts</span></button>
+        <button type="button" className={activeSection === 'calls' ? 'active' : ''} onClick={() => onNavigate('calls')} aria-current={activeSection === 'calls' ? 'page' : undefined}><U2Icon name="calls" size={20} /><span>Calls</span></button>
+        <button type="button" className={settingsOpen ? 'active' : ''} onClick={onOpenSettings} aria-current={settingsOpen ? 'page' : undefined}><U2Icon name="settings" size={20} /><span>Settings</span></button>
       </nav>
 
       <div className="conversation-section">
         <section aria-labelledby="sidebar-chats-heading">
         <p className="section-label" id="sidebar-chats-heading">Conversations</p>
-        {groups.chats.map((conversation, rowIndex) => {
-          const diagnostic = unavailableConversations.find(item => item.roomId === conversation.roomId);
-          const openStatus = conversationRowOpenStatus(conversation.roomId, { pending: pendingConversation, error: conversationOpenError });
+        {chats.map((conversation, rowIndex) => {
+          const entry = rowEntry(conversation.roomId, { channelHash, latest, chatList });
+          const preview = conversationRowPreview(conversation, { channelHash, latest, protocolMode, sessionHealth, pendingConversation, conversationOpenError, unavailable: unavailableConversations, chatList });
           const isActive = !isWelcomeActive && channelHash === conversation.roomId;
           const unread = unreadCounts[conversation.roomId] ?? 0;
           const muted = mutedChats.includes(conversation.roomId);
@@ -83,11 +93,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
           <button className={`conversation-row ${isActive ? 'active' : ''} ${settleRows ? 'conversation-row--settle' : ''}`} style={settleRows ? { '--row-index': rowIndex } as React.CSSProperties : undefined} type="button" aria-current={isActive ? 'true' : undefined} aria-busy={pendingConversation?.roomId === conversation.roomId ? true : undefined} onClick={() => onOpenConversation(conversation.roomId)}>
             <Avatar label={displayName(conversation)} size="medium" />
             <span className="conversation-copy">
-              <span className="conversation-name-row"><span className="conversation-name">{displayName(conversation)}</span><time>{channelHash === conversation.roomId ? formatSidebarTime(latest?.timestamp) : ''}</time>{unread > 0 && <span className={`conversation-badge ${muted ? 'conversation-badge--muted' : ''}`} role="status" aria-label={`${unread} unread`}>{badgeLabel(unread)}</span>}</span>
-              <span className="conversation-preview">{openStatus ?? (diagnostic ? conversationStateCopy(diagnostic) : conversation.bootstrapState === 'PENDING_REMOTE' || conversation.bootstrapState === 'PENDING_LOCAL' || conversation.relationship === 'invitation' && !conversation.remoteAddress ? 'Waiting for contact to accept' : conversation.bootstrapState === 'FAILED_OR_UNSUPPORTED' ? 'Invitation needs a compatible link' : channelHash === conversation.roomId && protocolMode === 'modern' && sessionHealth === 'unhealthy' ? 'Secure connection needs renewing' : channelHash === conversation.roomId && protocolMode === 'modern' && sessionHealth === 'renewal-pending' ? 'Waiting for your contact to confirm' : channelHash === conversation.roomId && latest?.callEvent ? callRowSummary(latest.callEvent).title : channelHash === conversation.roomId && latest?.text ? latest.text : channelHash === conversation.roomId ? 'Conversation open' : 'Saved on this device')}</span>
+              <span className="conversation-name-row"><span className="conversation-name">{displayName(conversation)}</span><time dateTime={entry ? new Date(entry.at).toISOString() : undefined}>{entry ? formatSidebarTime(new Date(entry.at), now) : ''}</time>{unread > 0 && <span className={`conversation-badge ${muted ? 'conversation-badge--muted' : ''}`} role="status" aria-label={`${unread} unread`}>{badgeLabel(unread)}</span>}</span>
+              <span className="conversation-preview">{entry?.preview && preview === entry.preview && <RowDelivery entry={entry} />}<bdi>{preview}</bdi></span>
             </span>
           </button>
-          {setChatMuted && <button type="button" className={`conversation-mute ${muted ? 'conversation-mute--on' : ''}`} aria-pressed={muted} aria-label={`${muted ? 'Unmute' : 'Mute'} ${displayName(conversation)}`} title={muted ? 'Muted: no sound, badge still shows' : 'Mute sound'} onClick={() => { void setChatMuted(conversation.roomId, !muted).catch(() => undefined); }}>{muted ? 'Muted' : 'Mute'}</button>}
+          {setChatMuted && <button type="button" className={`conversation-mute ${muted ? 'conversation-mute--on' : ''}`} aria-pressed={muted} aria-label={`${muted ? 'Unmute' : 'Mute'} ${displayName(conversation)}`} aria-haspopup="dialog" title={muted ? muteStatusLabel(muteTimes[conversation.roomId], now.getTime()) ?? 'Muted' : 'Silence message sounds and notifications; calls still ring'} onClick={(event) => { muteOpener.current = event.currentTarget; setMuteTarget(conversation.roomId); }}>{muted ? 'Muted' : 'Mute'}</button>}
           </div>
         ); })}
         {groups.chats.length === 0 && (
@@ -110,6 +120,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
         {groups.archived.length > 0 && <button className="invitation-local-action" type="button" onClick={() => onNavigate('contacts')}>Archived conversations ({groups.archived.length}) — manage in Contacts</button>}
       </div>
 
+      {muteTarget && setChatMuted && (() => {
+        const target = groups.chats.find((item) => item.roomId === muteTarget);
+        if (!target) return null;
+        return <MuteDialog name={displayName(target)} mutedStatus={muteStatusLabel(muteTimes[muteTarget], now.getTime()) ?? (mutedChats.includes(muteTarget) ? 'Muted' : undefined)} current={currentMuteChoice(muteTimes[muteTarget], mutedChats.includes(muteTarget))} returnFocusTo={muteOpener.current}
+          onCancel={() => setMuteTarget(undefined)} onChoose={(choice) => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, choice).catch(() => undefined); }} />;
+      })()}
       {notificationOffer && answerNotificationOffer && <div className="notification-offer" role="region" aria-label="Notifications">
         <span>Get a heads-up when a message arrives while this tab is in the background. It never shows what the message says unless you turn previews on in Settings.</span>
         <span className="notification-offer-actions">
@@ -121,6 +137,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
       <div className="sidebar-profile">
         <Avatar label={profileDisplayName} size="small" />
         <span><strong>{profileDisplayName}</strong><small>Your profile · this device</small></span>
+        {lockNow && <button className="sidebar-settings" type="button" onClick={() => { void lockNow(); }} aria-label="Lock now" title="Locks every open tab; a call in another tab ends."><LockIcon size={17} /></button>}
         <button className="sidebar-settings" type="button" onClick={onOpenSettings} aria-label="Open settings"><ApprovedIcon name="settings" size={17} /></button>
       </div>
     </aside>
@@ -135,10 +152,10 @@ const LockedSidebar: React.FC = () => (
     </div>
     <button className="new-conversation" type="button" disabled><PlusIcon size={17} />New conversation</button>
     <nav className="primary-navigation" aria-label="Main navigation">
-      <button type="button" disabled><ApprovedIcon name="chat" /><span>Chats</span></button>
-      <button type="button" disabled><ApprovedIcon name="contacts" /><span>Contacts</span></button>
-      <button type="button" disabled><ApprovedIcon name="call" /><span>Calls</span></button>
-      <button type="button" disabled><ApprovedIcon name="settings" /><span>Settings</span></button>
+      <button type="button" disabled><U2Icon name="chats" size={20} /><span>Chats</span></button>
+      <button type="button" disabled><U2Icon name="contacts" size={20} /><span>Contacts</span></button>
+      <button type="button" disabled><U2Icon name="calls" size={20} /><span>Calls</span></button>
+      <button type="button" disabled><U2Icon name="settings" size={20} /><span>Settings</span></button>
     </nav>
     <div className="conversation-section">
       <div className="conversation-placeholder" role="status"><strong>{contactsCopy.lockedTitle}</strong><span>{contactsCopy.lockedHelp}</span></div>

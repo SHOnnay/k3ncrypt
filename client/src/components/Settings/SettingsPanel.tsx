@@ -12,12 +12,17 @@ import { useServiceReachability } from './useServiceReachability';
 import { contactDisplayName } from '../../content/copy';
 import { useChat } from '../../context/ChatContext';
 import { useTheme } from '../../theme/ThemeContext';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { useIsPhone } from '../../hooks/useIsPhone';
 import { Avatar } from '../common/Avatar';
+import { MuteDialog } from '../ChatList/MuteDialog';
+import { currentMuteChoice, muteStatusLabel } from '../../product/mutedChats';
 import { StatusPill } from '../common/StatusPill';
 import { ThemeSwitcher } from '../common/ThemeSwitcher';
 import {
   ArrowLeftIcon,
   BellIcon,
+  ChevronRightIcon,
   CloseIcon,
   InfoIcon,
   LockIcon,
@@ -25,14 +30,18 @@ import {
   NetworkIcon,
   PaletteIcon,
   ShieldIcon,
+  StorageIcon,
   UserIcon,
 } from '../common/icons';
+import { BackupPanel } from './BackupPanel';
 import { SettingsRow } from './SettingsRow';
+import type { NotificationMode } from '../../product/preferences';
+import { IDLE_LOCK_CHOICES, type IdleLockMinutes } from '../../product/idleLock';
 import './SettingsPanel.css';
 import { classifySafeDiagnostic, logSafeFailure, type SafeDiagnosticCode } from '../../product/safeDiagnostics';
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
 
-type SettingsView = 'settings' | 'profile' | 'devices' | 'privacy' | 'notifications' | 'calls' | 'appearance' | 'network' | 'verification' | 'about' | 'advanced';
+type SettingsView = 'settings' | 'profile' | 'devices' | 'privacy' | 'notifications' | 'calls' | 'appearance' | 'network' | 'verification' | 'about' | 'advanced' | 'backup';
 
 interface SettingsPanelProps {
   isOpen: boolean;
@@ -52,11 +61,15 @@ const viewTitles: Record<SettingsView, string> = {
   network: 'Connection',
   about: 'About security',
   verification: 'Security',
+  backup: 'Backup',
 };
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialView = 'settings', onClose }) => {
   const [view, setView] = useState<SettingsView>(initialView);
-  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false } = useChat();
+  const { channelHash, mutedChats = [], muteTimes = {}, setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, lockNow, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false, backup } = useChat();
+  const [muteOpen, setMuteOpen] = useState(false);
+  const muteOpener = useRef<HTMLElement | null>(null);
+  const chatMuteStatus = channelHash ? muteStatusLabel(muteTimes[channelHash], Date.now()) ?? (mutedChats.includes(channelHash) ? 'Muted' : undefined) : undefined;
   const [verificationError, setVerificationError] = useState('');
   const [verificationDiagnostic, setVerificationDiagnostic] = useState<SafeDiagnosticCode>();
   useEffect(() => { if (isOpen) setView(initialView); }, [initialView, isOpen]);
@@ -77,6 +90,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
   const actionScope = useRef({ channelHash, ownFingerprint, accountState, isOpen, view });
   const currentScope = actionScope.current;
   if (currentScope.channelHash !== channelHash || currentScope.ownFingerprint !== ownFingerprint || currentScope.accountState !== accountState || currentScope.isOpen !== isOpen || currentScope.view !== view) actionScope.current = { channelHash, ownFingerprint, accountState, isOpen, view };
+  // One setting, same as Android. Names and text only ever appear for checked contacts; everyone else stays generic.
+  const notificationModeRow = <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notification previews</strong><small>Names and text appear only for checked contacts. Others always get the generic alert.</small></span><select aria-label="Notification previews" value={privacyPreferences.notificationMode} disabled={!privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationMode: event.target.value as NotificationMode })}><option value="generic">Generic: no name, no text</option><option value="sender">Name only</option><option value="preview">Name and short text</option></select></label>;
   const deviceEligible = accountState === 'ready' && protocolMode === 'modern' && !!ownFingerprint && !pendingConversation;
   const enrollmentEligible = deviceEligible && contactIdentity?.verification === 'verified' && contactIdentity.changeStatus === 'unchanged';
   const runDeviceAction = async (action: () => Promise<unknown>, failure: string) => {
@@ -118,6 +133,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
     }
   }, [isOpen]);
 
+  // Phone Back: a settings page goes back to Settings, Settings goes back to where you were.
+  const isPhone = useIsPhone();
+  useBackLayer(isPhone && isOpen, () => { if (view !== 'settings') { setView('settings'); return true; } onClose(); return undefined; });
   const panelRef = useRef<HTMLElement>(null);
   useModalKeyboard(isOpen, panelRef, onClose);
   useEffect(() => {
@@ -134,7 +152,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
         <header className="settings-panel__header">
           {view !== 'settings' ? (
             <button className="quiet-icon-button" type="button" onClick={() => setView('settings')} aria-label="Back to settings"><ArrowLeftIcon size={19} /></button>
-          ) : <span className="settings-panel__spacer" />}
+          ) : <span className="settings-panel__spacer u2-brand-tile" aria-hidden="true"><img src="/branding/k3ncrypt-cluster-white.svg" alt="" /></span>}
           <div><span className="eyebrow">Your private space</span><h2>{viewTitles[view]}</h2></div>
           <button className="quiet-icon-button" type="button" onClick={onClose} aria-label="Close settings"><CloseIcon size={19} /></button>
         </header>
@@ -142,27 +160,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
         <div className="settings-panel__body">
           {view === 'settings' && (
             <>
-              <div className="identity-card">
+              <button type="button" className="identity-card" onClick={() => setView('profile')} aria-label={`Profile: ${profileDisplayName}`}>
                 <Avatar label={profileDisplayName} size="large" />
                 <div><strong>{profileDisplayName}</strong><p>{protocolMode === 'modern' ? 'Your private space is on this device.' : 'Set up your private space to talk with your contacts.'}</p></div>
                 <StatusPill tone="quiet">Local</StatusPill>
-              </div>
+                <ChevronRightIcon size={17} />
+              </button>
               <section className="settings-group" aria-label="Personal settings">
                 <p className="settings-group__label">Personal</p>
                 <SettingsRow icon={<UserIcon size={18} />} title="Profile" description="Your name and local contact nicknames" onClick={() => setView('profile')} />
-                <SettingsRow icon={<PaletteIcon size={18} />} title="Appearance" description={theme === 'paper' ? 'Paper & Ink' : 'Slate Dusk'} onClick={() => setView('appearance')} />
+                <SettingsRow icon={<PaletteIcon size={18} />} tone="teal" title="Appearance" description={theme === 'bugged' ? 'Bugged' : theme === 'slate' ? 'Dark' : 'Light'} onClick={() => setView('appearance')} />
               </section>
               <section className="settings-group" aria-label="Security and devices">
                 <p className="settings-group__label">Security & devices</p>
                 <SettingsRow icon={<ShieldIcon size={18} />} title="Security" description="Your security number and checking contacts" onClick={() => setView('verification')} />
                 <SettingsRow icon={<LockIcon size={18} />} title="Devices" description="Review and approve devices" onClick={() => setView('devices')} />
+                <SettingsRow icon={<StorageIcon size={18} />} title="Backup" description="Recovery key and backup files" onClick={() => setView('backup')} />
                 <SettingsRow icon={<ShieldIcon size={18} />} title="Privacy" description="Conversation and device privacy" onClick={() => setView('privacy')} />
                 <SettingsRow icon={<NetworkIcon size={18} />} title="Connection" description="K3NCRYPT server and this conversation" onClick={() => setView('network')} />
               </section>
               <section className="settings-group" aria-label="Notifications and about">
                 <p className="settings-group__label">Notifications & about</p>
-                <SettingsRow icon={<BellIcon size={18} />} title="Notifications" description={privacyPreferences.notificationsEnabled ? 'Private alerts are on' : 'Notifications are off'} onClick={() => setView('notifications')} />
-                <SettingsRow icon={<MicIcon size={18} />} title="Calls" description="Ringtone and media permissions" onClick={() => setView('calls')} />
+                <SettingsRow icon={<BellIcon size={18} />} tone="warm" title="Notifications" description={privacyPreferences.notificationsEnabled ? 'Private alerts are on' : 'Notifications are off'} onClick={() => setView('notifications')} />
+                <SettingsRow icon={<MicIcon size={18} />} tone="teal" title="Calls" description="Ringtone and media permissions" onClick={() => setView('calls')} />
                 <SettingsRow icon={<InfoIcon size={18} />} title="About security" description="What K3NCRYPT protects, and what it can’t" status="Private beta" onClick={() => setView('about')} />
                 <SettingsRow icon={<InfoIcon size={18} />} title="Advanced" description="Technical details for troubleshooting" onClick={() => setView('advanced')} />
               </section>
@@ -171,7 +191,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
 
           {view === 'appearance' && (
             <section className="settings-detail">
-              <div className="detail-intro"><h3>Choose a feeling</h3><p>Appearance stays on this device and never changes how your conversations work.</p></div>
+              <div className="detail-intro"><h3>Appearance</h3><p>Appearance stays on this device and never changes how your conversations work.</p></div>
               <ThemeSwitcher />
             </section>
           )}
@@ -194,11 +214,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <div className="detail-intro"><h3>Your privacy choices</h3><p>Preferences apply in this browser. Fixed protections and browser permissions are shown separately.</p></div>
               <section className="panel-group" aria-labelledby="protection-title"><h4 id="protection-title">App protection</h4><div className="preference-list">
                 <SettingsRow icon={<LockIcon size={17} />} title="Passphrase lock" description="Your keys and saved messages are locked with your passphrase. This can’t be turned off." status={accountState === 'ready' ? 'Unlocked' : accountState === 'locked' ? 'Locked' : 'Not open'} />
+                <label className="settings-row"><span className="settings-row__icon"><LockIcon size={17} /></span><span className="settings-row__copy"><strong>Lock when idle</strong><small>Locks this tab after no typing or pointer use. Not during a call. Other open tabs lock on their own timer.</small></span><select aria-label="Lock when idle" value={privacyPreferences.idleLockMinutes} onChange={(event) => updatePrivacyPreferences({ idleLockMinutes: Number(event.target.value) as IdleLockMinutes })}>{IDLE_LOCK_CHOICES.map((minutes) => <option key={minutes} value={minutes}>{minutes === 0 ? 'Off' : `After ${minutes} minutes`}</option>)}</select></label>
                 <SettingsRow icon={<ShieldIcon size={17} />} title="End-to-end encryption" description="Messages are encrypted on your devices. Checking a contact is a separate step." status="Built in" />
-              </div></section>
+              </div>{lockNow && accountState === 'ready' && <button className="btn btn--secondary" type="button" title="Locks every open tab; a call in another tab ends." onClick={() => { void lockNow(); }}>Lock now</button>}</section>
               <section className="panel-group" aria-labelledby="alerts-title"><h4 id="alerts-title">Notifications and previews</h4><div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Allow this open app to show alerts when browser permission is granted</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={event => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
-                <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notification previews</strong><small>Include message text in permitted system alerts</small></span><input type="checkbox" checked={privacyPreferences.notificationPreviews} disabled={!privacyPreferences.notificationsEnabled} onChange={event => updatePrivacyPreferences({ notificationPreviews: event.target.checked })} /></label>
+                {notificationModeRow}
                 <SettingsRow icon={<BellIcon size={17} />} title="Browser notification permission" description="Change this in your browser’s site settings. Enabling alerts here does not grant browser permission or wake a closed app." status={permissionLabel(notificationPermission)} />
               </div></section>
               <section className="panel-group" aria-labelledby="screen-title"><h4 id="screen-title">Screen privacy</h4><div className="preference-list">
@@ -222,8 +243,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <div className="detail-intro"><h3>Private notifications</h3><p>By default, alerts identify K3NCRYPT and the event, never the sender or message content.</p></div>
               <div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Show new message, call, and security event alerts</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
-                <label className="settings-row"><span className="settings-row__icon"><LockIcon size={17} /></span><span className="settings-row__copy"><strong>Message previews</strong><small>Show content only if you explicitly choose to</small></span><input type="checkbox" checked={privacyPreferences.notificationPreviews} disabled={!privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationPreviews: event.target.checked })} /></label>
-                {channelHash && <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Mute this conversation</strong><small>No sound or system notification for this conversation. Its unread count still shows.</small></span><input type="checkbox" aria-label="Mute this conversation" checked={mutedChats.includes(channelHash)} disabled={!setChatMuted} onChange={(event) => { void setChatMuted?.(channelHash, event.target.checked).catch(() => undefined); }} /></label>}
+                {notificationModeRow}
+                {channelHash && <button type="button" className="settings-row" aria-haspopup="dialog" disabled={!setChatMuted} onClick={(event) => { muteOpener.current = event.currentTarget; setMuteOpen(true); }}><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Mute this conversation</strong><small>{chatMuteStatus ? `${chatMuteStatus}. ` : ''}Message sounds and notifications are silenced for this conversation. Calls still ring, and its unread count still shows.</small></span></button>}
+                {channelHash && muteOpen && setChatMuted && <MuteDialog name="this conversation" mutedStatus={chatMuteStatus} current={currentMuteChoice(muteTimes[channelHash], !!chatMuteStatus)} returnFocusTo={muteOpener.current} onCancel={() => setMuteOpen(false)} onChoose={(choice) => { setMuteOpen(false); void setChatMuted(channelHash, choice).catch(() => undefined); }} />}
               </div>
             </section>
           )}
@@ -280,6 +302,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <details className="panel-details"><summary>Advanced details</summary><p>Service reachability is a read-only HTTP readiness check, not a persistent socket monitor. Conversation readiness comes from local session establishment; device authorization comes from the selected session’s trust/recovery state. Remote presence and mailbox delivery are not inferred.</p></details>
             </section>
           )}
+
+          {view === 'backup' && <BackupPanel backup={backup} />}
 
           {view === 'verification' && <section className="settings-detail verification-view">
             {protocolMode === 'modern' && accountState === 'ready' && ownFingerprint ? <VerificationPanel

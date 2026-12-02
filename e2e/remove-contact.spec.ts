@@ -67,7 +67,7 @@ test.describe('remove contact', () => {
 
       await unlock(bob);
       await bob.getByRole('button', { name: 'Contacts', exact: true }).click();
-      await expect(bob.locator('.workspace-contact').filter({ hasText: 'Alice' })).toHaveCount(0);
+      await expect(bob.locator('.contact-row').filter({ hasText: 'Alice' })).toHaveCount(0);
       await expect(bob.locator('body')).not.toContainText('After removal');
       expect(await vaultState(bob)).toEqual({ removed: 1, saved: 0, outbox: 0, leftovers: [] });
 

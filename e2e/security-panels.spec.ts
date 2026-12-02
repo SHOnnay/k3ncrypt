@@ -97,9 +97,9 @@ test('authenticated four-panel light/dark, narrow layouts, keyboard and restart 
     }
     const privacy = await panel(alice, 'Privacy');
     await privacy.getByRole('checkbox', { name: /^Blur sensitive content/ }).check();
-    await privacy.getByRole('checkbox', { name: /^Notification previews/ }).check();
+    await privacy.getByRole('combobox', { name: 'Notification previews' }).selectOption('sender');
     await privacy.getByRole('checkbox', { name: /^Notifications Allow/ }).uncheck();
-    await expect(privacy.getByRole('checkbox', { name: /^Notification previews/ })).toBeDisabled();
+    await expect(privacy.getByRole('combobox', { name: 'Notification previews' })).toBeDisabled();
     await privacy.getByRole('button', { name: 'Refresh permissions' }).click();
     await expect(privacy).toContainText('Allowed');
     await alice.getByRole('button', { name: 'Close settings' }).click();

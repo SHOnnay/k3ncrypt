@@ -17,6 +17,7 @@ import { checkCopy, checkName } from '../../content/checkCopy';
 import { contactDisplayName } from '../../content/copy';
 import { deriveMessageDeliveryVisibility } from '../../product/securityVisibility';
 import { ApprovedIcon } from '../common/ApprovedIcon';
+import { U2Icon } from '../common/U2Icon';
 import { fileDownloadForReference, fileTransferCopy, fileTypeLabel } from '../../product/fileTransferCopy';
 import './SecurityVisibility.css';
 import './MessageBubble.css';
@@ -33,7 +34,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   // Verified file output is moved into page memory as soon as it is ready, so the shared secure
   // disk slot is free for the next attachment and cancelling a browser save dialog loses nothing.
   const [saved, setSaved] = useState<{ filename: string; mimeType?: string }>();
-  const { retryMessage, protocolMode, channelHash, plaintextSession, contactIdentity, conversations = [], fileDetailsForReference, rememberFileDetails } = useChat();
+  const { retryMessage, openingRoomId, protocolMode, channelHash, plaintextSession, contactIdentity, conversations = [], fileDetailsForReference, rememberFileDetails } = useChat();
   const openCheck = useOpenCheck();
   const activeContact = conversations.find((item) => item.roomId === channelHash);
   const contactName = checkName(contactDisplayName(activeContact?.label, activeContact?.roomId, activeContact?.remoteDisplayName, activeContact?.localNickname));
@@ -90,7 +91,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   if (message.callEvent) {
     const row = callRowSummary(message.callEvent);
     return <div className={`message call-row call-row--${row.tone}`} aria-label="Local call history">
-      <span className="call-row__icon" aria-hidden="true"><ApprovedIcon name={message.callEvent.mode === 'video' ? 'video' : 'call'} size={15} /></span>
+      <span className="call-row__icon" aria-hidden="true"><U2Icon name={message.callEvent.mode === 'video' ? 'video' : 'calls'} size={15} /></span>
       <span className="call-row__title">{row.title}</span>
       {row.duration && <span className="call-row__duration">{row.duration}</span>}
       <time className="call-row__time">{formatMessageTime(message.timestamp)}</time>
@@ -127,8 +128,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
       {mediaUrl && media?.kind === 'video' && <video className="message-media-preview" controls src={mediaUrl} />}
       <div className="message-meta">
         <span>{formatMessageTime(message.timestamp)}</span>
-        {message.type === 'sent' && message.delivery === 'failed' && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Could not confirm · Retry</button>}
-        {message.type === 'sent' && message.delivery === 'held' && !message.text.startsWith('k3ncrypt-file-') && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Not sent · Retry securely</button>}
+        {message.type === 'sent' && message.delivery === 'accepted' && message.relayAccepted && <U2Icon name="check" size={12} className="message-tick" />}
+        {message.type === 'sent' && message.delivery === 'failed' && !openingRoomId && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Could not confirm · Retry</button>}
+        {message.type === 'sent' && message.delivery === 'held' && !message.text.startsWith('k3ncrypt-file-') && !openingRoomId && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Not sent · Retry securely</button>}
         {message.type === 'sent' && message.delivery === 'held' && message.text.startsWith('k3ncrypt-file-') && <span title={deliveryVisibility.explanation}>Not sent · Select the file again</span>}
         {message.type === 'sent' && message.delivery !== 'failed' && message.delivery && (
           <details className="message-delivery-details">

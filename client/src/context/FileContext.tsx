@@ -3,6 +3,7 @@ import { FileTransferWorkflow, sameBinding, type FileProgress } from '@chat-e2ee
 import { classifySafeDiagnostic, logSafeFailure } from '../product/safeDiagnostics';
 import { PreviewResources, FileOperationGate } from '../product/previewResources';
 import { useChat } from './ChatContext';
+import { holdIdleLock, transferKeepsAppInUse } from '../product/idleLock';
 import { getRuntimeConfig } from '../config/runtimeConfig';
 import { HttpFileGateway } from '../media/HttpFileGateway';
 import { clearFileDisk, createFileOutput, createSealedCache, type SavedFile } from '../media/fileDisk';
@@ -54,6 +55,9 @@ export const FileProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         },
         progress => { if (!current() || currentRoom.current !== channelHash) return; if (progress.phase === 'Failed') logSafeFailure(activeDownload.current ? 'file_download_failed' : 'file_send_failed', classifySafeDiagnostic('file-send', { safeDiagnosticCode: progress.diagnosticCode })); if (activeDownload.current) setDownload({ reference: activeDownload.current, transfer: progress }); else changed(progress); },
     ), [attachmentRequestHeadersForRoom, channelHash, plaintextSession, fileTransferBindingForRoom, sendMessageForRoom, rememberFileDetails]);
+    // No idle lock while a file is moving; the idle count restarts when it stops.
+    const moving = transferKeepsAppInUse(transfer.phase) || transferKeepsAppInUse(download?.transfer.phase);
+    useEffect(() => moving ? holdIdleLock() : undefined, [moving]);
     useEffect(() => {
         if (transfer.phase !== 'WaitingForRecipient' || !published.current) return;
         if (messages.some(message => message.type === 'sent' && message.media?.reference === published.current)) { published.current = undefined; changed({ phase: 'Idle', bytes: 0, total: 0 }); }

@@ -18,11 +18,17 @@ interface SetupOverlayProps {
   isHidden: boolean;
   onModernSetupComplete: () => void;
   onOpenInvitation?: (roomId: string) => void;
+  /** Opened from Contacts: go straight to Invite someone, Paste invite link, or Scan QR (the same existing flows). */
+  entry?: SetupEntry;
+  /** Back from a screen opened by `entry` leaves the overlay (returns to Contacts) instead of showing the welcome choices. */
+  onExit?: () => void;
 }
+
+export interface SetupEntry { view: 'invite' | 'join' | 'scan'; nonce: number }
 
 type ViewType = 'initial' | 'create' | 'join' | 'modern' | 'restore' | 'deleted';
 
-export const SetupOverlay: React.FC<SetupOverlayProps> = ({ onModernSetupComplete, isHidden, onOpenInvitation }) => {
+export const SetupOverlay: React.FC<SetupOverlayProps> = ({ onModernSetupComplete, isHidden, onOpenInvitation, entry, onExit }) => {
   const { createModernChannel, joinModernChannel, restoreSession, accountState } = useChat();
   const [view, setView] = useState<ViewType>('initial');
   const [joinInput, setJoinInput] = useState<string>('');
@@ -43,6 +49,16 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({ onModernSetupComplet
     setStatus(''); setPassphrase(''); setPassphraseConfirmation(''); setDisplayName('');
   }, [isHidden]);
 
+  // The entry applies once: Back or another choice drops it, so the camera never starts without a tap.
+  const [entryMode, setEntryMode] = useState<SetupEntry['view']>();
+  useEffect(() => {
+    if (isHidden || !entry) { setEntryMode(undefined); return; }
+    setStatus(''); setModernInvite(''); setJoinInput('');
+    setEntryMode(entry.view);
+    setView(entry.view === 'invite' ? 'modern' : 'join');
+  // Only a new request (nonce) or showing the overlay applies it.
+  }, [entry?.nonce, isHidden]);
+
   useEffect(() => {
     if (accountState !== 'checking') { setStartupSlow(false); return; }
     const timer = window.setTimeout(() => setStartupSlow(true), 8000);
@@ -55,10 +71,14 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({ onModernSetupComplet
   }, [view, joinInput]);
 
   const handleJoinClick = () => {
+    setEntryMode(undefined);
     setView('join');
   };
 
   const handleBack = () => {
+    const fromEntry = entryMode !== undefined;
+    setEntryMode(undefined);
+    if (fromEntry && onExit) { onExit(); return; }
     setView('initial');
     setJoinInput('');
     setStatus('');
@@ -184,7 +204,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({ onModernSetupComplet
 
         {view === 'join' && (
           <>
-            <JoinHashView inviteInput={joinInput} onInviteInputChange={setJoinInput} onBack={handleBack} onJoin={handleJoinNext} isLoading={isLoading} />
+            <JoinHashView inviteInput={joinInput} onInviteInputChange={setJoinInput} onBack={handleBack} onJoin={handleJoinNext} isLoading={isLoading} startScan={entryMode === 'scan'} focusInput={entryMode === 'join'} entryNonce={entryMode ? entry?.nonce : undefined} />
             {parseModernInviteInput(joinInput) && accountState === 'ready' && <p>Use your existing unlocked account to accept this invitation.</p>}
             {parseModernInviteInput(joinInput) && accountState === 'new' && <>
               <p>Create your account on this device, then accept this invitation.</p>

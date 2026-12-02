@@ -12,8 +12,9 @@ async function snapshot(page: Page, name: string) {
   await page.getByRole('button', { name: 'Contacts', exact: true }).first().click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${out}/${name}-contacts.png`, fullPage: true });
-  const contacts = await page.locator('.workspace-contact').allInnerTexts();
-  const pendingRows = await page.locator('.workspace-record').allInnerTexts();
+  // Redesigned Contacts: people sit in the Checked / Not checked yet sections; unavailable entries in Needs attention.
+  const contacts = await page.locator('.contacts-section--checked .contact-row, .contacts-section--unchecked .contact-row').allInnerTexts();
+  const pendingRows = await page.locator('.contacts-section--attention .contact-row').allInnerTexts();
   // M1c / Bug A: the own invitation is listed only on the Invite someone screen.
   await page.locator('.new-conversation').click();
   const ownInvitations = await page.getByRole('region', { name: 'Your invitations' }).innerText({ timeout: 10_000 });

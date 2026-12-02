@@ -6,7 +6,7 @@ import React, { useEffect, useRef } from 'react';
 import { useChat } from '../../context/ChatContext';
 import { useCallTimer } from '../../hooks/useCallTimer';
 import { Button } from '../common/Button';
-import { EndCallIcon, MicIcon, VideoIcon } from '../common/icons';
+import { U2Icon } from '../common/U2Icon';
 import { Avatar } from '../common/Avatar';
 import { MarkMotion } from '../common/MarkMotion';
 import { startIncomingRingtone, startRingback, stopCallSounds } from '../../utils/sounds';
@@ -20,7 +20,7 @@ import { useConnectionHelperOffer } from '../../calls/useConnectionHelperOffer';
 import './CallOverlay.css';
 
 export const CallOverlay: React.FC = () => {
-  const { callActive, callStatus, isIncomingCall, callLifecycleState, callMediaMode, localCallStream, remoteCallStream, microphoneMuted, cameraEnabled, callError, endCall, acceptCall, rejectCall, cancelCall, setMicrophoneMuted, setCameraEnabled, privacyPreferences, conversations, channelHash, activeCallRoomId } = useChat();
+  const { callActive, callStatus, isIncomingCall, callLifecycleState, callMediaMode, localCallStream, remoteCallStream, microphoneMuted, cameraEnabled, callError, endCall, acceptCall, rejectCall, cancelCall, setMicrophoneMuted, setCameraEnabled, privacyPreferences, conversations, channelHash, activeCallRoomId, contactIdentity, savedContactVerification = {} } = useChat();
   const { duration, formatDuration, startTimer, stopTimer } = useCallTimer();
   const helper = useConnectionHelperOffer();
   const remoteAudio = useRef<HTMLAudioElement>(null);
@@ -92,6 +92,12 @@ export const CallOverlay: React.FC = () => {
   const isVideo = callMediaMode === 'video';
   const callConversation = conversations.find((conversation) => conversation.roomId === (activeCallRoomId ?? channelHash));
   const callContact = contactDisplayName(callConversation?.label, activeCallRoomId ?? channelHash, callConversation?.remoteDisplayName, callConversation?.localNickname);
+  // Shown only when the existing trust state says the contact is checked and unchanged.
+  // The call may be for another room than the open chat, so use that room's own saved state.
+  const callRoomId = activeCallRoomId ?? channelHash;
+  const contactChecked = callRoomId === channelHash
+    ? contactIdentity?.verification === 'verified' && contactIdentity.changeStatus === 'unchanged'
+    : savedContactVerification[callRoomId] === 'verified';
   const mediaControlsReady = ['connecting', 'connected'].includes(callLifecycleState);
 
   return (
@@ -108,14 +114,16 @@ export const CallOverlay: React.FC = () => {
           </div>
         </div>}
         {(!isVideo || isIncomingCall) && (callLifecycleState === 'connecting' ? <MarkMotion size={96} label="Connecting" /> : <div className="call-avatar shimmer"><Avatar label={callContact} size="hero" /></div>)}
-        <span className="call-kicker">Private {isVideo ? 'video' : 'audio'} call</span>
+        <span className="call-kicker">Private {isVideo ? 'video' : 'audio'} call{contactChecked ? ', checked contact' : ''}</span>
         <span className="call-contact-name">{callContact}</span>
-        <h3 id="call-status" className="call-status">
-          {callStatus || 'Calling...'}
-        </h3>
-        <p id="call-duration" className="call-duration">
-          {formatDuration(duration)}
-        </p>
+        <div className="call-meta">
+          <p id="call-duration" className="call-duration">
+            {formatDuration(duration)}
+          </p>
+          <h3 id="call-status" className="call-status">
+            {callStatus || 'Calling...'}
+          </h3>
+        </div>
         {remoteMediaNotice && <p className="call-remote-notice" role="status">{remoteMediaNoticeCopy[remoteMediaNotice]}</p>}
         {callError && <p className="call-error" role="alert">{callError}</p>}
         {helper.offer && <div className="call-helper-offer" role="status"><p>Still connecting. Calls between some networks need the connection helper.</p><Button variant="secondary" disabled={helper.busy} onClick={() => void helper.turnOnAndRetry().catch(() => undefined)}>Turn on connection helper</Button></div>}
@@ -130,9 +138,11 @@ export const CallOverlay: React.FC = () => {
           </div>
         ) : (
           <div className="call-controls">
-            <div className="call-control"><Button variant="secondary" circle onClick={() => setMicrophoneMuted(!microphoneMuted)} title={microphoneMuted ? 'Unmute microphone' : 'Mute microphone'} aria-label={microphoneMuted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={microphoneMuted} disabled={!mediaControlsReady}><MicIcon size={20} /></Button><span>{microphoneMuted ? 'Unmute' : 'Mute'}</span></div>
-            <div className="call-control"><Button id="end-call-btn" variant="danger" circle size="large" onClick={handleEndCall} title={callLifecycleState === 'ringing' ? 'Cancel Call' : 'End Call'} aria-label={callLifecycleState === 'ringing' ? 'Cancel call' : 'End call'}><EndCallIcon size={27} /></Button><span>{callLifecycleState === 'ringing' ? 'Cancel' : 'End'}</span></div>
-            {isVideo && <div className="call-control"><Button variant="secondary" circle onClick={() => void setCameraEnabled(!cameraEnabled)} title={cameraEnabled ? 'Turn camera off' : 'Turn camera on'} aria-label={cameraEnabled ? 'Turn camera off' : 'Turn camera on'} aria-pressed={cameraEnabled} disabled={!mediaControlsReady}><VideoIcon size={20} /></Button><span>{cameraEnabled ? 'Camera off' : 'Camera on'}</span></div>}
+            <div className="call-secondary">
+              <div className="call-control"><Button variant="secondary" circle onClick={() => setMicrophoneMuted(!microphoneMuted)} title={microphoneMuted ? 'Unmute microphone' : 'Mute microphone'} aria-label={microphoneMuted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={microphoneMuted} disabled={!mediaControlsReady}><U2Icon name={microphoneMuted ? 'mute' : 'voice'} size={20} /><span className="call-control__inner-label" aria-hidden="true">{microphoneMuted ? 'unmute' : 'mute'}</span></Button><span className="call-control__label">{microphoneMuted ? 'Unmute' : 'Mute'}</span></div>
+              {isVideo && <div className="call-control"><Button variant="secondary" circle onClick={() => void setCameraEnabled(!cameraEnabled)} title={cameraEnabled ? 'Turn camera off' : 'Turn camera on'} aria-label={cameraEnabled ? 'Turn camera off' : 'Turn camera on'} aria-pressed={cameraEnabled} disabled={!mediaControlsReady}><U2Icon name="video" size={20} /><span className="call-control__inner-label" aria-hidden="true">video</span></Button><span className="call-control__label">{cameraEnabled ? 'Camera off' : 'Camera on'}</span></div>}
+            </div>
+            <div className="call-control call-control--end"><Button id="end-call-btn" variant="danger" circle size="large" onClick={handleEndCall} title={callLifecycleState === 'ringing' ? 'Cancel Call' : 'End Call'} aria-label={callLifecycleState === 'ringing' ? 'Cancel call' : 'End call'}><U2Icon name="end call" size={27} /><span className="call-control__inner-label" aria-hidden="true">{callLifecycleState === 'ringing' ? 'cancel call' : 'end call'}</span></Button><span className="call-control__label">{callLifecycleState === 'ringing' ? 'Cancel' : 'End'}</span></div>
           </div>
         )}
       </div>
