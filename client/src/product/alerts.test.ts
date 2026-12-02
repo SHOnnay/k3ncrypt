@@ -1,4 +1,4 @@
-import { addUnread, badgeLabel, clearUnread, planIncomingMessage, shouldOfferNotificationPermission, tabTitle, totalUnread, type ReceiveContext } from './alerts';
+import { addUnread, badgeLabel, callAlertKind, clearUnread, planIncomingMessage, shouldAlertCall, type CallAlertContext, shouldOfferNotificationPermission, tabTitle, totalUnread, type ReceiveContext } from './alerts';
 
 const base: ReceiveContext = { roomId: 'a', openRoomId: 'a', pageVisible: true, muted: false, soundsEnabled: true, notificationsEnabled: true };
 
@@ -29,5 +29,31 @@ describe('N1 notification permission offer [unit test]', () => {
     expect(shouldOfferNotificationPermission({ permission: 'granted', hasChat: true, alreadyOffered: false })).toBe(false);
     expect(shouldOfferNotificationPermission({ permission: 'denied', hasChat: true, alreadyOffered: false })).toBe(false);
     expect(shouldOfferNotificationPermission({ permission: 'unsupported', hasChat: true, alreadyOffered: false })).toBe(false);
+  });
+});
+
+describe('call alerts while the tab is open [unit test]', () => {
+  const hidden: CallAlertContext = { pageVisible: false, pageFocused: false, muted: false, notificationsEnabled: true, permission: 'granted' };
+  it('alerts when the tab is hidden or the window is not focused', () => {
+    expect(shouldAlertCall(hidden)).toBe(true);
+    expect(shouldAlertCall({ ...hidden, pageVisible: true })).toBe(true);
+  });
+  it('stays quiet while the person is looking at the app', () => expect(shouldAlertCall({ ...hidden, pageVisible: true, pageFocused: true })).toBe(false));
+  it('never alerts for a muted chat, with alerts off, or without browser permission', () => {
+    expect(shouldAlertCall({ ...hidden, muted: true })).toBe(false);
+    expect(shouldAlertCall({ ...hidden, notificationsEnabled: false })).toBe(false);
+    for (const permission of ['default', 'denied', 'unsupported'] as const) expect(shouldAlertCall({ ...hidden, permission })).toBe(false);
+  });
+  it('alerts once for a ringing incoming call', () => {
+    expect(callAlertKind({ callId: 'c1', state: 'ringing' }, new Set())).toBe('incoming-call');
+    expect(callAlertKind({ callId: 'c1', state: 'ringing' }, new Set(['c1']))).toBeUndefined();
+  });
+  it('alerts for a missed incoming call, not for other endings or outgoing calls', () => {
+    expect(callAlertKind({ callId: 'c1', state: 'expired', outcome: 'missed', direction: 'incoming' }, new Set(['c1']))).toBe('missed-call');
+    expect(callAlertKind({ callId: 'c1', state: 'cancelled', outcome: 'missed', direction: 'incoming' }, new Set())).toBe('missed-call');
+    expect(callAlertKind({ callId: 'c1', state: 'ended', outcome: 'completed', direction: 'incoming' }, new Set())).toBeUndefined();
+    expect(callAlertKind({ callId: 'c1', state: 'rejected', outcome: 'declined', direction: 'incoming' }, new Set())).toBeUndefined();
+    expect(callAlertKind({ callId: 'c1', state: 'expired', outcome: 'canceled', direction: 'outgoing' }, new Set())).toBeUndefined();
+    for (const state of ['inviting', 'accepted', 'connecting', 'connected']) expect(callAlertKind({ callId: 'c1', state }, new Set())).toBeUndefined();
   });
 });

@@ -28,8 +28,8 @@ import { loadVodozemacBindings } from '../crypto/vodozemacModule';
 import { readConversationDescriptors, removeConversationDescriptor, saveConversationDescriptor, updateConversationDescriptor, type ConversationDescriptor } from '../product/sessionStore';
 import { readProfileName, readLocalProfile, writeProfileName } from '../product/profileStore';
 import { readPrivacyPreferences, writePrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
-import { deliverNotification } from '../product/notifications';
-import { addUnread, clearUnread, planIncomingMessage, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
+import { deliverNotification, notificationSenderName } from '../product/notifications';
+import { addUnread, callAlertKind, clearUnread, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
 import { readMutedChats, setChatMuted as persistChatMuted } from '../product/mutedChats';
 import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemoval';
 import { readUnread, sanitizeUnread, writeUnread } from '../product/unreadStore';
@@ -231,11 +231,25 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (plan.unread) setUnreadCounts((current) => addUnread(current, roomId));
     if (plan.sound) playMessageSound();
     if (plan.notify) {
-      const descriptor = conversationsRef.current.find((item) => item.roomId === roomId);
-      const sender = descriptor ? contactDisplayName(descriptor.label, roomId, descriptor.remoteDisplayName, descriptor.localNickname) : undefined;
+      const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
       // The encrypted vault list is the only mute list here; the old plain list must not silently block notifications.
       deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), senderChecked, preview: text }, { ...preferences, mutedConversations: [] });
     }
+  }, []);
+  // Call alerts while the tab is open but not looked at. One per ringing call; a missed call replaces it (shared tag).
+  const ringingCallAlerts = useRef(new Set<string>());
+  const alertCall = useCallback((kind: 'incoming-call' | 'missed-call', roomId: string, senderChecked: boolean): void => {
+    const preferences = privacyPreferencesRef.current;
+    if (!shouldAlertCall({
+      pageVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
+      pageFocused: typeof document === 'undefined' || document.hasFocus(),
+      muted: mutedChatsRef.current.includes(roomId), notificationsEnabled: preferences.notificationsEnabled,
+      permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+    })) return;
+    const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
+    // Clicking brings this tab forward; the call overlay is already on screen while the call rings.
+    deliverNotification({ kind, conversationId: roomId, ...(sender ? { sender } : {}), senderChecked },
+      { ...preferences, mutedConversations: [] }, undefined, () => window.focus());
   }, []);
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const localCallHistory = useRef(new LocalCallHistory());
@@ -358,6 +372,12 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           return;
         }
         const event = localCallHistory.current.observe(session);
+        const callAlert = callAlertKind({ callId: session.callId, state: session.state, outcome: event?.callEvent?.outcome, direction: event?.callEvent?.direction }, ringingCallAlerts.current);
+        if (callAlert === 'incoming-call') ringingCallAlerts.current.add(session.callId);
+        if (terminal) ringingCallAlerts.current.delete(session.callId);
+        // Read the contact fresh: a name may appear only while it is still checked and unchanged.
+        if (callAlert) void conversation.getContact().then((contact) => contact?.verification === 'verified' && contact.changeStatus === 'unchanged', () => false)
+          .then((senderChecked) => alertCall(callAlert, session.conversationId, senderChecked));
         if (event) {
           void writeMessages(receiverVault, session.conversationId, [event]).then(() => {
             if (historyVault.current !== receiverVault || receiverVault.isLocked()) return;

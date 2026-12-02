@@ -1,4 +1,5 @@
 import type { NotificationMode, PrivacyPreferences } from './preferences';
+import { contactDisplayName } from '../content/copy';
 
 export type { NotificationMode } from './preferences';
 
@@ -32,10 +33,23 @@ const notificationBody = (event: ProductNotification, mode: NotificationMode): s
   return `${name}: ${text.startsWith('k3ncrypt-') ? 'Protected file' : safe(text, 120)}`;
 };
 
+/** The local name for a contact, or nothing. Never the room-derived fallback label, so no part of a room id reaches an alert. */
+export const notificationSenderName = (descriptor: { label?: string; remoteDisplayName?: string; localNickname?: string } | undefined): string | undefined => {
+  if (!descriptor) return undefined;
+  const name = contactDisplayName(descriptor.label, undefined, descriptor.remoteDisplayName, descriptor.localNickname);
+  return name === contactDisplayName(undefined, undefined) ? undefined : name;
+};
+
+/** Incoming and missed alerts for one chat share a tag, so a missed call replaces its ringing alert. */
+const notificationTag = (event: ProductNotification): string => {
+  const kind = event.kind === 'incoming-call' || event.kind === 'missed-call' ? 'call' : event.kind;
+  return `k3ncrypt:${kind}:${event.conversationId ?? 'account'}`;
+};
+
 /** Produces metadata-minimizing notification text after a client event is authenticated. The title never names anyone. */
 export const notificationPayload = (event: ProductNotification, preferences: PrivacyPreferences): NotificationPayload | undefined => {
   if (!preferences.notificationsEnabled || (event.conversationId && preferences.mutedConversations.includes(event.conversationId))) return undefined;
-  return { title: 'K3NCRYPT', body: notificationBody(event, preferences.notificationMode), tag: `k3ncrypt:${event.kind}:${event.conversationId ?? 'account'}`, silent: event.kind === 'incoming-call' };
+  return { title: 'K3NCRYPT', body: notificationBody(event, preferences.notificationMode), tag: notificationTag(event), silent: event.kind === 'incoming-call' };
 };
 
 export const browserNotificationBoundary = (): NotificationBoundary | undefined => {

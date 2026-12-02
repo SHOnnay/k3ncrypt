@@ -1,4 +1,4 @@
-import { deliverNotification, notificationPayload, type NotificationMode } from './notifications';
+import { deliverNotification, notificationPayload, notificationSenderName, type NotificationMode } from './notifications';
 import { defaultPrivacyPreferences, type PrivacyPreferences } from './preferences';
 
 const withMode = (notificationMode: NotificationMode): PrivacyPreferences => ({ ...defaultPrivacyPreferences, notificationMode });
@@ -47,5 +47,20 @@ describe('product notification privacy', () => {
     const show = jest.fn(); const onClick = jest.fn();
     expect(deliverNotification({ kind: 'incoming-call', conversationId: 'room' }, defaultPrivacyPreferences, { show }, onClick)).toBe(true);
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ body: 'Incoming call' }), onClick);
+  });
+});
+
+describe('notification sender name', () => {
+  it('uses the local nickname, label or shared name', () => {
+    expect(notificationSenderName({ label: 'Contact', localNickname: 'Mum' })).toBe('Mum');
+    expect(notificationSenderName({ label: 'Dad' })).toBe('Dad');
+    expect(notificationSenderName({ label: 'Contact', remoteDisplayName: 'Sis' })).toBe('Sis');
+  });
+  it('never falls back to a room-derived label', () => {
+    expect(notificationSenderName({ label: 'Contact' })).toBeUndefined();
+    expect(notificationSenderName(undefined)).toBeUndefined();
+  });
+  it('shares a tag between incoming and missed call alerts so the missed one replaces the ringing one', () => {
+    expect(notificationPayload({ kind: 'incoming-call', conversationId: 'room' }, defaultPrivacyPreferences)?.tag).toBe(notificationPayload({ kind: 'missed-call', conversationId: 'room' }, defaultPrivacyPreferences)?.tag);
   });
 });
