@@ -45,8 +45,8 @@ test('search covers names and the open chat messages; mute dialog toggles the re
   await page.locator('.u2-row').first().click({ button: 'right' });
   await expect(page.getByRole('dialog')).toContainText('Mute Mira?');
   await page.getByRole('button', { name: 'OK' }).click();
-  expect(await page.evaluate(() => (window as any).__u2.calls)).toContain('setChatMuted');
-  void ROOMS;
+  const recorded = await page.evaluate(() => (window as any).__u2.args.filter((entry: unknown[]) => entry[0] === 'setChatMuted'));
+  expect(recorded).toEqual([['setChatMuted', [ROOMS.mira, true]]]);
 });
 
 for (const theme of THEMES) {
@@ -67,3 +67,44 @@ for (const theme of THEMES) {
     await expect(page).toHaveScreenshot(`invite-entry-${theme.label}.png`);
   });
 }
+
+test('mute dialog traps focus and returns it to the row; the Bugged menu closes on Escape and outside click', async ({ page }) => {
+  await openHarness(page, 'bugged', listState);
+  const row = page.locator('.u2-row').first();
+  await row.click({ button: 'right' });
+  const dialog = page.getByRole('dialog');
+  await expect(page.getByRole('button', { name: 'OK' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'OK' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await page.getByRole('button', { name: 'More options' }).click();
+  await expect(page.getByRole('menuitem', { name: 'New conversation' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.getByRole('button', { name: 'More options' }).click();
+  await page.mouse.click(180, 500);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
+test('Calls tab keeps the call launch card and its reason visible on a phone', async ({ page }) => {
+  await openHarness(page, 'paper', { isConnected: false });
+  await page.getByRole('button', { name: 'Calls', exact: true }).click();
+  await expect(page.locator('.call-launch-card')).toBeVisible();
+  await expect(page.locator('.workspace-call-readiness')).toBeVisible();
+});
+
+test('leaving a chat with Back keeps it mounted so transfers and drafts survive', async ({ page }) => {
+  await openHarness(page, 'paper', listState);
+  await page.locator('.u2-row').first().click();
+  await page.locator('#msg-input').fill('unsent draft');
+  await page.getByRole('button', { name: 'Back to chats' }).click();
+  await expect(page.locator('#chat-container')).toBeHidden();
+  await page.locator('.u2-row').first().click();
+  await expect(page.locator('#msg-input')).toHaveValue('unsent draft');
+});

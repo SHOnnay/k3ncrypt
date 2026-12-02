@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useChat } from '../../context/ChatContext';
 import { Avatar } from '../common/Avatar';
 import { U2Icon } from '../common/U2Icon';
@@ -22,14 +22,16 @@ interface ChatListScreenProps {
 export const Highlight: React.FC<{ text: string; query: string }> = ({ text, query }) => {
   const needle = query.trim();
   if (!needle) return <>{text}</>;
-  const lower = text.toLocaleLowerCase();
-  const target = needle.toLocaleLowerCase();
+  // Match on the original string (case folding can change lengths, so indices are never mapped between strings).
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
   const parts: React.ReactNode[] = [];
   let from = 0;
-  for (let at = lower.indexOf(target); at !== -1; at = lower.indexOf(target, from)) {
+  for (const match of text.matchAll(pattern)) {
+    const at = match.index ?? 0;
+    if (match[0].length === 0) continue;
     if (at > from) parts.push(text.slice(from, at));
-    parts.push(<mark key={at}>{text.slice(at, at + target.length)}</mark>);
-    from = at + target.length;
+    parts.push(<mark key={at}>{match[0]}</mark>);
+    from = at + match[0].length;
   }
   parts.push(text.slice(from));
   return <>{parts}</>;
@@ -45,6 +47,25 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [muteTarget, setMuteTarget] = useState<string>();
+  const muteOpener = useRef<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLSpanElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  // Bugged more-menu: Escape and a click outside close it; arrow keys move between items.
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    items()[0]?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setMenuOpen(false); menuButton.current?.focus(); return; }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      const list = items(); const at = list.indexOf(document.activeElement as HTMLElement);
+      list[(at + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
+    };
+    const onPointer = (event: MouseEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false); };
+    document.addEventListener('keydown', onKey); document.addEventListener('mousedown', onPointer);
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onPointer); };
+  }, [menuOpen]);
   const groups = useMemo(() => classifySidebarConversations(savedConversations, unavailableConversations), [savedConversations, unavailableConversations]);
   const latest = messages.at(-1);
   const now = new Date();
@@ -70,8 +91,8 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
         <h1 className="u2-title">{searching ? 'Chats' : <>{bugged ? 'k3ncrypt' : 'K3ncrypt'}<span className="u2-cursor" aria-hidden="true" /></>}</h1>
         {!searching && bugged && <>
           <button type="button" className="u2-icon-button" aria-label="Search chats" onClick={() => setSearching(true)}><U2Icon name="search" size={20} /></button>
-          <span className="u2-menu-wrap">
-            <button type="button" className="u2-icon-button" aria-label="More options" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><U2Icon name="more" size={20} /></button>
+          <span className="u2-menu-wrap" ref={menuRef}>
+            <button type="button" ref={menuButton} className="u2-icon-button" aria-label="More options" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><U2Icon name="more" size={20} /></button>
             {menuOpen && <div className="u2-menu" role="menu">
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onNewConversation(); }}>New conversation</button>
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenSettings(); }}>Settings</button>
@@ -98,7 +119,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
           const name = nameOf(conversation);
           const preview = conversationRowPreview(conversation, { channelHash, latest, protocolMode, sessionHealth, pendingConversation, conversationOpenError, unavailable: unavailableConversations });
           return <li key={conversation.roomId}>
-            <button type="button" className={`u2-row ${unread > 0 ? 'u2-row--unread' : ''}`} onClick={() => onOpenConversation(conversation.roomId)} onContextMenu={(event) => { if (setChatMuted) { event.preventDefault(); setMuteTarget(conversation.roomId); } }}>
+            <button type="button" className={`u2-row ${unread > 0 ? 'u2-row--unread' : ''}`} onClick={() => onOpenConversation(conversation.roomId)} onContextMenu={(event) => { if (setChatMuted) { event.preventDefault(); muteOpener.current = event.currentTarget; setMuteTarget(conversation.roomId); } }}>
               <Avatar label={name} size="medium" />
               <span className="u2-row__copy">
                 <span className="u2-row__top">
@@ -107,7 +128,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
                 </span>
                 <span className="u2-row__bottom">
                   <span className="u2-row__preview">{preview}</span>
-                  {unread > 0 && <span className={`u2-badge ${muted ? 'u2-badge--muted' : ''}`} role="status" aria-label={`${unread} unread`}>{badgeLabel(unread)}</span>}
+                  {unread > 0 && <span className={`u2-badge ${muted ? 'u2-badge--muted' : ''}`}><span aria-hidden="true">{badgeLabel(unread)}</span><span className="u2-sr">{unread} unread</span></span>}
                 </span>
               </span>
             </button>
@@ -120,7 +141,11 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
       </section>}
       {rows.length === 0 && messageHits.length === 0 && <p className="u2-empty" role="status">{searching ? 'No matches.' : filter === 'unread' ? 'Nothing unread.' : filter === 'muted' ? 'No muted chats.' : 'No chats yet. Invite someone to start.'}</p>}
       {!bugged && !searching && <button type="button" className="u2-fab" aria-label="New conversation" onClick={onNewConversation}><U2Icon name="add" size={22} /></button>}
-      {muteTarget && setChatMuted && <MuteDialog name={nameOf(groups.chats.find((item) => item.roomId === muteTarget) ?? conversations[0])} muted={mutedSet.has(muteTarget)} onCancel={() => setMuteTarget(undefined)} onConfirm={() => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, !mutedSet.has(roomId)).catch(() => undefined); }} />}
+      {muteTarget && setChatMuted && (() => {
+        const target = groups.chats.find((item) => item.roomId === muteTarget);
+        if (!target) return null;
+        return <MuteDialog name={nameOf(target)} muted={mutedSet.has(muteTarget)} returnFocusTo={muteOpener.current} onCancel={() => setMuteTarget(undefined)} onConfirm={() => { const roomId = muteTarget; setMuteTarget(undefined); void setChatMuted(roomId, !mutedSet.has(roomId)).catch(() => undefined); }} />;
+      })()}
     </main>
   );
 };

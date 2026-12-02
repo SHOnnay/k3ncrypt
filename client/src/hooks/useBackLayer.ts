@@ -9,6 +9,7 @@ type Layer = { id: symbol; onBack: () => boolean | void };
 const stack: Layer[] = [];
 let suppress = 0;
 let listening = false;
+let lastHref = typeof window === 'undefined' ? '' : window.location.href;
 
 const push = (layer: Layer): void => {
   stack.push(layer);
@@ -16,6 +17,10 @@ const push = (layer: Layer): void => {
 };
 
 const onPop = (): void => {
+  // A change that only moves the URL fragment is not a Back out of a layer (our entries all share one URL).
+  const previous = lastHref;
+  lastHref = window.location.href;
+  if (previous !== lastHref && window.history.state?.k3ncryptBack === undefined) return;
   if (suppress > 0) { suppress -= 1; return; }
   const top = stack.pop();
   if (!top) return;

@@ -11,4 +11,4 @@ These files include the Latin character subset used by the current interface. Ch
 
 ## Bugged theme fonts
 
-`martian-mono-variable.ttf` (Martian Mono, Copyright The Martian Mono Project Authors, https://github.com/evilmartians/mono) and `spline-sans-mono-variable.ttf` (Spline Sans Mono, Copyright The Spline Sans Mono Project Authors, https://github.com/SorkinType/SplineSansMono) are bundled unchanged from the Android client. Both are licensed under the SIL Open Font License 1.1 and are served locally. They are used only while the Bugged theme is selected.
+`martian-mono-variable.ttf` (Martian Mono, Copyright The Martian Mono Project Authors, https://github.com/evilmartians/mono) and `spline-sans-mono-variable.ttf` (Spline Sans Mono, Copyright The Spline Sans Mono Project Authors, https://github.com/SorkinType/SplineSansMono) are bundled unchanged from the Android client. Both are licensed under the SIL Open Font License 1.1 (texts: MartianMono-OFL.txt, SplineSansMono-OFL.txt) and are served locally. They are used only while the Bugged theme is selected.
