@@ -27,10 +27,10 @@ import { CALLS_PAUSED_NUMBER_CHANGED, CHECK_BEFORE_CALLING, callAttemptClearsErr
 import { loadVodozemacBindings } from '../crypto/vodozemacModule';
 import { readConversationDescriptors, removeConversationDescriptor, saveConversationDescriptor, updateConversationDescriptor, type ConversationDescriptor } from '../product/sessionStore';
 import { readProfileName, readLocalProfile, writeProfileName } from '../product/profileStore';
-import { readPrivacyPreferences, writePrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
-import { deliverNotification, notificationSenderName } from '../product/notifications';
-import { bootAccountState, lockVaultSession } from '../product/sessionLock';
-import { createIdleLockWatcher } from '../product/idleLock';
+import { PRIVACY_PREFERENCES_KEY, readPrivacyPreferences, updateStoredPrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
+import { closeNotifications, deliverNotification, notificationSenderName, notificationTag } from '../product/notifications';
+import { bootAccountState, lockVaultSession, openLockChannel } from '../product/sessionLock';
+import { callKeepsAppInUse, createIdleLockWatcher } from '../product/idleLock';
 import { addUnread, callAlertKind, clearUnread, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
 import { readMutedChats, setChatMuted as persistChatMuted } from '../product/mutedChats';
 import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemoval';
@@ -235,7 +235,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (plan.notify) {
       const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
       // The encrypted vault list is the only mute list here; the old plain list must not silently block notifications.
-      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), senderChecked, preview: text }, { ...preferences, mutedConversations: [] });
+      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), senderChecked, preview: text }, { ...preferences, mutedConversations: [] }, undefined, () => window.focus());
     }
   }, []);
   // Call alerts while the tab is open but not looked at. One per ringing call; a missed call replaces it (shared tag).
@@ -269,6 +269,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [cameraEnabled, setCameraEnabledState] = useState(false);
   const [callError, setCallError] = useState<string>();
   useEffect(() => { if (callAttemptClearsError(callLifecycleState)) setCallError(undefined); }, [callLifecycleState]);
+  const callLifecycleRef = useRef(callLifecycleState); callLifecycleRef.current = callLifecycleState;
   const callActiveRef = useRef(callActive);
   const modernCallIdRef = useRef(modernCallId);
   callActiveRef.current = callActive;
@@ -322,6 +323,11 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setModernCallComposition(null);
       setModernCallId(undefined);
       setActiveCallRoomId(undefined);
+      // The call receiver is gone, so no call can still be active (a stale flag would also pause the idle lock).
+      callActiveRef.current = false;
+      setCallActive(false);
+      setIsIncomingCall(false);
+      setCallLifecycleState('idle');
       const linkObj = await chat.getLink();
       return { roomId: linkObj.hash, secret: linkObj.secret, controlCapability: linkObj.controlCapability, link: linkObj.link, absoluteLink: linkObj.absoluteLink };
     } catch (err) {
@@ -376,6 +382,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const event = localCallHistory.current.observe(session);
         const callAlert = callAlertKind({ callId: session.callId, state: session.state, outcome: event?.callEvent?.outcome, direction: event?.callEvent?.direction }, ringingCallAlerts.current);
         if (callAlert === 'incoming-call') ringingCallAlerts.current.add(session.callId);
+        // Once the call stops ringing (answered, declined, ended, missed), its ringing alert goes, even with the tab in front.
+        if (session.state !== 'ringing') closeNotifications(notificationTag('incoming-call', session.conversationId));
         if (terminal) ringingCallAlerts.current.delete(session.callId);
         // Read the contact fresh: a name may appear only while it is still checked and unchanged.
         if (callAlert) void conversation.getContact().then((contact) => contact?.verification === 'verified' && contact.changeStatus === 'unchanged', () => false)
@@ -1372,25 +1380,46 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const updatePrivacyPreferences = useCallback((next: Partial<PrivacyPreferences>): void => {
     // The ref is updated at once so a call started right after (connection helper retry) sees the change.
-    const written = writePrivacyPreferences({ ...privacyPreferencesRef.current, ...next, analytics: false });
+    // Merged onto what is saved now, so values another tab saved meanwhile are kept.
+    const written = updateStoredPrivacyPreferences(next);
     privacyPreferencesRef.current = written;
     setPrivacyPreferences(written);
   }, []);
 
   // Lock now and idle lock: the vault's own lock, the locked account state, then the boot path again (product/sessionLock).
-  const lockSession = useCallback((endCall?: () => Promise<unknown>): Promise<void> => lockVaultSession({
-    vault: historyVault.current, endCall, showLocked: () => setAccountState('locked'), reload: () => window.location.reload(),
+  const lockChannel = useRef<{ announce(): void; close(): void }>();
+  const lockSession = useCallback((options: { endCall?: () => Promise<unknown>; announce?: boolean } = {}): Promise<void> => lockVaultSession({
+    vault: historyVault.current, endCall: options.endCall, announce: options.announce ? () => lockChannel.current?.announce() : undefined,
+    closeAlerts: () => closeNotifications(), showLocked: () => setAccountState('locked'), reload: () => window.location.reload(),
   }), []);
   // A call is never cut silently: Lock now asks first and ends it on purpose.
   const lockNow = useCallback(async (): Promise<void> => {
-    if (!callActiveRef.current) return lockSession();
+    if (!callActiveRef.current) return lockSession({ announce: true });
     if (!window.confirm('Locking ends your call. Lock now?')) return;
-    return lockSession(() => endCallRef.current());
+    return lockSession({ endCall: () => endCallRef.current(), announce: true });
   }, [lockSession]);
+  // Lock now in any tab locks this one too; a call here ends, because the lock was explicit.
+  useEffect(() => {
+    if (accountState !== 'ready') return undefined;
+    const channel = openLockChannel(() => { void lockSession({ endCall: callActiveRef.current ? () => endCallRef.current() : undefined }); });
+    lockChannel.current = channel;
+    return () => { channel.close(); if (lockChannel.current === channel) lockChannel.current = undefined; };
+  }, [accountState, lockSession]);
+  // Another tab changed a setting: take it, so this tab never writes its old value back.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== null && event.key !== PRIVACY_PREFERENCES_KEY) return;
+      const current = readPrivacyPreferences();
+      privacyPreferencesRef.current = current;
+      setPrivacyPreferences(current);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   // Idle lock never runs during a call (the person is on it); the count restarts when the call ends.
   useEffect(() => {
     if (accountState !== 'ready' || typeof window === 'undefined') return undefined;
-    const watcher = createIdleLockWatcher({ target: [window, document], minutes: privacyPreferences.idleLockMinutes, callInProgress: () => callActiveRef.current, onLock: () => { void lockSession(); } });
+    const watcher = createIdleLockWatcher({ target: [window, document], minutes: privacyPreferences.idleLockMinutes, callInProgress: () => callKeepsAppInUse(callActiveRef.current, callLifecycleRef.current), onLock: () => { void lockSession(); } });
     return () => watcher.stop();
   }, [accountState, privacyPreferences.idleLockMinutes, lockSession]);
 

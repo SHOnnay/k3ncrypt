@@ -1,6 +1,6 @@
 import { BrowserSecureStorage } from '../../../service/src/storage/secureVault';
 import { MemoryVaultPersistence } from '../../../service/src/storage/persistence';
-import { bootAccountState, lockVaultSession } from './sessionLock';
+import { LOCK_CHANNEL, bootAccountState, lockVaultSession, openLockChannel } from './sessionLock';
 
 const passphrase = 'correct horse battery staple';
 const bytes = (value: string): ArrayBuffer => new TextEncoder().encode(value).buffer as ArrayBuffer;
@@ -34,6 +34,12 @@ describe('Lock now / idle lock transition [integration test]', () => {
     expect(steps).toEqual(['endCall', 'vault.lock', 'showLocked', 'reload']);
   });
 
+  it('tells the other tabs and closes this page\'s alerts before the reload', async () => {
+    const steps: string[] = [];
+    await lockVaultSession({ vault: { lock: () => steps.push('vault.lock') }, announce: () => steps.push('announce'), closeAlerts: () => steps.push('closeAlerts'), showLocked: () => steps.push('showLocked'), reload: () => steps.push('reload') });
+    expect(steps).toEqual(['vault.lock', 'announce', 'closeAlerts', 'showLocked', 'reload']);
+  });
+
   it('still locks when ending the call fails', async () => {
     const vault = { lock: jest.fn() }; const reload = jest.fn();
     await lockVaultSession({ vault, endCall: async () => { throw new Error('gone'); }, showLocked: () => undefined, reload });
@@ -44,5 +50,34 @@ describe('Lock now / idle lock transition [integration test]', () => {
     expect(bootAccountState(undefined)).toBe('new');
     expect(bootAccountState(null)).toBe('new');
     expect(bootAccountState('{"metadata":true}')).toBe('locked');
+  });
+});
+
+describe('Lock now across tabs [integration test]', () => {
+  it('a lock in one tab reaches every other tab through a content-free broadcast, never echoing back to the sender', async () => {
+    const otherTab = jest.fn(); const thisTab = jest.fn();
+    const sender = openLockChannel(thisTab); const receiver = openLockChannel(otherTab);
+    try {
+      sender.announce();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(otherTab).toHaveBeenCalledTimes(1);
+      expect(thisTab).not.toHaveBeenCalled();
+    } finally { sender.close(); receiver.close(); }
+  });
+  it('ignores anything on the channel that is not the lock word', async () => {
+    const onLock = jest.fn(); const tab = openLockChannel(onLock);
+    const stranger = new BroadcastChannel(LOCK_CHANNEL);
+    try {
+      stranger.postMessage({ lock: true, roomId: 'x' }); stranger.postMessage('unlock');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(onLock).not.toHaveBeenCalled();
+      stranger.postMessage('lock');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(onLock).toHaveBeenCalledTimes(1);
+    } finally { stranger.close(); tab.close(); }
+  });
+  it('works without BroadcastChannel (older browsers): this tab still locks', () => {
+    const tab = openLockChannel(jest.fn(), null);
+    expect(() => tab.announce()).not.toThrow(); tab.close();
   });
 });
