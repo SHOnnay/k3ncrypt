@@ -9,12 +9,14 @@ interface SettingsRowProps {
   onClick?: () => void;
   status?: string;
   disabled?: boolean;
+  /** Colour of the tonal icon tile: brand, warm or teal (ST-A). */
+  tone?: 'brand' | 'warm' | 'teal';
 }
 
-export const SettingsRow: React.FC<SettingsRowProps> = ({ icon, title, description, onClick, status, disabled = false }) => {
+export const SettingsRow: React.FC<SettingsRowProps> = ({ icon, title, description, onClick, status, disabled = false, tone = 'brand' }) => {
   const content = (
     <>
-      <span className="settings-row__icon" aria-hidden="true">{icon}</span>
+      <span className={`settings-row__icon settings-row__icon--${tone}`} aria-hidden="true">{icon}</span>
       <span className="settings-row__copy"><strong>{title}</strong><small>{description}</small></span>
       {status ? <StatusPill tone={disabled ? 'quiet' : 'neutral'}>{status}</StatusPill> : onClick ? <ChevronRightIcon size={17} /> : null}
     </>

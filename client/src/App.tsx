@@ -21,6 +21,7 @@ import { classifySafeDiagnostic, logSafeFailure, safeFailureCopy, type SafeDiagn
 import { SafeDiagnosticDetails } from './components/common/SafeDiagnosticDetails';
 import { ChatListScreen } from './components/ChatList/ChatListScreen';
 import { useIsPhone } from './hooks/useIsPhone';
+import { useBackLayer } from './hooks/useBackLayer';
 
 const AppContent: React.FC = () => {
   const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences, accountState, conversations } = useChat();
@@ -52,6 +53,11 @@ const AppContent: React.FC = () => {
     setErrorDiagnostic(undefined);
     void openConversation(roomId).catch(reportConversationOpenFailure);
   };
+
+  // Phone Back: a chat goes back to the list, another section goes back to Chats.
+  useBackLayer(isPhone && activeSection !== 'chats' && !showSetup, () => { setActiveSection('chats'); });
+  useBackLayer(isPhone && showSetup && autoListShown.current, () => { setShowSetup(false); });
+  useBackLayer(isPhone && activeSection === 'chats' && phoneChatOpen && !showSetup, () => { setPhoneChatOpen(false); });
 
   const retryInitialization = useCallback(async () => {
     setIsInitializing(true);

@@ -189,3 +189,90 @@
 :root[data-theme='bugged'] .call-info .call-avatar { background: none; }
 :root[data-theme='bugged'] .call-control .btn--circle { border-radius: 6px; }
 :root[data-theme='bugged'] .call-control--end .btn--circle { border-radius: 6px; }
+
+/* ---------- Contacts, Calls, Settings (phone first; desktop keeps its layout with the same tokens) ---------- */
+.workspace-page__header .u2-brand-tile { display: none; }
+@media (max-width: 620px) {
+  .workspace-page { padding: 0 0 calc(86px + env(safe-area-inset-bottom)); background: var(--canvas); }
+  .workspace-page__header { min-height: 58px; align-items: center; flex-direction: row; gap: 11px; margin: 0 0 6px; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--surface-raised); }
+  .workspace-page__header .u2-brand-tile { display: grid; }
+  :root[data-theme='bugged'] .workspace-page__header .u2-brand-tile { display: none; }
+  .workspace-page__header > div { flex: 1; min-width: 0; }
+  .workspace-page__header h1 { margin: 0; font-size: 1.375rem; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+  :root[data-theme='bugged'] .workspace-page__header h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: 0; }
+  .workspace-page__header > button { align-self: auto; min-height: 38px; padding: 0 12px; font-size: .75rem; }
+  .workspace-search { margin: 8px 16px 6px; border-radius: 999px; }
+  :root[data-theme='bugged'] .workspace-search { border-radius: 6px; background: var(--surface); }
+  .workspace-contact-list { padding: 0; }
+  .workspace-contact-group { margin-top: 8px; gap: 0; }
+  .workspace-contact-group__title { padding: 8px 16px 2px; font-size: .75rem; letter-spacing: .08em; }
+  .workspace-contact-shell, .workspace-contact-shell--active { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0; padding: 0 0 8px; border: 0; }
+  .workspace-contact-shell .workspace-contact { flex: 1 0 100%; }
+  .workspace-contact__copy small { max-width: none; white-space: normal; }
+  .workspace-contact-shell::after { content: ''; position: absolute; left: 74px; right: 16px; bottom: 0; height: 1px; background: color-mix(in srgb, var(--border) 55%, transparent); }
+  .workspace-contact { min-height: 66px; padding: 10px 16px; gap: 12px; }
+  .workspace-contact:hover { background: color-mix(in srgb, var(--surface-muted) 70%, transparent); }
+  .workspace-contact__copy { gap: 1px; }
+  .workspace-contact__copy strong { font-size: 1rem; font-weight: 600; line-height: 22px; }
+  :root[data-theme='bugged'] .workspace-contact__copy strong { font-family: var(--font-display); font-size: .95rem; }
+  .workspace-contact__copy small { font-size: .75rem; line-height: 16px; }
+  .workspace-contact__status--verified { padding: 0; background: transparent; font-size: .75rem; font-weight: 500; }
+  .workspace-contact-shell > :not(.workspace-contact) { margin: 0 0 0 0; min-height: 32px; padding: 0 8px; font-size: .75rem; }
+  .workspace-contact-shell > .workspace-contact__edit { margin-left: 66px; }
+  .call-launch-card, .calls-note, .call-history > h2 { display: none; }
+  .call-history { margin-top: 0; }
+  .call-history__filters { padding: 10px 16px 4px; }
+  .call-history__list { gap: 0; }
+  .call-history-row { position: relative; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 0; background: transparent; box-shadow: none; }
+  .call-history-row::after { content: ''; position: absolute; left: 74px; right: 16px; bottom: 0; height: 1px; background: color-mix(in srgb, var(--border) 55%, transparent); }
+  .call-history-row__time { display: block; }
+  .call-history-row__copy strong { font-size: 1rem; font-weight: 600; line-height: 22px; }
+  .workspace-empty { margin: 24px 16px; }
+}
+.call-history__filters { display: flex; gap: 8px; margin: 0 0 12px; }
+.call-history__filters button { min-height: 34px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); background: transparent; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.call-history__filters button.selected { color: var(--brand-strong); border-color: var(--brand); background: var(--brand-soft); }
+:root[data-theme='bugged'] .call-history__filters button { border-radius: 4px; font-size: .75rem; }
+:root[data-theme='bugged'] .call-history__filters button.selected { color: var(--ink); }
+.call-history-row__copy small::before { margin-right: 5px; color: var(--muted); }
+.call-history-row--outgoing .call-history-row__copy small::before { content: '\2197'; }
+.call-history-row--incoming .call-history-row__copy small::before, .call-history-row--missed .call-history-row__copy small::before { content: '\2199'; }
+.call-history-row--missed .call-history-row__copy strong { color: var(--danger); }
+.call-history-row .btn--icon { width: 34px; min-width: 34px; min-height: 34px; height: 34px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 11px; color: var(--brand); background: var(--surface-muted); }
+:root[data-theme='bugged'] .call-history-row .btn--icon { background: transparent; border-radius: 6px; color: var(--ink); }
+
+/* Settings (ST-A): full-screen on phones, grouped rows with coloured tonal tiles. */
+.settings-panel__header .eyebrow { display: none; }
+.settings-panel__header .u2-brand-tile { width: 38px; height: 38px; }
+.settings-panel__header .u2-brand-tile img { width: 24px; height: 24px; }
+:root[data-theme='bugged'] .settings-panel__header .u2-brand-tile { display: none; }
+.settings-panel__header { min-height: 58px; padding: 6px 16px; background: var(--surface-raised); }
+.settings-panel__header > div { text-align: left; }
+.settings-panel__header h2 { font-size: 1.375rem; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+:root[data-theme='bugged'] .settings-panel__header h2 { font-size: 1.25rem; font-weight: 700; letter-spacing: 0; }
+.settings-panel .quiet-icon-button { border: 0; background: transparent; }
+.settings-panel__body { padding: 16px; background: var(--canvas); }
+.settings-panel { background: var(--canvas); }
+.identity-card { width: 100%; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 14px; padding: 16px; border: 0; border-radius: 16px; color: var(--ink); background: var(--surface-raised); box-shadow: none; font: inherit; text-align: left; cursor: pointer; }
+:root[data-theme='bugged'] .identity-card { border: 1px solid var(--border); border-radius: 8px; }
+.identity-card strong { font-size: 1.125rem; font-weight: 600; }
+.settings-group__label { padding: 14px 6px 6px; color: var(--muted); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.settings-group, .preference-list { padding: 0; border: 0; border-radius: 14px; background: var(--surface-raised); box-shadow: none; gap: 0; }
+:root[data-theme='bugged'] .settings-group, :root[data-theme='bugged'] .preference-list { border: 1px solid var(--border); border-radius: 8px; }
+.settings-group__label { background: transparent; }
+.settings-group > .settings-group__label { margin: 0; }
+.settings-row { min-height: 56px; padding: 8px 14px; border-radius: 0; }
+.settings-row__icon { width: 34px; height: 34px; border-radius: 10px; }
+.settings-row__icon--brand { color: var(--brand-strong); background: var(--brand-soft); }
+.settings-row__icon--warm { color: var(--warning); background: var(--warn-soft); }
+.settings-row__icon--teal { color: var(--success); background: var(--success-soft); }
+.settings-row__icon { box-shadow: none; }
+.settings-row__copy strong { font-size: 1rem; font-weight: 500; }
+:root[data-theme='bugged'] .settings-row__copy strong { font-weight: 600; font-size: .9rem; }
+.settings-row__copy small { font-size: .75rem; }
+@media (min-width: 621px) { .settings-panel { width: min(100%, 420px); } }
+@media (max-width: 620px) { .settings-scrim { background: var(--canvas); backdrop-filter: none; } .settings-panel { box-shadow: none; } }
+@media (max-width: 620px) {
+  .workspace-contact-shell > :not(.workspace-contact) { flex: 0 0 auto; margin: 0 !important; padding: 0 9px; white-space: nowrap; }
+  .workspace-contact-shell > .workspace-contact + .workspace-contact__edit { margin-left: 62px !important; }
+}

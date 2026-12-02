@@ -12,12 +12,15 @@ import { useServiceReachability } from './useServiceReachability';
 import { contactDisplayName } from '../../content/copy';
 import { useChat } from '../../context/ChatContext';
 import { useTheme } from '../../theme/ThemeContext';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { useIsPhone } from '../../hooks/useIsPhone';
 import { Avatar } from '../common/Avatar';
 import { StatusPill } from '../common/StatusPill';
 import { ThemeSwitcher } from '../common/ThemeSwitcher';
 import {
   ArrowLeftIcon,
   BellIcon,
+  ChevronRightIcon,
   CloseIcon,
   InfoIcon,
   LockIcon,
@@ -118,6 +121,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
     }
   }, [isOpen]);
 
+  // Phone Back: a settings page goes back to Settings, Settings goes back to where you were.
+  const isPhone = useIsPhone();
+  useBackLayer(isPhone && isOpen, () => { if (view !== 'settings') { setView('settings'); return true; } onClose(); return undefined; });
   const panelRef = useRef<HTMLElement>(null);
   useModalKeyboard(isOpen, panelRef, onClose);
   useEffect(() => {
@@ -134,7 +140,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
         <header className="settings-panel__header">
           {view !== 'settings' ? (
             <button className="quiet-icon-button" type="button" onClick={() => setView('settings')} aria-label="Back to settings"><ArrowLeftIcon size={19} /></button>
-          ) : <span className="settings-panel__spacer" />}
+          ) : <span className="settings-panel__spacer u2-brand-tile" aria-hidden="true"><img src="/branding/k3ncrypt-cluster-white.svg" alt="" /></span>}
           <div><span className="eyebrow">Your private space</span><h2>{viewTitles[view]}</h2></div>
           <button className="quiet-icon-button" type="button" onClick={onClose} aria-label="Close settings"><CloseIcon size={19} /></button>
         </header>
@@ -142,15 +148,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
         <div className="settings-panel__body">
           {view === 'settings' && (
             <>
-              <div className="identity-card">
+              <button type="button" className="identity-card" onClick={() => setView('profile')} aria-label={`Profile: ${profileDisplayName}`}>
                 <Avatar label={profileDisplayName} size="large" />
                 <div><strong>{profileDisplayName}</strong><p>{protocolMode === 'modern' ? 'Your private space is on this device.' : 'Set up your private space to talk with your contacts.'}</p></div>
                 <StatusPill tone="quiet">Local</StatusPill>
-              </div>
+                <ChevronRightIcon size={17} />
+              </button>
               <section className="settings-group" aria-label="Personal settings">
                 <p className="settings-group__label">Personal</p>
                 <SettingsRow icon={<UserIcon size={18} />} title="Profile" description="Your name and local contact nicknames" onClick={() => setView('profile')} />
-                <SettingsRow icon={<PaletteIcon size={18} />} title="Appearance" description={theme === 'bugged' ? 'Bugged' : theme === 'slate' ? 'Dark' : 'Light'} onClick={() => setView('appearance')} />
+                <SettingsRow icon={<PaletteIcon size={18} />} tone="teal" title="Appearance" description={theme === 'bugged' ? 'Bugged' : theme === 'slate' ? 'Dark' : 'Light'} onClick={() => setView('appearance')} />
               </section>
               <section className="settings-group" aria-label="Security and devices">
                 <p className="settings-group__label">Security & devices</p>
@@ -161,8 +168,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               </section>
               <section className="settings-group" aria-label="Notifications and about">
                 <p className="settings-group__label">Notifications & about</p>
-                <SettingsRow icon={<BellIcon size={18} />} title="Notifications" description={privacyPreferences.notificationsEnabled ? 'Private alerts are on' : 'Notifications are off'} onClick={() => setView('notifications')} />
-                <SettingsRow icon={<MicIcon size={18} />} title="Calls" description="Ringtone and media permissions" onClick={() => setView('calls')} />
+                <SettingsRow icon={<BellIcon size={18} />} tone="warm" title="Notifications" description={privacyPreferences.notificationsEnabled ? 'Private alerts are on' : 'Notifications are off'} onClick={() => setView('notifications')} />
+                <SettingsRow icon={<MicIcon size={18} />} tone="teal" title="Calls" description="Ringtone and media permissions" onClick={() => setView('calls')} />
                 <SettingsRow icon={<InfoIcon size={18} />} title="About security" description="What K3NCRYPT protects, and what it can’t" status="Private beta" onClick={() => setView('about')} />
                 <SettingsRow icon={<InfoIcon size={18} />} title="Advanced" description="Technical details for troubleshooting" onClick={() => setView('advanced')} />
               </section>

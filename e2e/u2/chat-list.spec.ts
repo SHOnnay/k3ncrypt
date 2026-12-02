@@ -48,3 +48,22 @@ test('search covers names and the open chat messages; mute dialog toggles the re
   expect(await page.evaluate(() => (window as any).__u2.calls)).toContain('setChatMuted');
   void ROOMS;
 });
+
+for (const theme of THEMES) {
+  test(`mute dialog, ${theme.label}`, async ({ page }) => {
+    await openHarness(page, theme.id, listState);
+    await page.locator('.u2-row').first().click({ button: 'right' });
+    await expect(page.getByRole('dialog')).toContainText('Mute Mira?');
+    await expect(page).toHaveScreenshot(`mute-dialog-${theme.label}.png`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test(`invite flow entry from the add button, ${theme.label}`, async ({ page }) => {
+    await openHarness(page, theme.id, listState);
+    if (theme.id === 'bugged') { await page.getByRole('button', { name: 'More options' }).click(); await page.getByRole('menuitem', { name: 'New conversation' }).click(); }
+    else await page.getByRole('button', { name: 'New conversation' }).click();
+    await expect(page.locator('#initial-actions')).toBeVisible();
+    await expect(page).toHaveScreenshot(`invite-entry-${theme.label}.png`);
+  });
+}
