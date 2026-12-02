@@ -39,8 +39,9 @@ test('accepted relationships are unique; corrupt candidate does not poison anoth
   // Nickname makes the fixture selector independent of encrypted claimed profile.
   await alice.getByRole('button', { name: 'Contacts', exact: true }).click();
   alice.once('dialog', dialog => dialog.accept('Bob'));
-  // c09631b9 (M1c) groups contacts Checked / Not checked yet; the original, checked Bob is in Checked.
-  await alice.locator('.workspace-contact-shell').filter({ hasText: 'Bob' }).getByRole('button', { name: /^Edit nickname for / }).click();
+  // c09631b9 (M1c) groups contacts Checked / Not checked yet; the original, checked Bob is in Checked. Edit name is in the row's ⋯ menu.
+  await alice.locator('.contacts-section--checked .contact-row').filter({ hasText: 'Bob' }).getByRole('button', { name: /^More actions for / }).click();
+  await alice.getByRole('menuitem', { name: 'Edit name' }).click();
   await alice.getByRole('button', { name: 'Chats', exact: true }).click();
   await alice.route('**/api/chat-link/*/prekeys/*', route => route.abort('failed'));
   await alice.locator('.conversation-row').filter({ hasText: 'Bob' }).click();

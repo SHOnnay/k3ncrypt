@@ -24,9 +24,9 @@ test('authenticated Slate Trust app navigation, themes, messages, and narrow com
     await alice.screenshot({ path: testInfo.outputPath('authenticated-chat-light-desktop.png'), fullPage: false });
 
     await alice.getByRole('button', { name: 'Contacts', exact: true }).click();
-    await expect(alice.locator('.workspace-page h1')).toHaveText('Contacts');
-    await expect(alice.locator('.workspace-contact').filter({ hasText: 'Bob' })).toBeVisible();
-    await alice.locator('.workspace-contact').filter({ hasText: 'Bob' }).click();
+    await expect(alice.locator('.contacts h1')).toHaveText('Contacts');
+    await expect(alice.locator('.contact-row').filter({ hasText: 'Bob' })).toBeVisible();
+    await alice.locator('.contact-row').filter({ hasText: 'Bob' }).getByRole('button', { name: /^Message / }).click();
     await expect(alice.locator('.chat-header')).toContainText('Bob');
 
     await alice.getByRole('button', { name: 'Calls', exact: true }).click();
