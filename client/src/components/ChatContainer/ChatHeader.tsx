@@ -22,6 +22,8 @@ import { useConnectionNotice } from '../../hooks/useConnectionNotice';
 import { connectionNoticeCopy } from '../../product/connectionStatus';
 import { connectionCopy } from '../../content/checkCopy';
 
+const OPENING_REASON = 'Opening this chat… Calls and Remove contact are available once it is connected.';
+
 interface ChatHeaderProps {
   onStartCall: () => void;
   onStartVideoCall: () => void;
@@ -53,12 +55,14 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({ onStartCall, onStartVide
     const conversation = conversations.find((item) => item.roomId === roomId);
     return contactDisplayName(conversation?.label, roomId, conversation?.remoteDisplayName, conversation?.localNickname);
   };
+  const savedCheck = opening ? savedContactVerification[shownRoomId] : undefined;
+  // While opening, the badge comes from this device's saved check state (only checked or not checked can open).
+  const savedContact = savedCheck === 'verified' || savedCheck === 'unverified' ? { verification: savedCheck, changeStatus: 'unchanged' as const } : undefined;
   const securityVisibility = deriveSecurityVisibility({
-    contact: protocolMode === 'modern' ? contactIdentity : undefined,
+    contact: opening ? savedContact : protocolMode === 'modern' ? contactIdentity : undefined,
     sessionHealth: protocolMode === 'modern' ? sessionHealth : undefined,
     protocol: protocolMode,
   });
-  const savedCheck = opening ? savedContactVerification[shownRoomId] : undefined;
   const contactCheck = opening ? (savedCheck === 'verified' ? 'checked' : undefined)
     : protocolMode === 'modern' && contactIdentity ? checkState(contactIdentity) : undefined;
   const participantMessage = securityVisibility.identityChange === 'changed-pending-review'
@@ -105,7 +109,7 @@ const handleDelete = async () => {
           <h2 className="channel-title">{contactLabel}</h2>
           {activeConversation && contactCheck === 'checked' && <U2Icon name="check" size={16} title="Checked on this device" className="chat-header__check" />}
           {activeConversation && <StatusPill tone="neutral" className="u2-pill--secondary">{protocolMode === 'modern' ? 'Encrypted chat' : 'Private chat'}</StatusPill>}
-          {activeConversation && !opening && <StatusPill tone={securityVisibility.verification === 'verified' ? 'positive' : 'quiet'} className={securityVisibility.verification === 'verified' ? 'u2-pill--secondary' : 'u2-pill--caption'}>{securityVisibility.badgeLabel}</StatusPill>}
+          {activeConversation && <StatusPill tone={securityVisibility.verification === 'verified' ? 'positive' : 'quiet'} className={securityVisibility.verification === 'verified' ? 'u2-pill--secondary' : 'u2-pill--caption'}>{securityVisibility.badgeLabel}</StatusPill>}
           {activeConversation && contactCheck === 'unchecked' && <Button className="btn--tiny check-header-button" variant="secondary" onClick={openCheck}>Check</Button>}
         </div>
         {activeConversation && protocolMode === 'legacy' && (
@@ -127,7 +131,7 @@ const handleDelete = async () => {
         {participantMessage && <p id="participant-info" className="participant-info" role={securityVisibility.identityChange === 'changed-pending-review' ? 'alert' : 'status'}>{participantMessage}{sessionHealth === 'unhealthy' && <> <Button className="btn--tiny" variant="secondary" onClick={openCheck}>Review</Button></>}</p>}
         {pendingConversation && !opening && <p className="participant-info" role="status">Opening {roomLabel(pendingConversation.roomId)}… The current conversation remains active until it is ready.</p>}
         {conversationOpenError && <p className="participant-info" role="status">Could not open {roomLabel(conversationOpenError.roomId)}. Your current conversation remains open.</p>}
-        {callLaunchBlockReason && !opening && <p id="call-launch-reason" className="call-launch-reason" role="status">{callLaunchBlockMessage(callLaunchBlockReason)}</p>}
+        {callLaunchBlockReason && <p id="call-launch-reason" className="call-launch-reason" role="status">{opening ? OPENING_REASON : callLaunchBlockMessage(callLaunchBlockReason)}</p>}
       </div>
       <div className="header-actions">
         <Button
@@ -136,7 +140,7 @@ const handleDelete = async () => {
           onClick={onStartCall}
           title="Start Audio Call"
           aria-label="Start audio call"
-          aria-describedby={callLaunchBlockReason && !opening ? 'call-launch-reason' : undefined}
+          aria-describedby={callLaunchBlockReason ? 'call-launch-reason' : undefined}
           disabled={Boolean(callLaunchBlockReason)}
         >
           <U2Icon name="calls" size={20} />
@@ -147,7 +151,7 @@ const handleDelete = async () => {
           onClick={onStartVideoCall}
           title="Start Video Call"
           aria-label="Start video call"
-          aria-describedby={callLaunchBlockReason && !opening ? 'call-launch-reason' : undefined}
+          aria-describedby={callLaunchBlockReason ? 'call-launch-reason' : undefined}
           disabled={Boolean(callLaunchBlockReason)}
         >
           <U2Icon name="video" size={20} />

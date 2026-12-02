@@ -18,7 +18,9 @@ import { classifySafeDiagnostic, logSafeFailure, safeFailureCopy, type SafeDiagn
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
 import { MAX_USER_MESSAGE_UTF8_BYTES } from '@chat-e2ee/service';
 import { ComposerDrafts } from '../../product/composerDrafts';
-import { QUEUED_SEND_FULL } from '../../product/queuedSends';
+import { NOT_SENT_STILL_OPENING, QUEUED_SEND_FULL } from '../../product/queuedSends';
+
+const OPENING_FILES_REASON = 'Files can be sent once this chat is connected.';
 
 export const ChatFooter: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (typed: boolean) => void }> = (props) => {
   const { plaintextSession } = useChat();
@@ -46,11 +48,13 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
   const activeContact = conversations?.find((item) => item.roomId === channelHash);
   const contactLabel = contactDisplayName(activeContact?.label, activeContact?.roomId, activeContact?.remoteDisplayName, activeContact?.localNickname);
   // UX A10: a disabled attach control says why. checkName turns a placeholder label into "your contact".
-  const attachBlockedLabel = `Check ${checkName(contactLabel)} first to send files`;
   const transferStatus = fileTransferCopy(transfer);
   const transferStep = fileTransferCopy(transfer, { includeName: false });
   const busy = transferStatus.active;
   const verified = contactIdentity?.verification === 'verified' && contactIdentity.changeStatus === 'unchanged';
+  const opening = Boolean(openingRoomId);
+  const checkBannerShown = !opening && !verified && Boolean(contactIdentity) && contactIdentity?.changeStatus === 'unchanged';
+  const attachBlockedLabel = opening ? OPENING_FILES_REASON : `Check ${checkName(contactLabel)} first to send files`;
   useSyncExternalStore(drafts.subscribe, drafts.snapshot, drafts.snapshot);
   const message = drafts.get(channelHash);
   const setMessage = (text: string) => { drafts.set(channelHash, text); };
@@ -151,7 +155,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
       if (!current()) return;
       debugError('Message send failed', err);
       const message = err instanceof Error ? err.message : '';
-      setActionMessage(message.includes('reserved protocol marker') || message.includes('reserved protected-file marker') || message === QUEUED_SEND_FULL
+      setActionMessage(message.includes('reserved protocol marker') || message.includes('reserved protected-file marker') || message === QUEUED_SEND_FULL || message === NOT_SENT_STILL_OPENING
         ? message
         : 'Couldn’t confirm this message was sent. Your draft is retained. Check its status before retrying; if the chat offers Retry, use that or this draft, not both.');
     } finally {
@@ -275,10 +279,10 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
 
   return (
     <footer className="chat-footer glass">
-      {!verified && contactIdentity && contactIdentity.changeStatus === 'unchanged' && <div className="composer-feedback check-banner check-banner--above" role="note"><p id="check-files-reason">{checkCopy.banner(checkName(contactLabel))}</p><button type="button" className="btn btn--primary" onClick={onVerifyContact}>{checkCopy.checkNow}</button></div>}
+      {checkBannerShown && <div className="composer-feedback check-banner check-banner--above" role="note"><p id="check-files-reason">{checkCopy.banner(checkName(contactLabel))}</p><button type="button" className="btn btn--primary" onClick={onVerifyContact}>{checkCopy.checkNow}</button></div>}
       <div className="input-container"><span className="u2-prompt" aria-hidden="true">›</span>
         <input ref={attachmentInputRef} type="file" hidden onChange={handleAttachment} />
-        <button className="composer-tool" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={sessionHealth !== 'healthy' || isSending || busy || !verified} title={verified ? 'Attach a photo or file (up to 8 MiB)' : attachBlockedLabel} aria-label={verified ? 'Attach a photo or file, up to 8 MiB' : attachBlockedLabel} aria-describedby={verified ? undefined : 'check-files-reason'}><U2Icon name="attach" size={20} /></button>
+        <button className="composer-tool" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={sessionHealth !== 'healthy' || isSending || busy || !verified} title={verified ? 'Attach a photo or file (up to 8 MiB)' : attachBlockedLabel} aria-label={verified ? 'Attach a photo or file, up to 8 MiB' : attachBlockedLabel} aria-describedby={checkBannerShown ? 'check-files-reason' : undefined}><U2Icon name="attach" size={20} /></button>
         <textarea
           ref={inputRef}
           id="msg-input"
@@ -296,7 +300,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
         />
         {isRecording && <span className="recording-indicator" role="status"><span />{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}</span>}
         {isRecording && <button className="recording-cancel" type="button" onClick={cancelRecording} aria-label="Discard voice recording">Discard</button>}
-        <button className={`composer-tool${isRecording ? ' is-recording' : ''}`} type="button" onClick={toggleRecording} disabled={sessionHealth !== 'healthy' || busy || !verified} title={isRecording ? 'Stop and send recording' : 'Record a protected voice message'} aria-label={isRecording ? 'Stop and send recording' : 'Record a protected voice message'}><U2Icon name="voice" size={20} /></button>
+        <button className={`composer-tool${isRecording ? ' is-recording' : ''}`} type="button" onClick={toggleRecording} disabled={sessionHealth !== 'healthy' || busy || !verified} title={isRecording ? 'Stop and send recording' : opening ? OPENING_FILES_REASON : 'Record a protected voice message'} aria-label={isRecording ? 'Stop and send recording' : opening ? OPENING_FILES_REASON : 'Record a protected voice message'}><U2Icon name="voice" size={20} /></button>
         <Button
           id="send-btn"
           variant="primary"

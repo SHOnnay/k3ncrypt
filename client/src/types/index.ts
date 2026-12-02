@@ -56,10 +56,12 @@ export interface ChatContextType {
   channelHash: string;
   /** Web gap 5: the saved chat shown while it opens, when no other chat is on screen (none joined yet, or only your own unanswered invitation). */
   openingRoomId?: string;
-  pendingConversation?: { roomId: string; operationId: number };
+  pendingConversation?: { roomId: string; operationId: number; fallback?: boolean };
   conversationOpenError?: { roomId: string; operationId: number; code: import('../product/safeDiagnostics').SafeDiagnosticCode };
   activeCallRoomId?: string;
   messages: Message[];
+  /** Web gap 5: the list of the chat on screen, which may be one still opening (openingRoomId). */
+  displayedMessages?: Message[];
   isConnected: boolean;
   callActive: boolean;
   callStatus: string;

@@ -30,7 +30,8 @@ interface ChatContainerProps {
 }
 
 export const ChatContainer: React.FC<ChatContainerProps> = ({ isHidden, onNewConversation, onVerifyContact, onBack }) => {
-  const { startCall, startVideoCall, callLifecycleState, callError: remoteCallError, conversations, channelHash, openingRoomId, protocolMode, pendingConversation, conversationOpenError, messages } = useChat();
+  const { startCall, startVideoCall, callLifecycleState, callError: remoteCallError, conversations, channelHash, openingRoomId, protocolMode, pendingConversation, conversationOpenError, messages: joinedMessages, displayedMessages } = useChat();
+  const messages = displayedMessages ?? joinedMessages;
   const { transfer } = useFiles();
   const [isStartingCall, setIsStartingCall] = useState<boolean>(false);
   const [callError, setCallError] = useState('');

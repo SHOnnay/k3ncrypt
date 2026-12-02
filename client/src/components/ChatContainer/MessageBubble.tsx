@@ -34,7 +34,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   // Verified file output is moved into page memory as soon as it is ready, so the shared secure
   // disk slot is free for the next attachment and cancelling a browser save dialog loses nothing.
   const [saved, setSaved] = useState<{ filename: string; mimeType?: string }>();
-  const { retryMessage, protocolMode, channelHash, plaintextSession, contactIdentity, conversations = [], fileDetailsForReference, rememberFileDetails } = useChat();
+  const { retryMessage, openingRoomId, protocolMode, channelHash, plaintextSession, contactIdentity, conversations = [], fileDetailsForReference, rememberFileDetails } = useChat();
   const openCheck = useOpenCheck();
   const activeContact = conversations.find((item) => item.roomId === channelHash);
   const contactName = checkName(contactDisplayName(activeContact?.label, activeContact?.roomId, activeContact?.remoteDisplayName, activeContact?.localNickname));
@@ -129,8 +129,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
       <div className="message-meta">
         <span>{formatMessageTime(message.timestamp)}</span>
         {message.type === 'sent' && message.delivery === 'accepted' && message.relayAccepted && <U2Icon name="check" size={12} className="message-tick" />}
-        {message.type === 'sent' && message.delivery === 'failed' && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Could not confirm · Retry</button>}
-        {message.type === 'sent' && message.delivery === 'held' && !message.text.startsWith('k3ncrypt-file-') && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Not sent · Retry securely</button>}
+        {message.type === 'sent' && message.delivery === 'failed' && !openingRoomId && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Could not confirm · Retry</button>}
+        {message.type === 'sent' && message.delivery === 'held' && !message.text.startsWith('k3ncrypt-file-') && !openingRoomId && <button type="button" title={deliveryVisibility.explanation} onClick={() => retryMessage(message.id)}>Not sent · Retry securely</button>}
         {message.type === 'sent' && message.delivery === 'held' && message.text.startsWith('k3ncrypt-file-') && <span title={deliveryVisibility.explanation}>Not sent · Select the file again</span>}
         {message.type === 'sent' && message.delivery !== 'failed' && message.delivery && (
           <details className="message-delivery-details">
