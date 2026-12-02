@@ -7,10 +7,23 @@
  * - An entry is taken out before it is sent, so a second join or reconnect cannot send it again.
  * - Lock, removing the chat or leaving the account drops entries (they were never stored).
  * - An entry is pinned to the contact and security number known when Send was pressed. If that changed by the
- *   time the room is joined, the entry is refused and nothing is sent.
+ *   time the room is joined, the entry is refused and nothing is sent; so is everything queued after it.
+ * - A text that waited longer than QUEUED_SEND_MAX_AGE_MS is refused instead of sent late.
  */
 
 export const MAX_QUEUED_SENDS_PER_ROOM = 20;
+/** A text that waited longer than this is not sent automatically; it becomes "Not sent" with Retry. */
+export const QUEUED_SEND_MAX_AGE_MS = 120_000;
+export const QUEUED_SEND_ID_PREFIX = 'queued-';
+/** Placeholders are memory-only and must never be written to saved history. */
+export const isQueuedSendId = (id: string): boolean => id.startsWith(QUEUED_SEND_ID_PREFIX);
+export const NOT_SENT_STILL_OPENING = 'Not sent — this chat is still opening.';
+/**
+ * A saved chat may be shown, and written to, before it joins only when this device's saved check state is plain
+ * checked or not checked. A changed number (to be checked again) or an unknown state waits for the joined chat.
+ */
+export const openableWhileJoining = (savedVerification: string | undefined): boolean =>
+  savedVerification === 'verified' || savedVerification === 'unverified';
 export const QUEUED_SEND_FULL = 'Too many messages are waiting to send. Wait until this chat is connected.';
 
 /** Who the text was meant for when Send was pressed. Only identifiers already saved on this device. */
@@ -32,7 +45,7 @@ export class QueuedSends {
   private readonly rooms = new Map<string, QueuedSend[]>();
   private readonly flushing = new Set<string>();
 
-  public constructor(private readonly newId: () => string = () => `queued-${crypto.randomUUID()}`) {}
+  public constructor(private readonly newId: () => string = () => `${QUEUED_SEND_ID_PREFIX}${crypto.randomUUID()}`) {}
 
   public enqueue(roomId: string, text: string, pin: QueuedSendPin, now = Date.now()): QueuedSend {
     const queue = this.rooms.get(roomId) ?? [];
@@ -61,6 +74,13 @@ export class QueuedSends {
     const [first, ...rest] = queue;
     if (rest.length) this.rooms.set(roomId, rest); else this.rooms.delete(roomId);
     return first;
+  }
+
+  /** Takes every waiting entry of a room out, oldest first (the open ended without joining it). */
+  public takeAll(roomId: string): QueuedSend[] {
+    const queue = this.rooms.get(roomId) ?? [];
+    this.rooms.delete(roomId);
+    return queue;
   }
 
   /** Puts a taken, unsent entry back in front (the room stopped being ready before it was sent). */
@@ -123,6 +143,8 @@ export interface FlushHooks {
   /** The normal encrypted send. Its own failure handling applies; the entry is not queued again. */
   readonly send: (entry: QueuedSend) => Promise<void>;
   readonly refused: (entry: QueuedSend) => void;
+  /** Clock for the max-age rule; defaults to Date.now. */
+  readonly now?: () => number;
 }
 
 /**
@@ -137,10 +159,18 @@ export const flushQueuedSends = async (queue: QueuedSends, roomId: string, hooks
       if (!hooks.ready()) return sent;
       const entry = queue.take(roomId);
       if (!entry) return sent;
-      let allowed = false;
-      try { allowed = await hooks.allowed(entry); } catch { allowed = false; }
-      if (!hooks.ready()) { queue.putBack(entry); return sent; }
-      if (!allowed) { hooks.refused(entry); continue; }
+      const now = hooks.now ?? Date.now;
+      let allowed = now() - entry.queuedAt <= QUEUED_SEND_MAX_AGE_MS;
+      if (allowed) {
+        try { allowed = await hooks.allowed(entry); } catch { allowed = false; }
+        if (!hooks.ready()) { queue.putBack(entry); return sent; }
+      }
+      if (!allowed) {
+        // Later texts never overtake a refused one: the rest of this room's queue is refused with it, in order.
+        hooks.refused(entry);
+        queue.takeAll(roomId).forEach((rest) => hooks.refused(rest));
+        return sent;
+      }
       try { await hooks.send(entry); } catch { /* the normal send path already shows the failure */ }
       sent += 1;
     }

@@ -1,4 +1,4 @@
-import { MAX_QUEUED_SENDS_PER_ROOM, QUEUED_SEND_FULL, QueuedSends, flushQueuedSends, queuedSendAllowed, type QueuedSend } from './queuedSends';
+import { MAX_QUEUED_SENDS_PER_ROOM, QUEUED_SEND_FULL, QUEUED_SEND_MAX_AGE_MS, QueuedSends, isQueuedSendId, flushQueuedSends, queuedSendAllowed, type QueuedSend } from './queuedSends';
 
 const pin = { contactId: 'contact-a', identityId: 'number-1' };
 const saved = { remoteAddress: 'contact-a', remoteIdentityCommitment: 'number-1' };
@@ -142,5 +142,47 @@ describe('send before the chat has joined (web gap 5, Android K3-202)', () => {
     expect(queuedSendAllowed(pin, unchanged, { ...saved, remoteIdentityCommitment: 'number-2' })).toBe(false);
     expect(queuedSendAllowed(pin, unchanged, undefined)).toBe(false);
     expect(queuedSendAllowed(pin, undefined, saved)).toBe(false);
+  });
+
+  it('a refusal stops the flush: later texts are refused too, never sent ahead of it', async () => {
+    const queue = new QueuedSends(ids());
+    ['first', 'second', 'third'].forEach((text) => queue.enqueue('room-a', text, pin));
+    const run = hooks({ allowed: async (entry) => entry.text !== 'first' });
+    await flushQueuedSends(queue, 'room-a', run.hooks);
+    expect(run.sent).toHaveLength(0);
+    expect(run.refusedList.map((entry) => entry.text)).toEqual(['first', 'second', 'third']);
+    expect(queue.size('room-a')).toBe(0);
+  });
+
+  it('a text that waited too long is not sent late; it becomes Not sent', async () => {
+    const queue = new QueuedSends(ids());
+    queue.enqueue('room-a', 'old', pin, 1_000);
+    queue.enqueue('room-a', 'newer', pin, 1_000 + QUEUED_SEND_MAX_AGE_MS);
+    const allowed = jest.fn(async () => true);
+    const run = hooks({ allowed });
+    await flushQueuedSends(queue, 'room-a', { ...run.hooks, now: () => 1_001 + QUEUED_SEND_MAX_AGE_MS });
+    expect(allowed).not.toHaveBeenCalled();
+    expect(run.sent).toHaveLength(0);
+    expect(run.refusedList.map((entry) => entry.text)).toEqual(['old', 'newer']);
+  });
+
+  it('within the age limit it is sent', async () => {
+    const queue = new QueuedSends(ids());
+    queue.enqueue('room-a', 'fresh', pin, 1_000);
+    const run = hooks();
+    await flushQueuedSends(queue, 'room-a', { ...run.hooks, now: () => 1_000 + QUEUED_SEND_MAX_AGE_MS });
+    expect(run.sent.map((entry) => entry.text)).toEqual(['fresh']);
+  });
+
+  it('takeAll empties one room in order; placeholder ids are recognisable and never look like real ids', () => {
+    const queue = new QueuedSends();
+    const one = queue.enqueue('room-a', 'one', pin);
+    queue.enqueue('room-a', 'two', pin);
+    queue.enqueue('room-b', 'b', pin);
+    expect(isQueuedSendId(one.id)).toBe(true);
+    expect(isQueuedSendId('3f2a7c1e-0000-4000-8000-000000000000')).toBe(false);
+    expect(queue.takeAll('room-a').map((entry) => entry.text)).toEqual(['one', 'two']);
+    expect(queue.size('room-a')).toBe(0);
+    expect(queue.size('room-b')).toBe(1);
   });
 });
