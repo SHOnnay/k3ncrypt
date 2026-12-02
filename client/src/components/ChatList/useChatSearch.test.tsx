@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { useChatSearch } from './useChatSearch';
+import { mapLimit, useChatSearch } from './useChatSearch';
 import { sharedSearchIndex } from '../../product/messageSearch';
 
 const mockUseChat = jest.fn();
@@ -28,5 +28,14 @@ describe('search index lifetime', () => {
     sharedSearchIndex.setRoom('r1', [{ id: 'a', sender: 'x', text: 'contract', type: 'received', timestamp: new Date() }]);
     render({ accountState: 'ready', plaintextSession: { isCurrent: () => true } });
     expect(sharedSearchIndex.messageCount).toBe(0);
+  });
+});
+
+describe('history reads', () => {
+  it('never runs more than the limit at once and keeps order', async () => {
+    let running = 0; let peak = 0;
+    const out = await mapLimit([1, 2, 3, 4, 5, 6, 7], 3, async (value) => { running += 1; peak = Math.max(peak, running); await new Promise((resolve) => setTimeout(resolve, 2)); running -= 1; return value * 2; });
+    expect(out).toEqual([2, 4, 6, 8, 10, 12, 14]);
+    expect(peak).toBe(3);
   });
 });

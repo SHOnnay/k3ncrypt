@@ -55,6 +55,7 @@ test('search keyboard: arrows move, Enter opens, Escape clears then closes', asy
   await expect(input).toHaveValue('');
   await input.press('Escape');
   await expect(input).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Search chats' })).toBeFocused();
   await page.getByRole('button', { name: 'Search chats' }).click();
   await page.getByRole('combobox', { name: 'Search names and messages' }).fill('banana');
   await expect(page.getByRole('option')).toHaveCount(2);

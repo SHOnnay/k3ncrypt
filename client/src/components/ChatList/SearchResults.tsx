@@ -50,35 +50,39 @@ export const SearchResults: React.FC<SearchResultsProps> = ({ query, groups, mes
     ['contacts', 'Contacts', groups.contacts, groups.contacts.length],
   ];
   const total = groups.chats.length + messageTotal + groups.contacts.length;
+  const shown = groups.chats.length + groups.messages.length + groups.contacts.length;
   let index = -1;
-  return <div className="u2-search-results" id="u2-search-results" role="listbox" aria-label="Search results">
-    {sections.map(([key, title, items, count]) => {
-      if (items.length === 0) return null;
-      return <div key={key} role="group" aria-labelledby={`u2-search-${key}`} className={`u2-search-group u2-search-group--${key}`}>
-        <h2 id={`u2-search-${key}`} className="u2-search-group__title"><span>{title}</span><span className="u2-search-group__count">{count}</span></h2>
-        {items.map((item) => {
-          index += 1;
-          const at = index;
-          const common = { id: optionId(at), role: 'option', 'aria-selected': activeIndex === at, className: `u2-hit u2-hit--${item.kind}${activeIndex === at ? ' u2-hit--active' : ''}`, onClick: () => onActivate(item), onMouseMove: () => { if (activeIndex !== at) onHover(at); } } as const;
-          if (item.kind === 'message') return <div key={`${item.roomId}:${item.messageId}`} {...common}>
-            <Avatar label={item.name} size="small" />
-            <span className="u2-hit__body">
-              <span className="u2-hit__top"><span className="u2-hit__name"><bdi>{item.name}</bdi></span><span className="u2-hit__sep" aria-hidden="true"> · </span><time className="u2-hit__time" dateTime={item.dateTime}>{item.time}</time></span>
-              <span className="u2-hit__sep" aria-hidden="true"> · </span>
-              <span className="u2-hit__snippet">{item.outgoing && <span className="u2-hit__you">You: </span>}<bdi><Ranges text={item.snippet} ranges={item.ranges} /></bdi></span>
-            </span>
-          </div>;
-          return <div key={`${item.kind}:${item.roomId}`} {...common}>
-            <Avatar label={item.name} size="medium" />
-            <span className="u2-hit__body">
-              <span className="u2-hit__name"><bdi><Ranges text={item.name} ranges={item.ranges} /></bdi></span>
-              <span className="u2-hit__caption">{item.caption}</span>
-            </span>
-          </div>;
-        })}
-        {key === 'messages' && messageTotal > items.length && <p className="u2-search-more">Showing the newest {items.length} of {messageTotal}. Keep typing to narrow it down.</p>}
-      </div>;
-    })}
+  // Only options and their groups live inside the listbox; counts are in each group's name, notes sit outside.
+  return <div className="u2-search-results">
+    {shown > 0 && <div id="u2-search-results" role="listbox" aria-label="Search results">
+      {sections.map(([key, title, items, count]) => {
+        if (items.length === 0) return null;
+        return <div key={key} role="group" aria-label={`${title}, ${count} ${count === 1 ? 'result' : 'results'}`} className={`u2-search-group u2-search-group--${key}`}>
+          <div className="u2-search-group__title" aria-hidden="true"><span>{title}</span><span className="u2-search-group__count">{count}</span></div>
+          {items.map((item) => {
+            index += 1;
+            const at = index;
+            const common = { id: optionId(at), role: 'option', 'aria-selected': activeIndex === at, className: `u2-hit u2-hit--${item.kind}${activeIndex === at ? ' u2-hit--active' : ''}`, onClick: () => onActivate(item), onMouseMove: () => { if (activeIndex !== at) onHover(at); } } as const;
+            if (item.kind === 'message') return <div key={`${item.roomId}:${item.messageId}`} {...common}>
+              <Avatar label={item.name} size="small" />
+              <span className="u2-hit__body">
+                <span className="u2-hit__top"><span className="u2-hit__name"><bdi>{item.name}</bdi></span><span className="u2-hit__sep" aria-hidden="true"> · </span><time className="u2-hit__time" dateTime={item.dateTime}>{item.time}</time></span>
+                <span className="u2-hit__sep" aria-hidden="true"> · </span>
+                <span className="u2-hit__snippet">{item.outgoing && <span className="u2-hit__you">You: </span>}<bdi><Ranges text={item.snippet} ranges={item.ranges} /></bdi></span>
+              </span>
+            </div>;
+            return <div key={`${item.kind}:${item.roomId}`} {...common}>
+              <Avatar label={item.name} size="medium" />
+              <span className="u2-hit__body">
+                <span className="u2-hit__name"><bdi><Ranges text={item.name} ranges={item.ranges} /></bdi></span>
+                <span className="u2-hit__caption">{item.caption}</span>
+              </span>
+            </div>;
+          })}
+        </div>;
+      })}
+    </div>}
+    {messageTotal > groups.messages.length && <p className="u2-search-more">Showing the newest {groups.messages.length} of {messageTotal} messages. Keep typing to narrow it down.</p>}
     {loading && <p className="u2-search-status" role="status">Searching messages on this device…</p>}
     {total === 0 && !loading && <p className="u2-search-none" role="status">No chats, messages or contacts match ‘{trimmed}’.</p>}
   </div>;

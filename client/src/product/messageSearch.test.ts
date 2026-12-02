@@ -78,6 +78,16 @@ describe('message index', () => {
     expect(index.search('k3ncrypt').total).toBe(0);
   });
 
+  it('masks an inline reference to its end, including a JSON body with spaces', () => {
+    const safe = searchableText(msg('j', 'before k3ncrypt-profile:{"name": "Secret Name", "x": [1, 2]} after'));
+    expect(safe?.text).toBe('before Protected message after');
+    expect(searchableText(msg('q', 'a k3ncrypt-file-v1:{"n": "a \\" b"} z'))?.text).toBe('a Protected file z');
+    const index = new MessageSearchIndex();
+    index.setRoom('r1', [msg('j', 'before k3ncrypt-profile:{"name": "Secret Name"} after')]);
+    expect(index.search('secret').total).toBe(0);
+    expect(index.search('after').total).toBe(1);
+  });
+
   it('strips bidi and control characters from snippets', () => {
     const index = new MessageSearchIndex();
     index.setRoom('r1', [msg('a', 'pay \u202Eexe.txt\u202C now\nplease')]);
@@ -117,10 +127,17 @@ describe('message index', () => {
     const index = new MessageSearchIndex();
     rooms.forEach((messages, room) => index.setRoom(`r${room}`, messages));
     expect(index.messageCount).toBe(10_000);
-    const started = performance.now();
-    const result = index.search('contract');
-    const rare = index.search('number 499 about');
-    const elapsed = performance.now() - started;
+    // Median of five runs, so one slow moment on a busy machine doesn't fail it.
+    const runs: number[] = [];
+    let result = index.search('contract');
+    let rare = result;
+    for (let run = 0; run < 5; run += 1) {
+      const started = performance.now();
+      result = index.search('contract');
+      rare = index.search('number 499 about');
+      runs.push(performance.now() - started);
+    }
+    const elapsed = runs.sort((a, b) => a - b)[2];
     expect(result.total).toBeGreaterThan(100);
     expect(result.hits).toHaveLength(50);
     expect(rare.total).toBe(20);

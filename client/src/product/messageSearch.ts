@@ -39,7 +39,25 @@ export interface MessageHit {
 
 export interface MessageSearchResult { total: number; hits: MessageHit[] }
 
-const PAYLOAD = /k3ncrypt-[A-Za-z0-9._:~+/=-]*/g;
+const PREFIX = 'k3ncrypt-';
+const OPEN = '{[(';
+const CLOSE = '}])';
+
+/** End of a protected reference that starts at `start`: to the next space, or past a JSON body that contains spaces. */
+export const payloadEnd = (text: string, start: number): number => {
+  let depth = 0;
+  let quoted = false;
+  let at = start;
+  for (; at < text.length; at += 1) {
+    const char = text[at];
+    if (quoted) { if (char === '\\') at += 1; else if (char === '"') quoted = false; continue; }
+    if (char === '"' && depth > 0) { quoted = true; continue; }
+    if (OPEN.includes(char)) depth += 1;
+    else if (CLOSE.includes(char) && depth > 0) depth -= 1;
+    else if (/\s/.test(char) && depth === 0) break;
+  }
+  return at;
+};
 
 /** Text safe to show and search, or undefined for a message that is only a protected payload or a call note. */
 export const searchableText = (message: SearchableMessage): { text: string; shielded: Range[] } | undefined => {
@@ -50,17 +68,20 @@ export const searchableText = (message: SearchableMessage): { text: string; shie
   let text = '';
   let from = 0;
   const clean = cleanLine(message.text);
-  for (const match of clean.matchAll(PAYLOAD)) {
-    const at = match.index ?? 0;
+  for (let at = clean.indexOf(PREFIX); at >= 0; at = clean.indexOf(PREFIX, from)) {
+    const end = payloadEnd(clean, at);
     text += clean.slice(from, at);
-    const label = match[0].startsWith('k3ncrypt-file-') ? 'Protected file' : 'Protected message';
+    const label = clean.startsWith('k3ncrypt-file-', at) ? 'Protected file' : 'Protected message';
     shielded.push([text.length, text.length + label.length]);
     text += label;
-    from = at + match[0].length;
+    from = end;
   }
   text += clean.slice(from);
   return text ? { text, shielded } : undefined;
 };
+
+/** The fold map as a typed array: four bytes a character instead of a boxed number. */
+const compact = (folded: FoldedText): FoldedText => ({ text: folded.text, map: Int32Array.from(folded.map) });
 
 const timeOf = (value: Date | string): number => {
   const at = value instanceof Date ? value.getTime() : Date.parse(value);
@@ -76,7 +97,7 @@ export class MessageSearchIndex {
     for (const message of messages) {
       const safe = searchableText(message);
       if (!safe) continue;
-      indexed.push({ roomId, id: message.id, sender: message.sender, outgoing: message.type === 'sent', at: timeOf(message.timestamp), text: safe.text, folded: foldWithMap(safe.text), shielded: safe.shielded });
+      indexed.push({ roomId, id: message.id, sender: message.sender, outgoing: message.type === 'sent', at: timeOf(message.timestamp), text: safe.text, folded: compact(foldWithMap(safe.text)), shielded: safe.shielded });
     }
     this.rooms.set(roomId, indexed);
   }

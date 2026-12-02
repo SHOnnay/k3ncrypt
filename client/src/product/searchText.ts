@@ -16,7 +16,7 @@ export interface FoldedText {
   /** Lower case, accents removed. */
   text: string;
   /** For each UTF-16 unit of `text`, the index in the source string of the character it came from. */
-  map: number[];
+  map: ArrayLike<number>;
 }
 
 /** Folds one character at a time so every match maps back to the original string for highlighting. */

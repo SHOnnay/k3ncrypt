@@ -56,6 +56,9 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
   const [activeIndex, setActiveIndex] = useState(-1);
   useEffect(() => { const timer = window.setTimeout(() => { setDebounced(query); setActiveIndex(-1); }, 120); return () => window.clearTimeout(timer); }, [query]);
   const search = useChatSearch(searching);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const refocusSearch = useRef(false);
+  useEffect(() => { if (!searching && refocusSearch.current) { refocusSearch.current = false; searchButton.current?.focus(); } }, [searching]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [muteTarget, setMuteTarget] = useState<string>();
   const muteOpener = useRef<HTMLElement | null>(null);
@@ -99,12 +102,13 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
     return groupedSearch(debounced, people, sharedSearchIndex);
   // search.version changes when the index does.
   }, [searching, debounced, groups.chats, chatList, channelHash, messages.length, search.version]);
+  useEffect(() => { setActiveIndex(-1); }, [results]);
   const time = (date?: Date) => bugged ? clockRowTime(date, now) : relativeRowTime(date, now);
   const hitTime = (at: number) => { const date = new Date(at); return bugged || date.toDateString() !== now.toDateString() ? clockRowTime(date, now) : new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date); };
   const nameFor = (roomId: string) => { const item = groups.chats.find((conversation) => conversation.roomId === roomId); return item ? nameOf(item) : 'Contact'; };
   const items = results ? searchItems(results, nameFor, (roomId) => rowEntry(roomId, { channelHash, latest, chatList })?.preview ?? 'No messages yet', hitTime) : undefined;
   const flat: SearchItem[] = items ? [...items.chats, ...items.messages, ...items.contacts] : [];
-  const closeSearch = () => { setSearching(false); setQuery(''); setDebounced(''); setActiveIndex(-1); };
+  const closeSearch = () => { refocusSearch.current = true; setSearching(false); setQuery(''); setDebounced(''); setActiveIndex(-1); };
   const activate = (item: SearchItem) => {
     if (item.kind === 'message') requestMessageFocus(item.roomId, item.messageId);
     onOpenConversation(item.roomId);
@@ -128,7 +132,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
         <span className="u2-brand-tile" aria-hidden="true"><img src="/branding/k3ncrypt-cluster-white.svg" alt="" /></span>
         <h1 className="u2-title">{searching ? 'Chats' : <>{bugged ? 'k3ncrypt' : 'K3ncrypt'}<span className="u2-cursor" aria-hidden="true" /></>}</h1>
         {!searching && bugged && <>
-          <button type="button" className="u2-icon-button" aria-label="Search chats" onClick={() => setSearching(true)}><U2Icon name="search" size={20} /></button>
+          <button type="button" className="u2-icon-button" ref={searchButton} aria-label="Search chats" onClick={() => setSearching(true)}><U2Icon name="search" size={20} /></button>
           <span className="u2-menu-wrap" ref={menuRef}>
             <button type="button" ref={menuButton} className="u2-icon-button" aria-label="More options" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><U2Icon name="more" size={20} /></button>
             {menuOpen && <div className="u2-menu" role="menu">
@@ -137,7 +141,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({ onOpenConversati
             </div>}
           </span>
         </>}
-        {!searching && !bugged && <button type="button" className="u2-icon-button" aria-label="Search chats" onClick={() => setSearching(true)}><U2Icon name="search" size={20} /></button>}
+        {!searching && !bugged && <button type="button" className="u2-icon-button" ref={searchButton} aria-label="Search chats" onClick={() => setSearching(true)}><U2Icon name="search" size={20} /></button>}
       </header>
       {searching && <div className="u2-searchbar" role="search">
         <button type="button" className="u2-icon-button u2-icon-button--plain" aria-label="Close search" onClick={closeSearch}><U2Icon name="back" size={18} /></button>
