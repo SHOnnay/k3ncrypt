@@ -24,7 +24,7 @@ import { useIsPhone } from './hooks/useIsPhone';
 import { useBackLayer } from './hooks/useBackLayer';
 
 const AppContent: React.FC = () => {
-  const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences, accountState, conversations } = useChat();
+  const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences, accountState, conversations, channelHash } = useChat();
   const isPhone = useIsPhone();
   // Phone: one screen at a time. The chat list is home; a conversation opens full screen and Back returns to the list.
   const [phoneChatOpen, setPhoneChatOpen] = useState(false);
@@ -48,11 +48,14 @@ const AppContent: React.FC = () => {
     setError(safeFailureCopy('conversation-open', code));
   };
   const beginConversationOpen = (roomId: string) => {
-    if (isPhone) setPhoneChatOpen(true);
+    setPhoneChatOpen(true);
     setError('');
     setErrorDiagnostic(undefined);
     void openConversation(roomId).catch(reportConversationOpenFailure);
   };
+
+  // A chat showing on a wide screen stays showing if the window narrows to phone width.
+  useEffect(() => { if (!isPhone && activeSection === 'chats' && !showSetup && channelHash) setPhoneChatOpen(true); }, [isPhone, activeSection, showSetup, channelHash]);
 
   // Phone Back: a chat goes back to the list, another section goes back to Chats.
   useBackLayer(isPhone && activeSection !== 'chats' && !showSetup, () => { setActiveSection('chats'); });
@@ -94,7 +97,7 @@ const AppContent: React.FC = () => {
       <Sidebar
         isWelcomeActive={showSetup}
         activeSection={activeSection}
-        onNavigate={(section) => { setActiveSection(section); setShowSetup(false); if (section === 'chats') setPhoneChatOpen(false); }}
+        onNavigate={(section) => { setActiveSection(section); setShowSetup(false); if (section === 'chats' && isPhone) setPhoneChatOpen(false); }}
         onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }}
         onOpenConversation={(roomId) => {
           setActiveSection('chats');
