@@ -8,7 +8,7 @@ jest.mock('./SettingsPanel.css', () => ({}));
 jest.mock('../common/Avatar.css', () => ({}));
 jest.mock('../common/StatusPill.css', () => ({}));
 jest.mock('../common/ThemeSwitcher.css', () => ({}));
-const state = { channelHash: 'room', profileDisplayName: 'Alice', protocolMode: 'modern', ownFingerprint: 'local-identity', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'denied' }, privacyPreferences: { notificationsEnabled: true, notificationPreviews: false, blurSensitiveContent: false, mutedConversations: [] } };
+const state = { channelHash: 'room', profileDisplayName: 'Alice', protocolMode: 'modern', ownFingerprint: 'local-identity', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'denied' }, privacyPreferences: { notificationsEnabled: true, notificationMode: 'generic', blurSensitiveContent: false, mutedConversations: [] } };
 const render = (initialView: 'privacy' | 'devices' | 'network' | 'verification' | 'advanced') => renderToStaticMarkup(createElement(SettingsPanel, { isOpen: true, initialView, onClose: () => undefined }));
 beforeEach(() => mockChat.mockReturnValue(state));
 it('separates implemented preferences from fixed properties and permission reports', () => {
@@ -17,8 +17,22 @@ it('separates implemented preferences from fixed properties and permission repor
   expect(markup).not.toContain('Media auto-download');
   expect(markup).not.toContain('voice-note action');
   expect(markup).toContain('Not reported'); expect(markup).toContain('Blocked');
-  expect((markup.match(/type="checkbox"/g) ?? []).length).toBe(3);
+  expect((markup.match(/type="checkbox"/g) ?? []).length).toBe(2);
+  // One notification mode, generic by default, matching Android.
+  expect(markup).toMatch(/<select aria-label="Notification previews"[^>]*>/);
+  expect(markup).toContain('<option value="generic" selected="">Generic: no name, no text</option>');
+  expect(markup).toContain('Names and text appear only for checked contacts');
   expect(markup).toContain('doesn’t lock the app or prevent screenshots');
+});
+it('offers Lock now and the idle lock choices in Privacy, 15 minutes by default', () => {
+  mockChat.mockReturnValue({ ...state, privacyPreferences: { ...state.privacyPreferences, idleLockMinutes: 15 }, lockNow: async () => undefined });
+  const markup = render('privacy');
+  expect(markup).toContain('>Lock now</button>');
+  expect(markup).toMatch(/<select aria-label="Lock when idle"[^>]*>/);
+  for (const label of ['Off', 'After 5 minutes', 'After 60 minutes']) expect(markup).toContain(`>${label}</option>`);
+  expect(markup).toContain('<option value="15" selected="">After 15 minutes</option>');
+  mockChat.mockReturnValue({ ...state, accountState: 'locked', lockNow: async () => undefined });
+  expect(render('privacy')).not.toContain('>Lock now</button>');
 });
 it('never calls an HTTP service connection ready solely because device trust is ready', () => {
   mockChat.mockReturnValue({ ...state, isConnected: true, contactIdentity: { identityId: 'authenticated-peer', verification: 'unverified', changeStatus: 'unchanged' } });

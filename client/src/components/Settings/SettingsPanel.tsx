@@ -31,6 +31,8 @@ import {
   UserIcon,
 } from '../common/icons';
 import { SettingsRow } from './SettingsRow';
+import type { NotificationMode } from '../../product/preferences';
+import { IDLE_LOCK_CHOICES, type IdleLockMinutes } from '../../product/idleLock';
 import './SettingsPanel.css';
 import { classifySafeDiagnostic, logSafeFailure, type SafeDiagnosticCode } from '../../product/safeDiagnostics';
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
@@ -59,7 +61,7 @@ const viewTitles: Record<SettingsView, string> = {
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialView = 'settings', onClose }) => {
   const [view, setView] = useState<SettingsView>(initialView);
-  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false } = useChat();
+  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, lockNow, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false } = useChat();
   const [verificationError, setVerificationError] = useState('');
   const [verificationDiagnostic, setVerificationDiagnostic] = useState<SafeDiagnosticCode>();
   useEffect(() => { if (isOpen) setView(initialView); }, [initialView, isOpen]);
@@ -80,6 +82,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
   const actionScope = useRef({ channelHash, ownFingerprint, accountState, isOpen, view });
   const currentScope = actionScope.current;
   if (currentScope.channelHash !== channelHash || currentScope.ownFingerprint !== ownFingerprint || currentScope.accountState !== accountState || currentScope.isOpen !== isOpen || currentScope.view !== view) actionScope.current = { channelHash, ownFingerprint, accountState, isOpen, view };
+  // One setting, same as Android. Names and text only ever appear for checked contacts; everyone else stays generic.
+  const notificationModeRow = <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notification previews</strong><small>Names and text appear only for checked contacts. Others always get the generic alert.</small></span><select aria-label="Notification previews" value={privacyPreferences.notificationMode} disabled={!privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationMode: event.target.value as NotificationMode })}><option value="generic">Generic: no name, no text</option><option value="sender">Name only</option><option value="preview">Name and short text</option></select></label>;
   const deviceEligible = accountState === 'ready' && protocolMode === 'modern' && !!ownFingerprint && !pendingConversation;
   const enrollmentEligible = deviceEligible && contactIdentity?.verification === 'verified' && contactIdentity.changeStatus === 'unchanged';
   const runDeviceAction = async (action: () => Promise<unknown>, failure: string) => {
@@ -201,11 +205,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <div className="detail-intro"><h3>Your privacy choices</h3><p>Preferences apply in this browser. Fixed protections and browser permissions are shown separately.</p></div>
               <section className="panel-group" aria-labelledby="protection-title"><h4 id="protection-title">App protection</h4><div className="preference-list">
                 <SettingsRow icon={<LockIcon size={17} />} title="Passphrase lock" description="Your keys and saved messages are locked with your passphrase. This can’t be turned off." status={accountState === 'ready' ? 'Unlocked' : accountState === 'locked' ? 'Locked' : 'Not open'} />
+                <label className="settings-row"><span className="settings-row__icon"><LockIcon size={17} /></span><span className="settings-row__copy"><strong>Lock when idle</strong><small>Locks this tab after no typing or pointer use. Not during a call. Other open tabs lock on their own timer.</small></span><select aria-label="Lock when idle" value={privacyPreferences.idleLockMinutes} onChange={(event) => updatePrivacyPreferences({ idleLockMinutes: Number(event.target.value) as IdleLockMinutes })}>{IDLE_LOCK_CHOICES.map((minutes) => <option key={minutes} value={minutes}>{minutes === 0 ? 'Off' : `After ${minutes} minutes`}</option>)}</select></label>
                 <SettingsRow icon={<ShieldIcon size={17} />} title="End-to-end encryption" description="Messages are encrypted on your devices. Checking a contact is a separate step." status="Built in" />
-              </div></section>
+              </div>{lockNow && accountState === 'ready' && <button className="btn btn--secondary" type="button" title="Locks every open tab; a call in another tab ends." onClick={() => { void lockNow(); }}>Lock now</button>}</section>
               <section className="panel-group" aria-labelledby="alerts-title"><h4 id="alerts-title">Notifications and previews</h4><div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Allow this open app to show alerts when browser permission is granted</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={event => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
-                <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notification previews</strong><small>Include message text in permitted system alerts</small></span><input type="checkbox" checked={privacyPreferences.notificationPreviews} disabled={!privacyPreferences.notificationsEnabled} onChange={event => updatePrivacyPreferences({ notificationPreviews: event.target.checked })} /></label>
+                {notificationModeRow}
                 <SettingsRow icon={<BellIcon size={17} />} title="Browser notification permission" description="Change this in your browser’s site settings. Enabling alerts here does not grant browser permission or wake a closed app." status={permissionLabel(notificationPermission)} />
               </div></section>
               <section className="panel-group" aria-labelledby="screen-title"><h4 id="screen-title">Screen privacy</h4><div className="preference-list">
@@ -229,7 +234,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <div className="detail-intro"><h3>Private notifications</h3><p>By default, alerts identify K3NCRYPT and the event, never the sender or message content.</p></div>
               <div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Show new message, call, and security event alerts</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
-                <label className="settings-row"><span className="settings-row__icon"><LockIcon size={17} /></span><span className="settings-row__copy"><strong>Message previews</strong><small>Show content only if you explicitly choose to</small></span><input type="checkbox" checked={privacyPreferences.notificationPreviews} disabled={!privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationPreviews: event.target.checked })} /></label>
+                {notificationModeRow}
                 {channelHash && <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Mute this conversation</strong><small>No sound or system notification for this conversation. Its unread count still shows.</small></span><input type="checkbox" aria-label="Mute this conversation" checked={mutedChats.includes(channelHash)} disabled={!setChatMuted} onChange={(event) => { void setChatMuted?.(channelHash, event.target.checked).catch(() => undefined); }} /></label>}
               </div>
             </section>

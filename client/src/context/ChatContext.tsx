@@ -27,9 +27,11 @@ import { CALLS_PAUSED_NUMBER_CHANGED, CHECK_BEFORE_CALLING, callAttemptClearsErr
 import { loadVodozemacBindings } from '../crypto/vodozemacModule';
 import { readConversationDescriptors, removeConversationDescriptor, saveConversationDescriptor, updateConversationDescriptor, type ConversationDescriptor } from '../product/sessionStore';
 import { readProfileName, readLocalProfile, writeProfileName } from '../product/profileStore';
-import { readPrivacyPreferences, writePrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
-import { deliverNotification } from '../product/notifications';
-import { addUnread, clearUnread, planIncomingMessage, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
+import { PRIVACY_PREFERENCES_KEY, readPrivacyPreferences, updateStoredPrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
+import { closeNotifications, deliverNotification, notificationSenderName, notificationTag } from '../product/notifications';
+import { bootAccountState, createLockGate, lockVaultSession, openLockChannel } from '../product/sessionLock';
+import { callKeepsAppInUse, createIdleLockWatcher } from '../product/idleLock';
+import { addUnread, callAlertStep, clearUnread, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
 import { readMutedChats, setChatMuted as persistChatMuted } from '../product/mutedChats';
 import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemoval';
 import { readUnread, sanitizeUnread, writeUnread } from '../product/unreadStore';
@@ -220,7 +222,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const mutedChatsRef = useRef(mutedChats); mutedChatsRef.current = mutedChats;
   const openRoomRef = useRef(channelHash); openRoomRef.current = channelHash;
   const [notificationOfferAnswered, setNotificationOfferAnswered] = useState(false);
-  const alertIncomingMessage = useCallback((roomId: string, text: string): void => {
+  /** `senderChecked`: the contact is checked on this device and unchanged. Only then may an alert name them (see product/notifications). */
+  const alertIncomingMessage = useCallback((roomId: string, text: string, senderChecked = false): void => {
     const preferences = privacyPreferencesRef.current;
     const plan = planIncomingMessage({
       roomId, openRoomId: openRoomRef.current || undefined,
@@ -230,15 +233,30 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (plan.unread) setUnreadCounts((current) => addUnread(current, roomId));
     if (plan.sound) playMessageSound();
     if (plan.notify) {
-      const descriptor = conversationsRef.current.find((item) => item.roomId === roomId);
-      const sender = descriptor ? contactDisplayName(descriptor.label, roomId, descriptor.remoteDisplayName, descriptor.localNickname) : undefined;
+      const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
       // The encrypted vault list is the only mute list here; the old plain list must not silently block notifications.
-      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), preview: text }, { ...preferences, mutedConversations: [] });
+      deliverNotification({ kind: 'message', conversationId: roomId, ...(sender ? { sender } : {}), senderChecked, preview: text }, { ...preferences, mutedConversations: [] }, undefined, () => window.focus());
     }
+  }, []);
+  // Call alerts while the tab is open but not looked at. One per ringing call; a missed call replaces it (shared tag).
+  const ringingCallAlerts = useRef(new Set<string>());
+  const alertCall = useCallback((kind: 'incoming-call' | 'missed-call', roomId: string, senderChecked: boolean): void => {
+    const preferences = privacyPreferencesRef.current;
+    if (!shouldAlertCall({
+      pageVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
+      pageFocused: typeof document === 'undefined' || document.hasFocus(),
+      muted: mutedChatsRef.current.includes(roomId), notificationsEnabled: preferences.notificationsEnabled,
+      permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+    })) return;
+    const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
+    // Clicking brings this tab forward; the call overlay is already on screen while the call rings.
+    deliverNotification({ kind, conversationId: roomId, ...(sender ? { sender } : {}), senderChecked },
+      { ...preferences, mutedConversations: [] }, undefined, () => window.focus());
   }, []);
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const localCallHistory = useRef(new LocalCallHistory());
   const historyVault = useRef(vault); historyVault.current = vault;
+  const lockGate = useRef(createLockGate());
   const [callActive, setCallActive] = useState<boolean>(false);
   const [callStatus, setCallStatus] = useState<string>('');
   const [callDuration, setCallDuration] = useState<number>(0);
@@ -252,6 +270,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [cameraEnabled, setCameraEnabledState] = useState(false);
   const [callError, setCallError] = useState<string>();
   useEffect(() => { if (callAttemptClearsError(callLifecycleState)) setCallError(undefined); }, [callLifecycleState]);
+  const callLifecycleRef = useRef(callLifecycleState); callLifecycleRef.current = callLifecycleState;
   const callActiveRef = useRef(callActive);
   const modernCallIdRef = useRef(modernCallId);
   callActiveRef.current = callActive;
@@ -270,7 +289,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       await chatInstance.init();
       setChat(chatInstance);
       const metadata = await new IndexedDbVaultPersistence().loadMetadata();
-      setAccountState(metadata ? 'locked' : 'new');
+      setAccountState(bootAccountState(metadata));
     } catch (err) {
       debugError('Chat initialization failed', err);
       throw err;
@@ -305,6 +324,11 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setModernCallComposition(null);
       setModernCallId(undefined);
       setActiveCallRoomId(undefined);
+      // The call receiver is gone, so no call can still be active (a stale flag would also pause the idle lock).
+      callActiveRef.current = false;
+      setCallActive(false);
+      setIsIncomingCall(false);
+      setCallLifecycleState('idle');
       const linkObj = await chat.getLink();
       return { roomId: linkObj.hash, secret: linkObj.secret, controlCapability: linkObj.controlCapability, link: linkObj.link, absoluteLink: linkObj.absoluteLink };
     } catch (err) {
@@ -316,8 +340,19 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const openModernVault = async (passphrase: string): Promise<BrowserSecureStorage> => {
     const persistence = new IndexedDbVaultPersistence();
     const vault = new BrowserSecureStorage(persistence);
-    if (await persistence.loadMetadata()) await vault.unlock(passphrase);
-    else await vault.initializeWithPassphrase(passphrase);
+    lockGate.current.beginUnlock();
+    try {
+      if (await persistence.loadMetadata()) await vault.unlock(passphrase);
+      else await vault.initializeWithPassphrase(passphrase);
+    } catch (error) { lockGate.current.cancelUnlock(); throw error; }
+    // Another tab locked while the key was being derived: lock again instead of opening.
+    if (lockGate.current.finishUnlock()) {
+      vault.lock();
+      setAccountState('locked');
+      window.location.reload();
+      throw new Error('Locked from another tab.');
+    }
+    historyVault.current = vault;
     setVault(vault);
     setProfileDisplayNameState(await readProfileName(vault).catch(() => undefined) ?? 'You');
     setAccountState('ready');
@@ -357,6 +392,12 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           return;
         }
         const event = localCallHistory.current.observe(session);
+        const { alert: callAlert, closeRinging } = callAlertStep({ callId: session.callId, state: session.state, outcome: event?.callEvent?.outcome, direction: event?.callEvent?.direction }, ringingCallAlerts.current);
+        // When this call stops ringing (answered, declined, ended, missed), its ringing alert goes, even with the tab in front.
+        if (closeRinging) closeNotifications(notificationTag('incoming-call', session.conversationId));
+        // Read the contact fresh: a name may appear only while it is still checked and unchanged.
+        if (callAlert) void conversation.getContact().then((contact) => contact?.verification === 'verified' && contact.changeStatus === 'unchanged', () => false)
+          .then((senderChecked) => alertCall(callAlert, session.conversationId, senderChecked));
         if (event) {
           void writeMessages(receiverVault, session.conversationId, [event]).then(() => {
             if (historyVault.current !== receiverVault || receiverVault.isLocked()) return;
@@ -715,7 +756,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           afterCommit: async () => {
             setMessages((previous) => previous.some((item) => item.id === envelopeId) ? previous : [...previous, message]);
             if (message.text.startsWith('k3ncrypt-file-')) setRoomState(descriptor.roomId, { fileReferences: [...new Set([...(roomStatesRef.current[descriptor.roomId]?.fileReferences ?? []), message.text])] });
-            alertIncomingMessage(descriptor.roomId, message.text);
+            const sender = await conversation.getContact().catch(() => undefined);
+            alertIncomingMessage(descriptor.roomId, message.text, sender?.verification === 'verified' && sender.changeStatus === 'unchanged');
             if (selectedConversation.current === conversation && conversation.hasEstablishedSession()) {
               const contact = await conversation.getContact();
               if (!callActiveRef.current && contact?.verification === 'verified' && contact.changeStatus === 'unchanged') {
@@ -1348,10 +1390,51 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const updatePrivacyPreferences = useCallback((next: Partial<PrivacyPreferences>): void => {
     // The ref is updated at once so a call started right after (connection helper retry) sees the change.
-    const written = writePrivacyPreferences({ ...privacyPreferencesRef.current, ...next, analytics: false });
+    // Merged onto what is saved now, so values another tab saved meanwhile are kept.
+    const written = updateStoredPrivacyPreferences(next);
     privacyPreferencesRef.current = written;
     setPrivacyPreferences(written);
   }, []);
+
+  // Lock now and idle lock: the vault's own lock, the locked account state, then the boot path again (product/sessionLock).
+  const lockChannel = useRef<{ announce(): void; close(): void }>();
+  const lockSession = useCallback((options: { endCall?: () => Promise<unknown>; announce?: boolean } = {}): Promise<void> => lockVaultSession({
+    vault: historyVault.current, endCall: options.endCall, announce: options.announce ? () => lockChannel.current?.announce() : undefined,
+    closeAlerts: () => closeNotifications(), showLocked: () => setAccountState('locked'), reload: () => window.location.reload(),
+  }), []);
+  // A call is never cut silently: Lock now asks first and ends it on purpose.
+  const lockNow = useCallback(async (): Promise<void> => {
+    if (!callActiveRef.current) return lockSession({ announce: true });
+    if (!window.confirm('Locking ends your call and locks every open tab. Lock now?')) return;
+    return lockSession({ endCall: () => endCallRef.current(), announce: true });
+  }, [lockSession]);
+  // Lock now in any tab locks this one too; a call here ends, because the lock was explicit.
+  // Open from boot, so a tab that is still unlocking hears it too (product/sessionLock createLockGate).
+  useEffect(() => {
+    const channel = openLockChannel(() => {
+      if (lockGate.current.remoteLock() !== 'lock-now') return;
+      void lockSession({ endCall: callActiveRef.current ? () => endCallRef.current() : undefined });
+    });
+    lockChannel.current = channel;
+    return () => { channel.close(); if (lockChannel.current === channel) lockChannel.current = undefined; };
+  }, [lockSession]);
+  // Another tab changed a setting: take it, so this tab never writes its old value back.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== null && event.key !== PRIVACY_PREFERENCES_KEY) return;
+      const current = readPrivacyPreferences();
+      privacyPreferencesRef.current = current;
+      setPrivacyPreferences(current);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  // Idle lock never runs during a call (the person is on it); the count restarts when the call ends.
+  useEffect(() => {
+    if (accountState !== 'ready' || typeof window === 'undefined') return undefined;
+    const watcher = createIdleLockWatcher({ target: [window, document], minutes: privacyPreferences.idleLockMinutes, callInProgress: () => callKeepsAppInUse(callActiveRef.current, callLifecycleRef.current), onLock: () => { void lockSession(); } });
+    return () => watcher.stop();
+  }, [accountState, privacyPreferences.idleLockMinutes, lockSession]);
 
   const attachmentRequestHeaders = useCallback(async (operation: 'attachment:create' | 'attachment:read' | 'attachment:write' | 'attachment:delete' = 'attachment:read'): Promise<Record<string, string>> => {
     if (!modern || protocolMode !== 'modern') throw new Error('Protected media requires a modern private session.');
@@ -2061,6 +2144,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setPendingInvitationDismissed,
     setConversationArchived,
     updatePrivacyPreferences,
+    lockNow,
     refreshPermissionStatus,
     attachmentRequestHeaders,
     fileTransferBinding,

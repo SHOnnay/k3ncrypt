@@ -149,6 +149,8 @@ export interface ChatContextType {
   setPendingInvitationDismissed: (roomId: string, dismissed: boolean) => Promise<void>;
   setConversationArchived: (roomId: string, archived: boolean) => Promise<void>;
   updatePrivacyPreferences: (next: Partial<PrivacyPreferences>) => void;
+  /** Locks this tab's vault now and returns to the locked account screen. Optional so older test doubles still type-check. */
+  lockNow?: () => Promise<void>;
   refreshPermissionStatus: () => Promise<void>;
   fileTransferBinding: (verified: boolean) => Promise<import('@chat-e2ee/service').FileBinding>;
   attachmentRequestHeaders: (operation?: 'attachment:create' | 'attachment:read' | 'attachment:write' | 'attachment:delete') => Promise<Record<string, string>>;
