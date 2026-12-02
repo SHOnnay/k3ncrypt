@@ -2,11 +2,12 @@
  * Messages area component
  */
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useChat } from '../../context/ChatContext';
 import { MessageBubble } from './MessageBubble';
 import { copy } from '../../content/copy';
 import { decideScroll, isNearBottom, messageKeys } from '../../product/messageList';
+import { clearMessageFocus, onMessageFocusRequest, pendingMessageFocus } from '../../product/messageFocus';
 import './MessagesArea.css';
 
 const sameDay = (a: Date, b: Date): boolean => a.toDateString() === b.toDateString();
@@ -52,6 +53,26 @@ export const MessagesArea: React.FC = () => {
     areaRef.current?.scrollTo({ top: areaRef.current.scrollHeight, behavior: action === 'instant' || reduced ? 'auto' : 'smooth' });
     nearBottom.current = true;
   }, [messages, channelHash]);
+
+  const [focusRequest, setFocusRequest] = useState(0);
+  useEffect(() => onMessageFocusRequest(() => setFocusRequest((value) => value + 1)), []);
+  // Opened from a search result: bring that message into view and mark it briefly. Runs after the scroll above.
+  useEffect(() => {
+    const target = channelHash ? pendingMessageFocus(channelHash) : undefined;
+    const area = areaRef.current;
+    if (!target || !area) return undefined;
+    const index = messages.findIndex((message) => message.id === target);
+    const bubbles = area.querySelectorAll<HTMLElement>(':scope > .message');
+    if (index < 0 || bubbles.length !== messages.length) return undefined;
+    clearMessageFocus();
+    const bubble = bubbles[index];
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    bubble.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+    nearBottom.current = false;
+    bubble.classList.add('message--found');
+    const timer = window.setTimeout(() => bubble.classList.remove('message--found'), 2400);
+    return () => { window.clearTimeout(timer); bubble.classList.remove('message--found'); };
+  }, [messages, channelHash, focusRequest]);
 
   return (
     <main id="messages-area" className="messages-area" ref={areaRef} onScroll={trackScroll}>

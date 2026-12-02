@@ -88,6 +88,8 @@ export interface ChatContextType {
   /** UX A8: calls across saved chats, newest first, from local encrypted history. Empty while locked. */
   callHistory?: import('../product/callHistory').CallHistoryEntry[];
   refreshCallHistory?: () => Promise<void>;
+  /** Search: one saved chat's local decrypted history while unlocked; empty when locked or unknown. */
+  readRoomHistory?: (roomId: string) => Promise<Message[]>;
   /** UX A9: names and types of files in the open chat, keyed by transfer ID; remembered locally, encrypted. */
   fileDetailsForReference?: (reference: string) => import('../product/fileDetails').FileDetails | undefined;
   rememberFileDetails?: (roomId: string, reference: string, details: import('../product/fileDetails').FileDetails) => Promise<void>;

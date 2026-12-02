@@ -64,3 +64,53 @@
 .u2-row__failed { color: var(--danger); font-weight: 600; }
 @media (min-width: 621px) { .u2-chats { padding-bottom: 0; } .u2-fab { position: absolute; bottom: 18px; } }
 :root[data-theme='slate'] .u2-brand-tile img { filter: brightness(0) opacity(.92); }
+
+/* ---------- Search: Chats, Messages, Contacts. Bugged reads like grep output. ---------- */
+.u2-searchbar__prompt { display: none; }
+:root[data-theme='bugged'] .u2-searchbar__prompt { display: block; color: var(--brand); font-weight: 700; }
+:root[data-theme='bugged'] .u2-searchbar input::placeholder { color: var(--bugged-prompt); }
+.u2-search-hint { margin: 18px 24px; color: var(--muted); font-size: .875rem; line-height: 1.5; text-align: center; }
+.u2-search-results { padding-bottom: 12px; }
+.u2-search-group { margin-top: 6px; }
+.u2-search-group__title { display: flex; margin: 0; align-items: center; gap: 7px; margin: 0; padding: 12px 16px 6px; color: var(--muted); font-family: var(--font-interface); font-size: .75rem; line-height: 16px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.u2-search-group__count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; color: var(--muted-strong); background: var(--surface-tint); font-size: .6875rem; line-height: 20px; letter-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.u2-hit { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 16px; cursor: pointer; }
+.u2-hit::after { content: ''; position: absolute; left: 74px; right: 16px; bottom: 0; height: 1px; background: color-mix(in srgb, var(--border) 55%, transparent); }
+.u2-hit--message::after { left: 64px; }
+.u2-hit:last-of-type::after { display: none; }
+.u2-hit--active, .u2-hit:hover { background: color-mix(in srgb, var(--surface-muted) 80%, transparent); }
+.u2-hit--active { box-shadow: inset 3px 0 0 var(--brand); }
+.u2-hit__body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.u2-hit__top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.u2-hit__name { min-width: 0; overflow: hidden; font-size: 1rem; line-height: 22px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.u2-hit--message .u2-hit__name { font-size: .9375rem; }
+.u2-hit__time { flex: none; color: var(--muted); font-size: .75rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.u2-hit__sep { display: none; }
+.u2-hit__caption { min-width: 0; overflow: hidden; color: var(--muted); font-size: .875rem; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.u2-hit__snippet { min-width: 0; overflow: hidden; color: var(--ink-soft, var(--muted)); font-size: .875rem; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.u2-hit__you { color: var(--muted); }
+.u2-hit mark { padding: 0 1px; border-radius: 3px; color: inherit; background: color-mix(in srgb, var(--brand) 26%, transparent); font-weight: 600; }
+.u2-search-more, .u2-search-status { margin: 8px 16px 0; color: var(--muted); font-size: .8125rem; }
+.u2-search-none { margin: 28px 24px; color: var(--muted); font-size: .9375rem; text-align: center; overflow-wrap: anywhere; }
+:root[data-theme='bugged'] .u2-search-hint, :root[data-theme='bugged'] .u2-search-none { text-align: left; font-size: .8125rem; }
+:root[data-theme='bugged'] .u2-search-none::before { content: '$ '; color: var(--brand); }
+:root[data-theme='bugged'] .u2-search-group__title { color: var(--bugged-prompt); font-weight: 600; letter-spacing: .02em; text-transform: lowercase; }
+:root[data-theme='bugged'] .u2-search-group__title::before { content: '--'; color: var(--bugged-leader); }
+:root[data-theme='bugged'] .u2-search-group__title::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+:root[data-theme='bugged'] .u2-search-group__count { min-width: 0; height: auto; padding: 0; color: var(--bugged-prompt); background: transparent; font-size: .75rem; line-height: 16px; }
+:root[data-theme='bugged'] .u2-search-group__count::before { content: '('; }
+:root[data-theme='bugged'] .u2-search-group__count::after { content: ')'; }
+:root[data-theme='bugged'] .u2-hit--active { box-shadow: inset 2px 0 0 var(--brand); }
+:root[data-theme='bugged'] .u2-hit__name { font-family: var(--font-display); font-size: .9375rem; }
+:root[data-theme='bugged'] .u2-hit mark { padding: 0; border-radius: 0; color: var(--brand); background: transparent; font-weight: 700; }
+/* Bugged message hits: one grep line, "mira · 21:04 · …contract…". */
+:root[data-theme='bugged'] .u2-hit--message { min-height: 0; padding: 8px 16px; }
+:root[data-theme='bugged'] .u2-hit--message .avatar { display: none; }
+:root[data-theme='bugged'] .u2-hit--message::after { left: 16px; background: color-mix(in srgb, var(--border) 45%, transparent); }
+:root[data-theme='bugged'] .u2-hit--message .u2-hit__body { display: block; font-size: .8125rem; line-height: 20px; }
+:root[data-theme='bugged'] .u2-hit--message .u2-hit__top { display: inline; }
+:root[data-theme='bugged'] .u2-hit--message .u2-hit__name { display: inline; font-family: var(--font-interface); font-size: inherit; font-weight: 700; color: var(--ink); text-transform: lowercase; }
+:root[data-theme='bugged'] .u2-hit--message .u2-hit__time { font-size: inherit; color: var(--bugged-prompt); }
+:root[data-theme='bugged'] .u2-hit--message .u2-hit__sep { display: inline; color: var(--bugged-leader); }
+:root[data-theme='bugged'] .u2-hit--message .u2-hit__snippet { display: inline; overflow: visible; white-space: normal; overflow-wrap: anywhere; color: var(--muted-strong); font-size: inherit; }
+:root[data-theme='bugged'] .u2-hit__you { text-transform: lowercase; }

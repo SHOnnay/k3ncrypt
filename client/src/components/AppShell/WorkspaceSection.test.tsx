@@ -10,6 +10,8 @@ jest.mock('../../context/ChatContext', () => ({ useChat: () => mockUseChat() }))
 jest.mock('./WorkspaceSection.css', () => ({}));
 jest.mock('../common/Button.css', () => ({}));
 jest.mock('../common/Avatar.css', () => ({}));
+jest.mock('../Contacts/ContactsScreen.css', () => ({}));
+jest.mock('../../theme/ThemeContext', () => ({ useTheme: () => ({ theme: 'paper' }) }));
 
 const verifiedState = {
   conversations: [{ roomId: 'room-1', label: 'Contact' }],
@@ -42,14 +44,20 @@ it('separates actual verified contacts from invitations, unavailable and archive
   const archived = { ...saved, roomId: '00000000-0000-4000-8000-000000000004', label: 'Archived test', locallyArchived: true };
   mockUseChat.mockReturnValue({ ...verifiedState, accountState: 'ready', conversations: [saved, pending, unknown, archived], savedContactVerification: { [saved.roomId]: 'verified' }, unavailableConversations: [conversationDiagnostic(unknown, 'CONTACT_REGISTRY_MISSING'), { label: 'Invalid saved entry', state: 'local-incomplete', code: 'CONVERSATION_RECORD_INVALID' }] });
   const html = renderToStaticMarkup(React.createElement(WorkspaceSection, { section: 'contacts', onOpenConversation: () => undefined, onNewConversation: () => undefined }));
-  expect((html.match(/class="workspace-contact"/g) ?? [])).toHaveLength(1);
+  // One checked chat; the two unavailable entries are in Needs attention, never in Checked.
+  const checked = html.slice(html.indexOf('contacts-section--checked'));
+  expect((checked.match(/class="contact-row /g) ?? [])).toHaveLength(1);
+  expect(checked).toContain('Known friend');
+  expect(html.indexOf('Needs attention')).toBeLessThan(html.indexOf('contacts-section--checked'));
+  expect(html).not.toContain('contacts-section--unchecked');
   expect(html).toContain('Checked on this device');
   expect(html).toContain('aria-label="Checked"');
   // Bug A: own pending invitations live only on the Invite someone screen.
   expect(html).not.toContain('Unaccepted invitation');
   // UX A5: plain words and one action; codes live in Settings → Advanced.
   expect(html).toContain('Part of this chat’s saved data is missing, so it can’t open.');
-  expect(html).toContain('Remove contact Unknown saved label');
+  expect(html).toContain('More actions for Unknown saved label');
+  expect(html).not.toContain('More actions for Invalid saved entry');
   expect(html).not.toContain('CONTACT_REGISTRY_MISSING'); expect(html).not.toContain('Technical details');
   expect(html).toContain('Archived conversations (1)');
   expect(html).toContain('Restore conversation Archived test');

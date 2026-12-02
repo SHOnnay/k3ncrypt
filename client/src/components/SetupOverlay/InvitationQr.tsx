@@ -16,9 +16,9 @@ export const InvitationQr: React.FC<{ invitation: string }> = ({ invitation }) =
   return image ? <div className="invitation-qr"><img src={image} alt="Private invitation QR code" /><p>Show this only to the person you want to invite. After they join, check it’s really them before sharing files.</p></div> : null;
 };
 
-export const InvitationQrScanner: React.FC<{ onScanned: (invitation: string) => void }> = ({ onScanned }) => {
+export const InvitationQrScanner: React.FC<{ onScanned: (invitation: string) => void; autoStart?: boolean }> = ({ onScanned, autoStart = false }) => {
   const video = useRef<HTMLVideoElement>(null);
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(autoStart);
   const [error, setError] = useState('');
   // UX A13: same decoder as the check scanner (built-in detector, then zbar); keeps scanning past codes that aren't invitations.
   const { timedOut } = useQrCameraScan({ active: scanning, video,

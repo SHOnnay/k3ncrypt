@@ -6,7 +6,10 @@ import { FileProvider } from './context/FileContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MediaMessageWorkflow } from '@chat-e2ee/service';
 import { useChat } from './context/ChatContext';
-import { SetupOverlay } from './components/SetupOverlay/SetupOverlay';
+import { SetupOverlay, type SetupEntry } from './components/SetupOverlay/SetupOverlay';
+import { sharedSearchIndex } from './product/messageSearch';
+import { clearMessageFocus } from './product/messageFocus';
+import { PendingCheck } from './product/pendingCheck';
 import { ChatContainer } from './components/ChatContainer/ChatContainer';
 import { Sidebar } from './components/AppShell/Sidebar';
 import { SettingsPanel } from './components/Settings/SettingsPanel';
@@ -24,7 +27,7 @@ import { useIsPhone } from './hooks/useIsPhone';
 import { useBackLayer } from './hooks/useBackLayer';
 
 const AppContent: React.FC = () => {
-  const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences, accountState, conversations, channelHash } = useChat();
+  const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences, accountState, conversations, channelHash, plaintextSession } = useChat();
   const isPhone = useIsPhone();
   // Phone: one screen at a time. The chat list is home; a conversation opens full screen and Back returns to the list.
   const [phoneChatOpen, setPhoneChatOpen] = useState(false);
@@ -38,6 +41,11 @@ const AppContent: React.FC = () => {
   const [errorDiagnostic, setErrorDiagnostic] = useState<SafeDiagnosticCode>();
   const [activeSection, setActiveSection] = useState<'chats' | 'contacts' | 'calls'>('chats');
   const [backgrounded, setBackgrounded] = useState(false);
+  const [setupEntry, setSetupEntry] = useState<SetupEntry>();
+  /** Contacts' Invite someone / Scan QR / Paste invite link open the existing invite and join screens. */
+  const openSetup = (view: SetupEntry['view']) => { setSetupEntry({ view, nonce: Date.now() }); setActiveSection('chats'); setShowSetup(true); };
+  useEffect(() => { if (!showSetup) setSetupEntry(undefined); }, [showSetup]);
+  const exitSetupToContacts = () => { setShowSetup(false); setActiveSection('contacts'); };
   const mediaWorkflow = useMemo(() => new MediaMessageWorkflow(new HttpAttachmentGateway(getRuntimeConfig().baseUrl ?? '', attachmentRequestHeaders)), [attachmentRequestHeaders]);
   const openVerification = () => { setShowVerification(true); setShowSettings(true); };
   const reportConversationOpenFailure = (cause: unknown) => {
@@ -47,7 +55,18 @@ const AppContent: React.FC = () => {
     setErrorDiagnostic(code);
     setError(safeFailureCopy('conversation-open', code));
   };
+  // Contacts → "Check again" on a changed security number: the check panel works on the open chat's identity.
+  const pendingCheck = React.useRef(new PendingCheck()).current;
+  const checkContact = (roomId: string) => {
+    if (roomId === channelHash) { openVerification(); return; }
+    setActiveSection('chats');
+    beginConversationOpen(roomId);
+    pendingCheck.request(roomId);
+  };
+  useEffect(() => { if (pendingCheck.landed(channelHash)) openVerification(); }, [channelHash]);
+  useEffect(() => { if (accountState !== 'ready') pendingCheck.clear(); }, [accountState]);
   const beginConversationOpen = (roomId: string) => {
+    pendingCheck.opening(roomId);
     setPhoneChatOpen(true);
     setError('');
     setErrorDiagnostic(undefined);
@@ -59,7 +78,7 @@ const AppContent: React.FC = () => {
 
   // Phone Back: a chat goes back to the list, another section goes back to Chats.
   useBackLayer(isPhone && activeSection !== 'chats' && !showSetup, () => { setActiveSection('chats'); });
-  useBackLayer(isPhone && showSetup && autoListShown.current, () => { setShowSetup(false); });
+  useBackLayer(isPhone && showSetup && (autoListShown.current || setupEntry !== undefined), () => { if (setupEntry) setActiveSection('contacts'); setShowSetup(false); });
   useBackLayer(isPhone && activeSection === 'chats' && phoneChatOpen && !showSetup, () => { setPhoneChatOpen(false); });
 
   const retryInitialization = useCallback(async () => {
@@ -76,6 +95,11 @@ const AppContent: React.FC = () => {
   }, [initializeChat]);
 
   useEffect(() => { void retryInitialization(); }, [retryInitialization]);
+
+  // Search keeps decrypted text in memory only while unlocked; locking forgets it.
+  useEffect(() => { if (accountState !== 'ready') { sharedSearchIndex.clear(); clearMessageFocus(); } }, [accountState]);
+  // Another unlocked session (account switch, re-unlock) never sees the previous one's index.
+  useEffect(() => () => { sharedSearchIndex.clear(); clearMessageFocus(); }, [plaintextSession]);
 
   // Phone: once the vault is open and there are chats, land on the chat list instead of the invite screen.
   useEffect(() => {
@@ -109,7 +133,7 @@ const AppContent: React.FC = () => {
         settingsOpen={showSettings}
       />
       <section className="conversation-workspace" aria-label="Conversation workspace">
-        <SetupOverlay onOpenInvitation={(roomId) => { setActiveSection('chats'); setShowSetup(false); beginConversationOpen(roomId); }} onModernSetupComplete={() => {
+        <SetupOverlay entry={setupEntry} onExit={exitSetupToContacts} onOpenInvitation={(roomId) => { setActiveSection('chats'); setShowSetup(false); beginConversationOpen(roomId); }} onModernSetupComplete={() => {
           // Invitation fragments contain bearer authorization material. Once
           // setup or restore succeeds, keep them out of the active app URL.
           window.history.replaceState(null, '', window.location.pathname);
@@ -122,7 +146,7 @@ const AppContent: React.FC = () => {
             onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }}
             onOpenSettings={() => setShowSettings(true)} />}
           <ChatContainer isHidden={showSetup || listShown} onBack={isPhone ? () => setPhoneChatOpen(false) : undefined} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onVerifyContact={openVerification} />
-        </FileProvider></MediaProvider> : !showSetup && <WorkspaceSection section={activeSection} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onOpenConversation={(roomId) => {
+        </FileProvider></MediaProvider> : !showSetup && <WorkspaceSection section={activeSection} onInvite={openSetup} onCheckContact={checkContact} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onOpenConversation={(roomId) => {
           setActiveSection('chats');
           beginConversationOpen(roomId);
         }} />}

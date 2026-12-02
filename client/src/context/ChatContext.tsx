@@ -39,6 +39,7 @@ import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemov
 import { readUnread, sanitizeUnread, writeUnread } from '../product/unreadStore';
 import { playMessageSound } from '../utils/sounds';
 import { prepareHeldTextRetry, prepareMessageAcceptance, readMessages, writeMessages } from '../product/messageStore';
+import { readSearchHistory } from '../product/searchHistory';
 import { createRoomState, updateRoomState, type RoomState } from '../product/roomState';
 import { NOT_SENT_STILL_OPENING, QueuedSends, flushQueuedSends, isQueuedSendId, openableWhileJoining, queuedSendAllowed } from '../product/queuedSends';
 import { encodeSignedModernInvitation, type ParsedModernInvite } from '../utils/urlHash';
@@ -2140,6 +2141,9 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setCallHistory(buildCallHistory(rooms));
   }, [vault, accountState, savedConversations]);
   useEffect(() => { if (accountState !== 'ready') setCallHistory([]); }, [accountState]);
+  // Search: one saved chat's decrypted history, read on this device only while unlocked. Never fetched from the network.
+  const readRoomHistory = useCallback((roomId: string): Promise<Message[]> =>
+    readSearchHistory({ storage: vault, ready: accountState === 'ready', saved: savedConversations }, roomId), [vault, accountState, savedConversations]);
   useEffect(() => {
     let active = true;
     if (!vault || !channelHash || accountState !== 'ready') { setFileDetails({}); return undefined; }
@@ -2309,6 +2313,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     savedConversations,
     callHistory,
     refreshCallHistory,
+    readRoomHistory,
     fileDetailsForReference,
     rememberFileDetails: rememberFileDetailsForRoom,
     savedContactVerification,
