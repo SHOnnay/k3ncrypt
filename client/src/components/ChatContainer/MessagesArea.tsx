@@ -9,6 +9,15 @@ import { copy } from '../../content/copy';
 import { decideScroll, isNearBottom, messageKeys } from '../../product/messageList';
 import './MessagesArea.css';
 
+const sameDay = (a: Date, b: Date): boolean => a.toDateString() === b.toDateString();
+/** "today", "yesterday", then a short date. Presentation only. */
+export const dayLabel = (date: Date, now: Date): string => {
+  if (sameDay(date, now)) return 'today';
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, yesterday)) return 'yesterday';
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}) }).format(date);
+};
+
 export const MessagesArea: React.FC = () => {
   const { messages, channelHash, sessionNote } = useChat();
   const areaRef = useRef<HTMLElement>(null);
@@ -52,7 +61,10 @@ export const MessagesArea: React.FC = () => {
       ) : (
         <>
           {messages.map((message, index) => (
-            <MessageBubble key={keys[index]} message={message} />
+            <React.Fragment key={keys[index]}>
+              {(index === 0 || !sameDay(messages[index - 1].timestamp, message.timestamp)) && <div className="day-separator" role="separator" aria-label={dayLabel(message.timestamp, new Date())}><span>{dayLabel(message.timestamp, new Date())}</span></div>}
+              <MessageBubble message={message} />
+            </React.Fragment>
           ))}
           {sessionNote ? <p className="session-note" role="status" data-testid="session-note">{sessionNote}</p> : null}
           <div ref={messagesEndRef} />

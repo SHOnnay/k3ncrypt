@@ -49,3 +49,82 @@
 :root[data-theme] .avatar[class*='avatar--'] { color: #fff; border: 0; box-shadow: none; background: linear-gradient(155deg, hsl(var(--avatar-hue) 50% 52%), hsl(calc(var(--avatar-hue) + 14) 56% 34%)); }
 :root[data-theme='bugged'] .avatar[class*='avatar--'] { color: var(--avatar-ink); border: 1px solid var(--border); background: var(--surface); }
 :root[data-theme='bugged'] .avatar--hero { border-color: var(--border-strong); }
+
+/* ---------- Chat screen ---------- */
+#chat-container { background: var(--canvas); }
+.chat-header { min-height: 58px; padding: 6px 12px; display: flex; align-items: center; gap: 11px; background: var(--surface-raised); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom: 1px solid var(--border); }
+.chat-header > .avatar { --avatar-size: 36px; width: 36px; height: 36px; }
+.chat-header__back { flex: none; width: 40px; height: 40px; margin-left: -6px; display: grid; place-items: center; border: 0; border-radius: var(--radius-md); color: var(--muted); background: transparent; cursor: pointer; }
+.chat-header__back:hover { color: var(--ink); background: var(--surface-muted); }
+.header-info { flex: 1; min-width: 0; }
+.chat-header .title-row { flex-wrap: nowrap; gap: 6px; }
+.chat-header .channel-title { font-size: 1.0625rem; line-height: 22px; font-weight: 600; letter-spacing: -.01em; }
+:root[data-theme='bugged'] .chat-header .channel-title { font-size: .95rem; font-weight: 700; letter-spacing: 0; }
+.chat-header__check { flex: none; color: var(--success); }
+.chat-header .header-actions { flex: none; gap: 6px; }
+.chat-header .header-actions .btn--icon { width: 34px; min-width: 34px; min-height: 34px; height: 34px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 11px; color: var(--ink-soft); background: var(--surface-muted); }
+.chat-header .header-actions .btn--icon:disabled { opacity: .5; }
+:root[data-theme='bugged'] .chat-header .header-actions .btn--icon { background: transparent; color: var(--muted); border-radius: 6px; }
+:root[data-theme='bugged'] .chat-header .header-actions .btn--icon:hover:not(:disabled) { color: var(--ink); background: var(--surface-tint); }
+@media (max-width: 620px) {
+  .chat-header .u2-pill--secondary { display: none; }
+  .chat-header .u2-pill--caption { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: .75rem; font-weight: 500; }
+  .chat-header .connection-status--connected { display: none; }
+  .chat-header .call-launch-reason { display: none; }
+}
+@media (min-width: 621px) { .chat-header__check { display: none; } }
+
+/* Messages: Mark wallpaper (Light, Dark), dot matrix (Bugged), day separator, bubbles. */
+.messages-area { padding: 14px 16px; gap: 10px; background-color: var(--canvas); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='%231B1F24' fill-opacity='.05'%3E%3Ccircle cx='24' cy='66' r='6'/%3E%3Ccircle cx='38' cy='54' r='4'/%3E%3Ccircle cx='40' cy='76' r='3'/%3E%3Ccircle cx='84' cy='30' r='6'/%3E%3Ccircle cx='98' cy='18' r='4'/%3E%3Ccircle cx='100' cy='40' r='3'/%3E%3Ccircle cx='84' cy='102' r='6'/%3E%3Ccircle cx='98' cy='90' r='4'/%3E%3Ccircle cx='100' cy='112' r='3'/%3E%3C/g%3E%3C/svg%3E"); background-size: 120px 120px; }
+:root[data-theme='slate'] .messages-area { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='%23EDEFF2' fill-opacity='.045'%3E%3Ccircle cx='24' cy='66' r='6'/%3E%3Ccircle cx='38' cy='54' r='4'/%3E%3Ccircle cx='40' cy='76' r='3'/%3E%3Ccircle cx='84' cy='30' r='6'/%3E%3Ccircle cx='98' cy='18' r='4'/%3E%3Ccircle cx='100' cy='40' r='3'/%3E%3Ccircle cx='84' cy='102' r='6'/%3E%3Ccircle cx='98' cy='90' r='4'/%3E%3Ccircle cx='100' cy='112' r='3'/%3E%3C/g%3E%3C/svg%3E"); }
+:root[data-theme='bugged'] .messages-area { background-image: none; background-color: transparent; }
+:root[data-theme='bugged'][data-bugged-dots='on'] .messages-area { background-image: radial-gradient(circle, var(--bugged-dot) 1px, transparent 1.4px); background-size: 14px 14px; }
+.day-separator { align-self: center; margin: 6px 0 2px; color: var(--muted); font-size: .75rem; line-height: 16px; font-weight: 500; }
+.message { max-width: min(86%, 560px); padding: 10px 12px 7px; border: 0; border-radius: 16px; background: var(--recv); color: var(--recv-ink); font-size: .96875rem; line-height: 22px; box-shadow: 0 2px 10px rgba(0, 0, 0, .06); }
+.message.sent { color: var(--sent-ink); background: var(--sent-grad); border-bottom-right-radius: 5px; }
+.message.received { border-bottom-left-radius: 5px; }
+.message-meta { margin-top: 3px; gap: 4px; font-size: .75rem; line-height: 16px; font-weight: 500; opacity: .85; }
+.message-tick { color: inherit; }
+:root[data-theme='bugged'] .message { max-width: min(88%, 560px); padding: 12px 12px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--ink); box-shadow: none; }
+:root[data-theme='bugged'] .message.sent { background: var(--brand-soft); border-color: var(--border-strong); color: var(--ink); }
+:root[data-theme='bugged'] .message.received .message-meta, :root[data-theme='bugged'] .message.sent .message-meta { color: var(--muted); opacity: 1; }
+:root[data-theme='bugged'] .message-tick { color: var(--muted); }
+/* File card: tonal card, 13 radius; in Bugged a bordered panel with the file type in accent. */
+.message--file { padding: 0; background: transparent; box-shadow: none; border: 0; }
+:root[data-theme='bugged'] .message--file { background: var(--surface); border: 1px solid var(--border); padding: 10px 12px 8px; }
+.message-file-card { border-radius: 13px; padding: 9px 11px; }
+:root[data-theme='bugged'] .message-file-card, :root[data-theme='bugged'] .message.sent .message-file-card { padding: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.message-file-icon { border-radius: 9px; }
+:root[data-theme='bugged'] .message-file-icon { width: 36px; height: 44px; flex-basis: 36px; border: 1px solid var(--border-strong); border-radius: 3px; background: var(--canvas); color: var(--warning); }
+:root[data-theme='bugged'] .message-file-icon .approved-icon { display: none; }
+:root[data-theme='bugged'] .message-file-badge { position: static; padding: 0; background: transparent; color: var(--warning); font-size: .62rem; text-transform: lowercase; }
+/* Call note: one line in the thread; dashed in Bugged. */
+.message.call-row { background: var(--surface-tint); }
+:root[data-theme='bugged'] .message.call-row { padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 6px; background: transparent; color: var(--muted); }
+:root[data-theme='bugged'] .call-row__title { color: var(--muted); font-weight: 400; }
+:root[data-theme='bugged'] .call-row__icon { color: var(--ink); }
+
+/* Composer */
+.chat-footer { padding: 10px 12px 12px; background: var(--surface-raised); border-top: 1px solid var(--border); }
+.input-container { gap: 8px; padding: 0; border: 0; background: transparent; }
+.input-container:focus-within { background: transparent; box-shadow: none; border: 0; }
+.input-container .message-input { min-height: 42px; max-height: 96px; padding: 9px 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface-muted); font-size: 1rem; line-height: 22px; }
+.input-container .message-input:focus { border: 1px solid var(--brand); box-shadow: var(--focus-shadow); }
+.composer-tool { width: 32px; height: 40px; border-radius: 10px; }
+#send-btn { width: 40px; height: 40px; min-height: 40px; margin: 0; padding: 0; border: 0; border-radius: 13px; color: var(--brand-contrast); background: var(--brand-grad); }
+.u2-prompt { display: none; }
+:root[data-theme='bugged'] .input-container { position: relative; }
+:root[data-theme='bugged'] .u2-prompt { display: block; position: absolute; z-index: 1; left: 56px; bottom: 11px; color: var(--brand); font-size: 1rem; line-height: 22px; pointer-events: none; }
+:root[data-theme='bugged'] .input-container .message-input { padding-left: 28px; border-radius: 6px; background: var(--surface); }
+:root[data-theme='bugged'] .input-container .message-input::placeholder { text-transform: lowercase; }
+:root[data-theme='bugged'] #send-btn { border-radius: 6px; background: var(--brand); }
+:root[data-theme='bugged'] .composer-tool { border-radius: 6px; }
+.message.message--file, .message.message--file.sent { background: transparent; box-shadow: none; border: 0; }
+:root[data-theme='bugged'] .message.message--file, :root[data-theme='bugged'] .message.message--file.sent { background: var(--surface); border: 1px solid var(--border); }
+.message-meta button + .message-delivery-details { display: none; }
+:root[data-theme='bugged'] .message.call-row { max-width: 100%; }
+:root[data-theme='bugged'] .call-row__time { display: none; }
+.message-delivery-details summary { list-style: none; cursor: default; }
+.message-delivery-details summary::-webkit-details-marker { display: none; }
+.message--file.sent .message-meta, .message--file.received .message-meta { margin-top: 4px; }
+:root:not([data-theme='bugged']) .message.sent:not(.message--file) .message-meta button { color: var(--sent-ink); }

@@ -6,7 +6,7 @@ import { checkCopy, checkName } from '../../content/checkCopy';
 import React, { useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore } from 'react';
 import { useChat } from '../../context/ChatContext';
 import { Button } from '../common/Button';
-import { MicIcon, PaperclipIcon, SendIcon } from '../common/icons';
+import { U2Icon } from '../common/U2Icon';
 import './ChatFooter.css';
 import { debugError } from '../../utils/debug';
 import { useFiles } from '../../context/FileContext';
@@ -268,14 +268,14 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; drafts: ComposerDraf
   return (
     <footer className="chat-footer glass">
       {!verified && contactIdentity && contactIdentity.changeStatus === 'unchanged' && <div className="composer-feedback check-banner check-banner--above" role="note"><p id="check-files-reason">{checkCopy.banner(checkName(contactLabel))}</p><button type="button" className="btn btn--primary" onClick={onVerifyContact}>{checkCopy.checkNow}</button></div>}
-      <div className="input-container">
+      <div className="input-container"><span className="u2-prompt" aria-hidden="true">›</span>
         <input ref={attachmentInputRef} type="file" hidden onChange={handleAttachment} />
-        <button className="composer-tool" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={sessionHealth !== 'healthy' || isSending || busy || !verified} title={verified ? 'Attach a photo or file (up to 8 MiB)' : attachBlockedLabel} aria-label={verified ? 'Attach a photo or file, up to 8 MiB' : attachBlockedLabel} aria-describedby={verified ? undefined : 'check-files-reason'}><PaperclipIcon size={19} /></button>
+        <button className="composer-tool" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={sessionHealth !== 'healthy' || isSending || busy || !verified} title={verified ? 'Attach a photo or file (up to 8 MiB)' : attachBlockedLabel} aria-label={verified ? 'Attach a photo or file, up to 8 MiB' : attachBlockedLabel} aria-describedby={verified ? undefined : 'check-files-reason'}><U2Icon name="attach" size={20} /></button>
         <textarea
           ref={inputRef}
           id="msg-input"
           className="message-input"
-          placeholder="Write a message"
+          placeholder={`Message ${contactLabel}…`}
           aria-label="Write a message"
           rows={1}
           maxLength={MAX_USER_MESSAGE_UTF8_BYTES}
@@ -288,7 +288,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; drafts: ComposerDraf
         />
         {isRecording && <span className="recording-indicator" role="status"><span />{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}</span>}
         {isRecording && <button className="recording-cancel" type="button" onClick={cancelRecording} aria-label="Discard voice recording">Discard</button>}
-        <button className={`composer-tool${isRecording ? ' is-recording' : ''}`} type="button" onClick={toggleRecording} disabled={sessionHealth !== 'healthy' || busy || !verified} title={isRecording ? 'Stop and send recording' : 'Record a protected voice message'} aria-label={isRecording ? 'Stop and send recording' : 'Record a protected voice message'}><MicIcon size={19} /></button>
+        <button className={`composer-tool${isRecording ? ' is-recording' : ''}`} type="button" onClick={toggleRecording} disabled={sessionHealth !== 'healthy' || busy || !verified} title={isRecording ? 'Stop and send recording' : 'Record a protected voice message'} aria-label={isRecording ? 'Stop and send recording' : 'Record a protected voice message'}><U2Icon name="voice" size={20} /></button>
         <Button
           id="send-btn"
           variant="primary"
@@ -298,7 +298,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; drafts: ComposerDraf
           aria-label={attachmentDraft ? 'Send file' : 'Send message'}
           title={attachmentDraft ? 'Send file' : 'Send message'}
         >
-          <SendIcon size={20} />
+          <U2Icon name="send" size={20} />
         </Button>
       </div>
       {attachmentDraft && <div className="attachment-draft" role="group" aria-label="File attachment draft">

@@ -5,8 +5,7 @@
 import React, { useState } from 'react';
 import { useChat } from '../../context/ChatContext';
 import { Button } from '../common/Button';
-import { CopyIcon, PhoneIcon, TrashIcon, VideoIcon } from '../common/icons';
-import { ApprovedIcon } from '../common/ApprovedIcon';
+import { CopyIcon, TrashIcon } from '../common/icons';
 import { Avatar } from '../common/Avatar';
 import { U2Icon } from '../common/U2Icon';
 import { StatusPill } from '../common/StatusPill';
@@ -91,8 +90,9 @@ const handleDelete = async () => {
       <div className="header-info">
         <div className="title-row">
           <h2 className="channel-title">{contactLabel}</h2>
-          {activeConversation && <StatusPill tone="neutral">{protocolMode === 'modern' ? 'Encrypted chat' : 'Private chat'}</StatusPill>}
-          {activeConversation && <StatusPill tone={securityVisibility.verification === 'verified' ? 'positive' : 'quiet'}>{securityVisibility.badgeLabel}</StatusPill>}
+          {activeConversation && contactCheck === 'checked' && <U2Icon name="check" size={16} title="Checked on this device" className="chat-header__check" />}
+          {activeConversation && <StatusPill tone="neutral" className="u2-pill--secondary">{protocolMode === 'modern' ? 'Encrypted chat' : 'Private chat'}</StatusPill>}
+          {activeConversation && <StatusPill tone={securityVisibility.verification === 'verified' ? 'positive' : 'quiet'} className={securityVisibility.verification === 'verified' ? 'u2-pill--secondary' : 'u2-pill--caption'}>{securityVisibility.badgeLabel}</StatusPill>}
           {activeConversation && contactCheck === 'unchecked' && <Button className="btn--tiny check-header-button" variant="secondary" onClick={openCheck}>Check</Button>}
         </div>
         {activeConversation && protocolMode === 'legacy' && (
@@ -126,7 +126,7 @@ const handleDelete = async () => {
           aria-describedby={callLaunchBlockReason ? 'call-launch-reason' : undefined}
           disabled={Boolean(callLaunchBlockReason)}
         >
-          <PhoneIcon size={20} />
+          <U2Icon name="calls" size={20} />
         </Button>
         <Button
           className="btn--icon"
@@ -137,11 +137,11 @@ const handleDelete = async () => {
           aria-describedby={callLaunchBlockReason ? 'call-launch-reason' : undefined}
           disabled={Boolean(callLaunchBlockReason)}
         >
-          <VideoIcon size={20} />
+          <U2Icon name="video" size={20} />
         </Button>
         <details className="chat-more-menu">
           <summary className="btn btn--icon" aria-label="More conversation actions" title="More">
-            <ApprovedIcon name="more" size={20} />
+            <U2Icon name="more" size={20} />
           </summary>
           <div className="chat-more-menu__panel">
             <button type="button" className="chat-more-menu__delete" onClick={handleDelete} disabled={!activeConversation}>
