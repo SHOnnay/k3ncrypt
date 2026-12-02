@@ -19,8 +19,12 @@ const genericBody: Record<ProductNotification['kind'], string> = {
   message: 'New message', 'group-message': 'New group message', 'incoming-call': 'Incoming call', 'missed-call': 'Missed call', security: 'Security update',
 };
 
-/** Removes control and invisible format characters (bidi overrides, zero-width) and line separators, then cuts by character. */
-const safe = (value: string, size: number): string => Array.from(value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim()).slice(0, size).join('');
+/**
+ * Removes control characters, line separators and invisible format characters (bidi overrides, zero-width
+ * space and joiners, word joiner, BOM), then cuts by character. The zero-width joiner stays so emoji
+ * sequences such as a family keep together; variation selectors are not format characters and stay too.
+ */
+const safe = (value: string, size: number): string => Array.from(value.replace(/(?!\u200D)[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim()).slice(0, size).join('');
 
 /** Same rule as Android localNotificationText: names and text only for checked contacts, and only as far as the mode allows. */
 const notificationBody = (event: ProductNotification, mode: NotificationMode): string => {
@@ -67,6 +71,8 @@ export const notificationPayload = (event: ProductNotification, preferences: Pri
 // Alerts shown by this page, so they can be closed when a call stops ringing or the app locks.
 const openNotifications = new Set<{ tag: string; close(): void }>();
 
+export const openNotificationCount = (): number => openNotifications.size;
+
 /** Closes this page's alerts with that tag, or all of them. */
 export const closeNotifications = (tag?: string): void => {
   for (const notification of Array.from(openNotifications)) {
@@ -81,6 +87,8 @@ export const browserNotificationBoundary = (): NotificationBoundary | undefined 
   return { show: (payload, onClick) => {
     const notification = new Notification(payload.title, { body: payload.body, tag: payload.tag, silent: payload.silent });
     const entry = { tag: payload.tag, close: () => notification.close() };
+    // The browser replaced any older alert with this tag; forget those so the list stays small.
+    for (const older of Array.from(openNotifications)) if (older.tag === payload.tag) openNotifications.delete(older);
     openNotifications.add(entry);
     notification.onclose = () => { openNotifications.delete(entry); };
     if (onClick) notification.onclick = () => { openNotifications.delete(entry); notification.close(); onClick(); };

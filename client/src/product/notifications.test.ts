@@ -1,4 +1,4 @@
-import { browserNotificationBoundary, closeNotifications, deliverNotification, notificationPayload, notificationSenderName, notificationTag, type NotificationMode } from './notifications';
+import { browserNotificationBoundary, closeNotifications, openNotificationCount, deliverNotification, notificationPayload, notificationSenderName, notificationTag, type NotificationMode } from './notifications';
 import { defaultPrivacyPreferences, type PrivacyPreferences } from './preferences';
 
 const withMode = (notificationMode: NotificationMode): PrivacyPreferences => ({ ...defaultPrivacyPreferences, notificationMode });
@@ -42,6 +42,11 @@ describe('product notification privacy', () => {
     expect(notificationPayload({ ...message, preview: 'a\u2028b\u2029c', senderChecked: true }, withMode('preview'))?.body).toBe('Alice: abc');
     const emoji = '\u{1F600}';
     expect(notificationPayload({ ...message, sender: emoji.repeat(50), senderChecked: true }, withMode('sender'))?.body).toBe(`New message from ${emoji.repeat(40)}`);
+  });
+  it('keeps emoji sequences joined (ZWJ, variation selector) while removing bidi overrides and zero-width spoofing characters', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'; const heart = '\u2764\uFE0F';
+    expect(notificationPayload({ ...message, sender: `Mum ${family}`, preview: `love ${heart}`, senderChecked: true }, withMode('preview'))?.body).toBe(`Mum ${family}: love ${heart}`);
+    expect(notificationPayload({ ...message, sender: '\u202EecilA\u202C\u200B\u200C\u2060\uFEFF\u2066x\u2069', senderChecked: true }, withMode('sender'))?.body).toBe('New message from ecilAx');
   });
   it('checks for file references after cleaning, so a hidden character cannot unmask one', () => expect(notificationPayload({ ...message, preview: '\u200Bk3ncrypt-media-v1:{"attachmentKey":[1]}', senderChecked: true }, withMode('preview'))?.body).toBe('Alice: Protected file'));
   it('never previews a file or media reference, which can carry key material', () => {
@@ -96,6 +101,12 @@ describe('notification tags and closing', () => {
       expect(created[0].close).toHaveBeenCalled(); expect(created[1].close).not.toHaveBeenCalled();
       closeNotifications();
       expect(created[1].close).toHaveBeenCalled();
+    });
+    it('keeps only the newest alert per tag, so the list cannot grow', () => {
+      const boundary = browserNotificationBoundary()!;
+      for (let i = 0; i < 50; i++) boundary.show({ title: 'K3NCRYPT', body: 'New message', tag: notificationTag('message', 'r1') });
+      boundary.show({ title: 'K3NCRYPT', body: 'New message', tag: notificationTag('message', 'r2') });
+      expect(openNotificationCount()).toBe(2);
     });
     it('closes the alert and runs the handler on click', () => {
       const onClick = jest.fn();

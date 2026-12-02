@@ -1,4 +1,4 @@
-import { addUnread, badgeLabel, callAlertKind, clearUnread, planIncomingMessage, shouldAlertCall, type CallAlertContext, shouldOfferNotificationPermission, tabTitle, totalUnread, type ReceiveContext } from './alerts';
+import { addUnread, badgeLabel, callAlertKind, callAlertStep, clearUnread, planIncomingMessage, shouldAlertCall, type CallAlertContext, shouldOfferNotificationPermission, tabTitle, totalUnread, type ReceiveContext } from './alerts';
 
 const base: ReceiveContext = { roomId: 'a', openRoomId: 'a', pageVisible: true, muted: false, soundsEnabled: true, notificationsEnabled: true };
 
@@ -55,5 +55,27 @@ describe('call alerts while the tab is open [unit test]', () => {
     expect(callAlertKind({ callId: 'c1', state: 'rejected', outcome: 'declined', direction: 'incoming' }, new Set())).toBeUndefined();
     expect(callAlertKind({ callId: 'c1', state: 'expired', outcome: 'canceled', direction: 'outgoing' }, new Set())).toBeUndefined();
     for (const state of ['inviting', 'accepted', 'connecting', 'connected']) expect(callAlertKind({ callId: 'c1', state }, new Set())).toBeUndefined();
+  });
+});
+
+describe('ringing alert lifecycle [unit test]', () => {
+  it('closes the ringing alert once, when that call stops ringing', () => {
+    const rung = new Set<string>();
+    expect(callAlertStep({ callId: 'c1', state: 'ringing' }, rung)).toEqual({ alert: 'incoming-call', closeRinging: false });
+    expect(callAlertStep({ callId: 'c1', state: 'ringing' }, rung)).toEqual({ alert: undefined, closeRinging: false });
+    expect(callAlertStep({ callId: 'c1', state: 'expired', outcome: 'missed', direction: 'incoming' }, rung)).toEqual({ alert: 'missed-call', closeRinging: true });
+  });
+  it('leaves the missed-call alert alone on a duplicate ending or the next call', () => {
+    const rung = new Set<string>();
+    callAlertStep({ callId: 'c1', state: 'ringing' }, rung);
+    callAlertStep({ callId: 'c1', state: 'expired', outcome: 'missed', direction: 'incoming' }, rung);
+    expect(callAlertStep({ callId: 'c1', state: 'expired' }, rung).closeRinging).toBe(false);
+    expect(callAlertStep({ callId: 'c2', state: 'inviting' }, rung).closeRinging).toBe(false);
+  });
+  it('closes when an answered call moves on, without a missed alert', () => {
+    const rung = new Set<string>();
+    callAlertStep({ callId: 'c1', state: 'ringing' }, rung);
+    expect(callAlertStep({ callId: 'c1', state: 'accepted' }, rung)).toEqual({ alert: undefined, closeRinging: true });
+    expect(callAlertStep({ callId: 'c1', state: 'connected' }, rung).closeRinging).toBe(false);
   });
 });

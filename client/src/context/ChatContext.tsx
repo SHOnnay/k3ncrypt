@@ -29,9 +29,9 @@ import { readConversationDescriptors, removeConversationDescriptor, saveConversa
 import { readProfileName, readLocalProfile, writeProfileName } from '../product/profileStore';
 import { PRIVACY_PREFERENCES_KEY, readPrivacyPreferences, updateStoredPrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
 import { closeNotifications, deliverNotification, notificationSenderName, notificationTag } from '../product/notifications';
-import { bootAccountState, lockVaultSession, openLockChannel } from '../product/sessionLock';
+import { bootAccountState, createLockGate, lockVaultSession, openLockChannel } from '../product/sessionLock';
 import { callKeepsAppInUse, createIdleLockWatcher } from '../product/idleLock';
-import { addUnread, callAlertKind, clearUnread, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
+import { addUnread, callAlertStep, clearUnread, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
 import { readMutedChats, setChatMuted as persistChatMuted } from '../product/mutedChats';
 import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemoval';
 import { readUnread, sanitizeUnread, writeUnread } from '../product/unreadStore';
@@ -256,6 +256,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const localCallHistory = useRef(new LocalCallHistory());
   const historyVault = useRef(vault); historyVault.current = vault;
+  const lockGate = useRef(createLockGate());
   const [callActive, setCallActive] = useState<boolean>(false);
   const [callStatus, setCallStatus] = useState<string>('');
   const [callDuration, setCallDuration] = useState<number>(0);
@@ -339,8 +340,19 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const openModernVault = async (passphrase: string): Promise<BrowserSecureStorage> => {
     const persistence = new IndexedDbVaultPersistence();
     const vault = new BrowserSecureStorage(persistence);
-    if (await persistence.loadMetadata()) await vault.unlock(passphrase);
-    else await vault.initializeWithPassphrase(passphrase);
+    lockGate.current.beginUnlock();
+    try {
+      if (await persistence.loadMetadata()) await vault.unlock(passphrase);
+      else await vault.initializeWithPassphrase(passphrase);
+    } catch (error) { lockGate.current.cancelUnlock(); throw error; }
+    // Another tab locked while the key was being derived: lock again instead of opening.
+    if (lockGate.current.finishUnlock()) {
+      vault.lock();
+      setAccountState('locked');
+      window.location.reload();
+      throw new Error('Locked from another tab.');
+    }
+    historyVault.current = vault;
     setVault(vault);
     setProfileDisplayNameState(await readProfileName(vault).catch(() => undefined) ?? 'You');
     setAccountState('ready');
@@ -380,11 +392,9 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           return;
         }
         const event = localCallHistory.current.observe(session);
-        const callAlert = callAlertKind({ callId: session.callId, state: session.state, outcome: event?.callEvent?.outcome, direction: event?.callEvent?.direction }, ringingCallAlerts.current);
-        if (callAlert === 'incoming-call') ringingCallAlerts.current.add(session.callId);
-        // Once the call stops ringing (answered, declined, ended, missed), its ringing alert goes, even with the tab in front.
-        if (session.state !== 'ringing') closeNotifications(notificationTag('incoming-call', session.conversationId));
-        if (terminal) ringingCallAlerts.current.delete(session.callId);
+        const { alert: callAlert, closeRinging } = callAlertStep({ callId: session.callId, state: session.state, outcome: event?.callEvent?.outcome, direction: event?.callEvent?.direction }, ringingCallAlerts.current);
+        // When this call stops ringing (answered, declined, ended, missed), its ringing alert goes, even with the tab in front.
+        if (closeRinging) closeNotifications(notificationTag('incoming-call', session.conversationId));
         // Read the contact fresh: a name may appear only while it is still checked and unchanged.
         if (callAlert) void conversation.getContact().then((contact) => contact?.verification === 'verified' && contact.changeStatus === 'unchanged', () => false)
           .then((senderChecked) => alertCall(callAlert, session.conversationId, senderChecked));
@@ -1395,16 +1405,19 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // A call is never cut silently: Lock now asks first and ends it on purpose.
   const lockNow = useCallback(async (): Promise<void> => {
     if (!callActiveRef.current) return lockSession({ announce: true });
-    if (!window.confirm('Locking ends your call. Lock now?')) return;
+    if (!window.confirm('Locking ends your call and locks every open tab. Lock now?')) return;
     return lockSession({ endCall: () => endCallRef.current(), announce: true });
   }, [lockSession]);
   // Lock now in any tab locks this one too; a call here ends, because the lock was explicit.
+  // Open from boot, so a tab that is still unlocking hears it too (product/sessionLock createLockGate).
   useEffect(() => {
-    if (accountState !== 'ready') return undefined;
-    const channel = openLockChannel(() => { void lockSession({ endCall: callActiveRef.current ? () => endCallRef.current() : undefined }); });
+    const channel = openLockChannel(() => {
+      if (lockGate.current.remoteLock() !== 'lock-now') return;
+      void lockSession({ endCall: callActiveRef.current ? () => endCallRef.current() : undefined });
+    });
     lockChannel.current = channel;
     return () => { channel.close(); if (lockChannel.current === channel) lockChannel.current = undefined; };
-  }, [accountState, lockSession]);
+  }, [lockSession]);
   // Another tab changed a setting: take it, so this tab never writes its old value back.
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {

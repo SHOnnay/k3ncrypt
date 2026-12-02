@@ -121,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
       <div className="sidebar-profile">
         <Avatar label={profileDisplayName} size="small" />
         <span><strong>{profileDisplayName}</strong><small>Your profile · this device</small></span>
-        {lockNow && <button className="sidebar-settings" type="button" onClick={() => { void lockNow(); }} aria-label="Lock now" title="Lock now"><LockIcon size={17} /></button>}
+        {lockNow && <button className="sidebar-settings" type="button" onClick={() => { void lockNow(); }} aria-label="Lock now" title="Locks every open tab; a call in another tab ends."><LockIcon size={17} /></button>}
         <button className="sidebar-settings" type="button" onClick={onOpenSettings} aria-label="Open settings"><ApprovedIcon name="settings" size={17} /></button>
       </div>
     </aside>

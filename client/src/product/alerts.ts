@@ -69,3 +69,14 @@ export const callAlertKind = (update: CallAlertUpdate, alreadyRung: ReadonlySet<
   if (update.state === 'ringing') return alreadyRung.has(update.callId) ? undefined : 'incoming-call';
   return update.outcome === 'missed' && update.direction === 'incoming' ? 'missed-call' : undefined;
 };
+
+/**
+ * One step per call update. `rung` holds calls that are ringing now. The ringing alert is closed once, on that
+ * call's move out of ringing, so a duplicate ending or the next call never removes a missed-call alert.
+ */
+export const callAlertStep = (update: CallAlertUpdate, rung: Set<string>): { alert: 'incoming-call' | 'missed-call' | undefined; closeRinging: boolean } => {
+  const alert = callAlertKind(update, rung);
+  if (update.state === 'ringing') { rung.add(update.callId); return { alert, closeRinging: false }; }
+  const closeRinging = rung.delete(update.callId);
+  return { alert, closeRinging };
+};

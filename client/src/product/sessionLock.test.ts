@@ -1,6 +1,6 @@
 import { BrowserSecureStorage } from '../../../service/src/storage/secureVault';
 import { MemoryVaultPersistence } from '../../../service/src/storage/persistence';
-import { LOCK_CHANNEL, bootAccountState, lockVaultSession, openLockChannel } from './sessionLock';
+import { LOCK_CHANNEL, bootAccountState, createLockGate, lockVaultSession, openLockChannel } from './sessionLock';
 
 const passphrase = 'correct horse battery staple';
 const bytes = (value: string): ArrayBuffer => new TextEncoder().encode(value).buffer as ArrayBuffer;
@@ -79,5 +79,27 @@ describe('Lock now across tabs [integration test]', () => {
   it('works without BroadcastChannel (older browsers): this tab still locks', () => {
     const tab = openLockChannel(jest.fn(), null);
     expect(() => tab.announce()).not.toThrow(); tab.close();
+  });
+});
+
+describe('a lock from another tab while this tab is unlocking [unit test]', () => {
+  it('ignores the message while this tab is still locked', () => expect(createLockGate().remoteLock()).toBe('already-locked'));
+  it('locks right after the unlock finishes instead of staying open', () => {
+    const gate = createLockGate();
+    gate.beginUnlock();
+    expect(gate.remoteLock()).toBe('after-unlock');
+    expect(gate.finishUnlock()).toBe(true);
+    expect(gate.remoteLock()).toBe('already-locked');
+  });
+  it('locks at once once unlocked', () => {
+    const gate = createLockGate();
+    gate.beginUnlock(); expect(gate.finishUnlock()).toBe(false);
+    expect(gate.remoteLock()).toBe('lock-now');
+  });
+  it('forgets a lock that arrived during an unlock that failed (wrong passphrase); the next unlock stays open', () => {
+    const gate = createLockGate();
+    gate.beginUnlock(); gate.remoteLock(); gate.cancelUnlock();
+    expect(gate.remoteLock()).toBe('already-locked');
+    gate.beginUnlock(); expect(gate.finishUnlock()).toBe(false);
   });
 });

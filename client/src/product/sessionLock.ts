@@ -44,3 +44,28 @@ export const openLockChannel = (onRemoteLock: () => void, channelClass: typeof B
   channel.onmessage = (event: MessageEvent) => { if (event.data === LOCK_WORD) onRemoteLock(); };
   return { announce: () => { try { channel.postMessage(LOCK_WORD); } catch { /* channel closed */ } }, close: () => channel.close() };
 };
+
+/**
+ * Lock messages while this tab unlocks: the key derivation takes seconds, so a lock from another tab
+ * in that window is remembered and applied as soon as the unlock finishes.
+ */
+export const createLockGate = () => {
+  let state: 'locked' | 'unlocking' | 'unlocked' = 'locked';
+  let pending = false;
+  return {
+    beginUnlock(): void { state = 'unlocking'; pending = false; },
+    cancelUnlock(): void { if (state === 'unlocking') state = 'locked'; pending = false; },
+    /** True: a lock arrived meanwhile, so lock again instead of opening. */
+    finishUnlock(): boolean {
+      const lockAgain = pending;
+      state = lockAgain ? 'locked' : 'unlocked';
+      pending = false;
+      return lockAgain;
+    },
+    remoteLock(): 'lock-now' | 'after-unlock' | 'already-locked' {
+      if (state === 'unlocked') return 'lock-now';
+      if (state === 'unlocking') { pending = true; return 'after-unlock'; }
+      return 'already-locked';
+    },
+  };
+};
