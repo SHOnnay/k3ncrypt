@@ -1,4 +1,4 @@
-import { clockRowTime, conversationRowPreview, relativeRowTime } from './chatListRows';
+import { clockRowTime, conversationRowPreview, relativeRowTime, rowEntry } from './chatListRows';
 import { avatarHue, avatarInitial, buggedInitials } from '../components/common/Avatar';
 
 jest.mock('../components/common/Avatar.css', () => ({}));
@@ -11,6 +11,21 @@ describe('chat list row preview', () => {
     const latest = { id: '1', sender: 'Mira', text: 'Sending the contract', type: 'received' as const, timestamp: now };
     expect(conversationRowPreview(conversation(), { ...ctx, latest })).toBe('Sending the contract');
     expect(conversationRowPreview(conversation({ roomId: 'r2' }), { ...ctx, latest })).toBe('Saved on this device');
+  });
+  it('shows the saved last event of chats that are not open, and the newer of saved and live for the open one', () => {
+    const saved = { kind: 'text' as const, preview: 'Saved line', at: now.getTime(), outgoing: false };
+    expect(conversationRowPreview(conversation({ roomId: 'r2' }), { ...ctx, chatList: { r2: saved } })).toBe('Saved line');
+    const older = { id: '1', sender: 'Mira', text: 'Older live', type: 'received' as const, timestamp: new Date(now.getTime() - 1) };
+    const newer = { ...older, text: 'Newer live', timestamp: new Date(now.getTime() + 1) };
+    expect(rowEntry('r1', { channelHash: 'r1', latest: older, chatList: { r1: saved } })?.preview).toBe('Saved line');
+    expect(rowEntry('r1', { channelHash: 'r1', latest: newer, chatList: { r1: saved } })?.preview).toBe('Newer live');
+    expect(rowEntry('r2', { channelHash: 'r1', latest: newer, chatList: {} })).toBeUndefined();
+    // A state that needs attention still wins over the last event.
+    expect(conversationRowPreview(conversation({ roomId: 'r2', bootstrapState: 'PENDING_REMOTE' }), { ...ctx, chatList: { r2: saved } })).toBe('Waiting for contact to accept');
+  });
+  it('never shows a raw protected reference for the open chat', () => {
+    const latest = { id: '1', sender: 'me', text: 'k3ncrypt-file-v1:abc', type: 'sent' as const, timestamp: now };
+    expect(conversationRowPreview(conversation(), { ...ctx, latest })).toBe('Protected file');
   });
   it('never claims more than the saved state says', () => {
     expect(conversationRowPreview(conversation({ bootstrapState: 'PENDING_REMOTE' }), ctx)).toBe('Waiting for contact to accept');

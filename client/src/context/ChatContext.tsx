@@ -26,14 +26,15 @@ import { debugError } from '../utils/debug';
 import { bindPageHideCallTermination } from '../calls/pagehideTermination';
 import { CALLS_PAUSED_NUMBER_CHANGED, CHECK_BEFORE_CALLING, callAttemptClearsError, checkFailureKind } from '../calls/callLaunchReadiness';
 import { loadVodozemacBindings } from '../crypto/vodozemacModule';
-import { readConversationDescriptors, removeConversationDescriptor, saveConversationDescriptor, updateConversationDescriptor, type ConversationDescriptor } from '../product/sessionStore';
+import { readConversationDescriptors, readRemovedRooms, removeConversationDescriptor, saveConversationDescriptor, updateConversationDescriptor, type ConversationDescriptor } from '../product/sessionStore';
 import { readProfileName, readLocalProfile, writeProfileName } from '../product/profileStore';
 import { PRIVACY_PREFERENCES_KEY, readPrivacyPreferences, updateStoredPrivacyPreferences, type PrivacyPreferences } from '../product/preferences';
 import { closeNotifications, deliverNotification, notificationSenderName, notificationTag } from '../product/notifications';
 import { bootAccountState, createLockGate, lockVaultSession, openLockChannel } from '../product/sessionLock';
 import { callKeepsAppInUse, createIdleLockWatcher } from '../product/idleLock';
-import { addUnread, callAlertStep, clearUnread, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
-import { readMutedChats, setChatMuted as persistChatMuted } from '../product/mutedChats';
+import { addUnread, callAlertStep, clearUnread, isMuteActive, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
+import { mutedRooms, nextMuteExpiry, readMuteTimes, setChatMute, type MuteChoice, type MuteTimes } from '../product/mutedChats';
+import { dropChatListEntry, entryFromHistory, mergeChatList, readChatList, saveChatList, withoutRooms, type ChatListEntry, type ChatListSnapshot } from '../product/chatListSnapshot';
 import { drainRemovalOutbox, purgeProductRecords } from '../product/contactRemoval';
 import { readUnread, sanitizeUnread, writeUnread } from '../product/unreadStore';
 import { playMessageSound } from '../utils/sounds';
@@ -219,9 +220,15 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [setRoomMessages]);
   // N1: unread badges, per-chat mute (encrypted vault), message sound and background notification.
   const [unreadCounts, setUnreadCounts] = useState<UnreadCounts>({});
-  const [mutedChats, setMutedChats] = useState<string[]>([]);
-  const mutedChatsRef = useRef(mutedChats); mutedChatsRef.current = mutedChats;
+  // Mute end times per chat (null = Always). `muteClock` moves on when a timed mute ends, so the list redraws then.
+  const [muteTimes, setMuteTimes] = useState<MuteTimes>({});
+  const muteTimesRef = useRef(muteTimes); muteTimesRef.current = muteTimes;
+  const [muteClock, setMuteClock] = useState(() => Date.now());
+  const mutedChats = useMemo(() => mutedRooms(muteTimes, muteClock), [muteTimes, muteClock]);
+  const mutedNow = (roomId: string): boolean => isMuteActive(muteTimesRef.current[roomId], Date.now());
   const openRoomRef = useRef(channelHash); openRoomRef.current = channelHash;
+  /** Writes a pending chat-list snapshot now (page hide, lock). Set by the chat-list block below. */
+  const flushChatListRef = useRef<() => Promise<void>>(async () => undefined);
   const [notificationOfferAnswered, setNotificationOfferAnswered] = useState(false);
   /** `senderChecked`: the contact is checked on this device and unchanged. Only then may an alert name them (see product/notifications). */
   const alertIncomingMessage = useCallback((roomId: string, text: string, senderChecked = false): void => {
@@ -229,7 +236,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const plan = planIncomingMessage({
       roomId, openRoomId: openRoomRef.current || undefined,
       pageVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
-      muted: mutedChatsRef.current.includes(roomId), soundsEnabled: preferences.ringtoneEnabled, notificationsEnabled: preferences.notificationsEnabled,
+      muted: mutedNow(roomId), soundsEnabled: preferences.ringtoneEnabled, notificationsEnabled: preferences.notificationsEnabled,
     });
     if (plan.unread) setUnreadCounts((current) => addUnread(current, roomId));
     if (plan.sound) playMessageSound();
@@ -246,7 +253,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (!shouldAlertCall({
       pageVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
       pageFocused: typeof document === 'undefined' || document.hasFocus(),
-      muted: mutedChatsRef.current.includes(roomId), notificationsEnabled: preferences.notificationsEnabled,
+      // Mute silences messages, not calls (like WhatsApp): a call in a muted chat still rings and still alerts.
+      muted: false, notificationsEnabled: preferences.notificationsEnabled,
       permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
     })) return;
     const sender = notificationSenderName(conversationsRef.current.find((item) => item.roomId === roomId));
@@ -1047,6 +1055,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               const peer = await background.getContact();
               return { updates: await prepareProfileAcceptance(vault, descriptor.roomId, text, peer?.changeStatus === 'unchanged' ? peer.identityId : undefined), afterCommit: async () => { await refreshConversations(vault); } };
             }
+            // Known gap (predates the chat-list snapshot): a message accepted on this short profile connection goes
+            // to the encrypted history only, not to roomStates, so its chat-list row updates when the chat is opened.
             return { updates: [await prepareMessageAcceptance(vault, descriptor.roomId, { ...displayMessage('contact', text, 'received'), id })] };
           });
           await shareProfile(background, vault, details.ownFingerprint);
@@ -1399,10 +1409,14 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Lock now and idle lock: the vault's own lock, the locked account state, then the boot path again (product/sessionLock).
   const lockChannel = useRef<{ announce(): void; close(): void }>();
-  const lockSession = useCallback((options: { endCall?: () => Promise<unknown>; announce?: boolean } = {}): Promise<void> => lockVaultSession({
+  const lockSession = useCallback(async (options: { endCall?: () => Promise<unknown>; announce?: boolean } = {}): Promise<void> => {
+    // The last chat-list rows reach the vault before it locks and the page reloads.
+    await flushChatListRef.current().catch(() => undefined);
+    return lockVaultSession({
     vault: historyVault.current, endCall: options.endCall, announce: options.announce ? () => lockChannel.current?.announce() : undefined,
     closeAlerts: () => closeNotifications(), showLocked: () => setAccountState('locked'), reload: () => window.location.reload(),
-  }), []);
+    });
+  }, []);
   // A call is never cut silently: Lock now asks first and ends it on purpose.
   const lockNow = useCallback(async (): Promise<void> => {
     if (!callActiveRef.current) return lockSession({ announce: true });
@@ -1951,9 +1965,12 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (live) muxConversations.current.delete(live);
     await purgeRemovedConversation(vault, roomId, descriptor.remoteAddress);
     await purgeProductRecords(vault, roomId);
-    if (mutedChatsRef.current.includes(roomId)) setMutedChats(await persistChatMuted(vault, roomId, false).catch(() => mutedChatsRef.current));
+    if (roomId in muteTimesRef.current) setMuteTimes(await setChatMute(vault, roomId, 'off', Date.now()).catch(() => muteTimesRef.current));
     setUnreadCounts((current) => clearUnread(current, roomId));
     setRoomStates((current) => { const next = { ...current }; delete next[roomId]; return next; });
+    // Gap 1: the removed chat's last event goes from memory and from the encrypted record at once.
+    setChatList((current) => withoutRooms(current, [roomId]));
+    await dropChatListEntry(vault, roomId).catch(() => undefined);
     setUnavailableConversations((items) => items.filter((item) => item.roomId !== roomId));
     if (openRoomRef.current === roomId) {
       setModern(null); setModernCallComposition(null); setModernCallId(undefined); setProtocolMode('legacy'); setChannelHash(''); setIsConnected(false);
@@ -2005,17 +2022,73 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (roomId === channelHash) setFileDetails((current) => ({ ...current, [transferId]: details }));
   }, [vault, accountState, channelHash]);
 
-  // N1: mute list lives in the encrypted vault; the old plain-localStorage list only seeds it once.
+  // N1: mute times live in the encrypted vault; the old plain-localStorage list only seeds it once (as Always).
   useEffect(() => {
     let active = true;
-    if (!vault || accountState !== 'ready') { setMutedChats([]); return undefined; }
-    void readMutedChats(vault, privacyPreferencesRef.current.mutedConversations).then((list) => { if (active) setMutedChats(list); }).catch(() => undefined);
+    if (!vault || accountState !== 'ready') { setMuteTimes({}); return undefined; }
+    void readMuteTimes(vault, privacyPreferencesRef.current.mutedConversations).then((times) => { if (active) setMuteTimes(times); }).catch(() => undefined);
     return () => { active = false; };
   }, [vault, accountState]);
-  const setChatMuted = useCallback(async (roomId: string, muted: boolean): Promise<void> => {
+  useEffect(() => {
+    const now = Date.now();
+    // Loaded or changed while the clock was behind: catch up once, then wait for the next end time.
+    if (mutedRooms(muteTimes, muteClock).length !== mutedRooms(muteTimes, now).length) { setMuteClock(now); return undefined; }
+    const next = nextMuteExpiry(muteTimes, now);
+    if (next === undefined) return undefined;
+    const timer = window.setTimeout(() => setMuteClock(Date.now()), Math.min(next - now + 50, 2_147_000_000));
+    return () => window.clearTimeout(timer);
+  }, [muteTimes, muteClock]);
+  const setChatMuted = useCallback(async (roomId: string, choice: MuteChoice): Promise<void> => {
     if (!vault || accountState !== 'ready') return;
-    setMutedChats(await persistChatMuted(vault, roomId, muted, privacyPreferencesRef.current.mutedConversations));
+    setMuteTimes(await setChatMute(vault, roomId, choice, Date.now(), privacyPreferencesRef.current.mutedConversations));
   }, [vault, accountState]);
+  // Gap 1: each chat's last event for the list, from the encrypted vault. Updated from every room's messages in
+  // memory (incoming, sent, call events, a loaded history), so it follows exactly what this tab has seen.
+  const [chatList, setChatList] = useState<ChatListSnapshot>({});
+  const chatListLoadedFor = useRef<BrowserSecureStorage>();
+  useEffect(() => {
+    if (!vault || accountState !== 'ready') { chatListLoadedFor.current = undefined; setChatList({}); return undefined; }
+    let active = true;
+    void Promise.all([readChatList(vault), readRemovedRooms(vault)]).then(([saved, removed]) => {
+      if (!active || vault.isLocked()) return;
+      chatListLoadedFor.current = vault;
+      // Rows that changed while the saved record was loading are merged, not lost.
+      setChatList((current) => withoutRooms(mergeChatList(saved, current), removed));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [vault, accountState]);
+  useEffect(() => {
+    if (!vault || accountState !== 'ready' || vault.isLocked()) return;
+    const updates: Record<string, ChatListEntry | undefined> = {};
+    for (const [roomId, room] of Object.entries(roomStates)) if (room.messages.length > 0) updates[roomId] = entryFromHistory(room.messages.slice(-20));
+    setChatList((current) => mergeChatList(current, updates));
+  }, [roomStates, vault, accountState]);
+  // Writes are debounced; page hide and lock write the pending rows at once.
+  const chatListPending = useRef<{ vault: BrowserSecureStorage; rows: ChatListSnapshot }>();
+  const flushChatList = useCallback(async (): Promise<void> => {
+    const pending = chatListPending.current;
+    chatListPending.current = undefined;
+    if (!pending || pending.vault.isLocked() || historyVault.current !== pending.vault) return;
+    await saveChatList(pending.vault, pending.rows, await readRemovedRooms(pending.vault));
+  }, []);
+  flushChatListRef.current = flushChatList;
+  useEffect(() => {
+    if (!vault || accountState !== 'ready' || chatListLoadedFor.current !== vault || vault.isLocked()) return undefined;
+    // Only rows of saved chats are written; a removed chat is never written back.
+    const known = new Set(savedConversations.map((item) => item.roomId));
+    const rows = Object.fromEntries(Object.entries(chatList).filter(([roomId]) => known.has(roomId)));
+    if (Object.keys(rows).length === 0) return undefined;
+    chatListPending.current = { vault, rows };
+    const timer = window.setTimeout(() => { void flushChatList().catch(() => undefined); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [chatList, savedConversations, vault, accountState, flushChatList]);
+  useEffect(() => {
+    const flush = () => { void flushChatList().catch(() => undefined); };
+    const onHidden = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHidden);
+    return () => { window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', onHidden); };
+  }, [flushChatList]);
   // Reading a chat clears its badge: when it is open and the page is visible, now or when the tab returns to the front.
   useEffect(() => {
     const clearIfSeen = () => { if (channelHash && document.visibilityState === 'visible') setUnreadCounts((current) => clearUnread(current, channelHash)); };
@@ -2062,7 +2135,9 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const value: ChatContextType = {
     unreadCounts,
     mutedChats,
+    muteTimes,
     setChatMuted,
+    chatList,
     notificationOffer,
     answerNotificationOffer,
     plaintextSession,

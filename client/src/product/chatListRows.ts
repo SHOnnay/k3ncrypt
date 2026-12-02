@@ -1,4 +1,4 @@
-import { callRowSummary } from './callHistory';
+import { entryFromMessage, type ChatListEntry, type ChatListSnapshot } from './chatListSnapshot';
 import { conversationRowOpenStatus } from './conversationOpenCopy';
 import { conversationStateCopy, type ConversationDiagnostic } from './conversationEligibility';
 import type { ConversationDescriptor } from './sessionStore';
@@ -13,9 +13,18 @@ export interface RowPreviewContext {
   pendingConversation?: { roomId: string };
   conversationOpenError?: { roomId: string };
   unavailable: readonly ConversationDiagnostic[];
+  /** Saved last events of every chat (encrypted vault, in memory while unlocked). */
+  chatList?: ChatListSnapshot;
 }
 
-/** The one-line status under a chat name. Only the open conversation has a last event on this device list. */
+/** The last event a row shows: the saved one, or the open chat's newest message when that is newer. */
+export const rowEntry = (roomId: string, ctx: Pick<RowPreviewContext, 'channelHash' | 'latest' | 'chatList'>): ChatListEntry | undefined => {
+  const saved = ctx.chatList?.[roomId];
+  const live = ctx.channelHash === roomId && ctx.latest ? entryFromMessage(ctx.latest) : undefined;
+  return live && (!saved || live.at >= saved.at) ? live : saved;
+};
+
+/** The one-line status under a chat name: a state that needs attention, else the chat's last event. */
 export const conversationRowPreview = (conversation: ConversationDescriptor, ctx: RowPreviewContext): string => {
   const diagnostic = ctx.unavailable.find((item) => item.roomId === conversation.roomId);
   const openStatus = conversationRowOpenStatus(conversation.roomId, { pending: ctx.pendingConversation, error: ctx.conversationOpenError });
@@ -26,8 +35,8 @@ export const conversationRowPreview = (conversation: ConversationDescriptor, ctx
   const open = ctx.channelHash === conversation.roomId;
   if (open && ctx.protocolMode === 'modern' && ctx.sessionHealth === 'unhealthy') return 'Secure connection needs renewing';
   if (open && ctx.protocolMode === 'modern' && ctx.sessionHealth === 'renewal-pending') return 'Waiting for your contact to confirm';
-  if (open && ctx.latest?.callEvent) return callRowSummary(ctx.latest.callEvent).title;
-  if (open && ctx.latest?.text) return ctx.latest.text;
+  const entry = rowEntry(conversation.roomId, ctx);
+  if (entry?.preview) return entry.preview;
   if (open) return 'Conversation open';
   return 'Saved on this device';
 };

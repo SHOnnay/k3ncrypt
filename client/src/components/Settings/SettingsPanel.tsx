@@ -15,6 +15,8 @@ import { useTheme } from '../../theme/ThemeContext';
 import { useBackLayer } from '../../hooks/useBackLayer';
 import { useIsPhone } from '../../hooks/useIsPhone';
 import { Avatar } from '../common/Avatar';
+import { MuteDialog } from '../ChatList/MuteDialog';
+import { currentMuteChoice, muteStatusLabel } from '../../product/mutedChats';
 import { StatusPill } from '../common/StatusPill';
 import { ThemeSwitcher } from '../common/ThemeSwitcher';
 import {
@@ -64,7 +66,10 @@ const viewTitles: Record<SettingsView, string> = {
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialView = 'settings', onClose }) => {
   const [view, setView] = useState<SettingsView>(initialView);
-  const { channelHash, mutedChats = [], setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, lockNow, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false, backup } = useChat();
+  const { channelHash, mutedChats = [], muteTimes = {}, setChatMuted, isConnected, protocolMode, ownFingerprint, contactIdentity, conversations, verifyContact, unverifyContact, acceptChangedIdentity, prepareVerifiedSessionRenewal, sessionHealth, deleteChannel, deviceLifecycleState, pendingDeviceEnrollment, pendingDeviceApproval, requestDeviceEnrollment, approveDeviceEnrollment, rejectDeviceEnrollment, confirmDeviceEnrollment, revokeDevice, privacyPreferences, updatePrivacyPreferences, lockNow, permissionStatus, refreshPermissionStatus, syncStatus, profileDisplayName, updateProfileDisplayName, accountState, pendingConversation, conversationOpenError, unavailableConversations = [], turnConfigured = false, backup } = useChat();
+  const [muteOpen, setMuteOpen] = useState(false);
+  const muteOpener = useRef<HTMLElement | null>(null);
+  const chatMuteStatus = channelHash ? muteStatusLabel(muteTimes[channelHash], Date.now()) ?? (mutedChats.includes(channelHash) ? 'Muted' : undefined) : undefined;
   const [verificationError, setVerificationError] = useState('');
   const [verificationDiagnostic, setVerificationDiagnostic] = useState<SafeDiagnosticCode>();
   useEffect(() => { if (isOpen) setView(initialView); }, [initialView, isOpen]);
@@ -239,7 +244,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, initialVie
               <div className="preference-list">
                 <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Notifications</strong><small>Show new message, call, and security event alerts</small></span><input type="checkbox" checked={privacyPreferences.notificationsEnabled} onChange={(event) => updatePrivacyPreferences({ notificationsEnabled: event.target.checked })} /></label>
                 {notificationModeRow}
-                {channelHash && <label className="settings-row"><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Mute this conversation</strong><small>No sound or system notification for this conversation. Its unread count still shows.</small></span><input type="checkbox" aria-label="Mute this conversation" checked={mutedChats.includes(channelHash)} disabled={!setChatMuted} onChange={(event) => { void setChatMuted?.(channelHash, event.target.checked).catch(() => undefined); }} /></label>}
+                {channelHash && <button type="button" className="settings-row" aria-haspopup="dialog" disabled={!setChatMuted} onClick={(event) => { muteOpener.current = event.currentTarget; setMuteOpen(true); }}><span className="settings-row__icon"><BellIcon size={17} /></span><span className="settings-row__copy"><strong>Mute this conversation</strong><small>{chatMuteStatus ? `${chatMuteStatus}. ` : ''}Message sounds and notifications are silenced for this conversation. Calls still ring, and its unread count still shows.</small></span></button>}
+                {channelHash && muteOpen && setChatMuted && <MuteDialog name="this conversation" mutedStatus={chatMuteStatus} current={currentMuteChoice(muteTimes[channelHash], !!chatMuteStatus)} returnFocusTo={muteOpener.current} onCancel={() => setMuteOpen(false)} onChoose={(choice) => { setMuteOpen(false); void setChatMuted(channelHash, choice).catch(() => undefined); }} />}
               </div>
             </section>
           )}

@@ -11,6 +11,13 @@ export interface ReceiveContext {
   readonly notificationsEnabled: boolean;
 }
 
+/** A saved mute end time: `null` is Always, a number is the moment the mute ends. Missing means not muted. */
+export type MuteUntil = number | null;
+export const MUTE_EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
+export const MUTE_ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** Muted while the end time is still ahead; from the end time on, the chat alerts again. */
+export const isMuteActive = (until: MuteUntil | undefined, now: number): boolean => until === null || (typeof until === 'number' && now < until);
+
 export interface ReceivePlan { readonly unread: boolean; readonly sound: boolean; readonly notify: boolean; }
 
 /**
