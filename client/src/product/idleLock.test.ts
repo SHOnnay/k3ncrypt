@@ -1,4 +1,4 @@
-import { IDLE_LOCK_CHOICES, createIdleLockWatcher, idleLockDecision, normalizeIdleLockMinutes } from './idleLock';
+import { IDLE_LOCK_CHOICES, callKeepsAppInUse, createIdleLockWatcher, holdIdleLock, idleLockDecision, idleLockHeld, normalizeIdleLockMinutes, transferKeepsAppInUse } from './idleLock';
 
 const minute = 60_000;
 
@@ -35,12 +35,25 @@ describe('idle lock watcher [unit test]', () => {
     advance(10 * minute); expect(onLock).toHaveBeenCalledTimes(1);
     watcher.stop();
   });
-  it.each(['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'visibilitychange'])('restarts the count on %s', (type) => {
+  it.each(['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'])('restarts the count on %s', (type) => {
     const { onLock, advance, target, watcher } = setup();
     advance(4 * minute); target.dispatchEvent(new Event(type));
     advance(4 * minute); expect(onLock).not.toHaveBeenCalled();
     advance(1 * minute); expect(onLock).toHaveBeenCalledTimes(1);
     watcher.stop();
+  });
+  it('does not restart the count when the tab is shown or hidden (screen lock, display sleep, another window on top)', () => {
+    const { onLock, advance, target, watcher } = setup();
+    advance(4 * minute); target.dispatchEvent(new Event('visibilitychange'));
+    advance(1 * minute); expect(onLock).toHaveBeenCalledTimes(1);
+    watcher.stop();
+  });
+  it('listens in the capture phase, so a page handler that stops propagation cannot hide input', () => {
+    const added: unknown[] = [];
+    const target = { addEventListener: (_type: string, _listener: unknown, options: unknown) => { added.push(options); }, removeEventListener: () => undefined };
+    createIdleLockWatcher({ target, minutes: 5, onLock: () => undefined, callInProgress: () => false }).stop();
+    expect(added.length).toBeGreaterThan(0);
+    for (const options of added) expect(options).toMatchObject({ capture: true });
   });
   it('keeps counting while the tab is hidden: wall-clock time decides, even if timers were held back', () => {
     let now = 0; const target = new EventTarget(); const onLock = jest.fn();
@@ -77,5 +90,26 @@ describe('idle lock watcher [unit test]', () => {
     const { onLock, advance, watcher } = setup(0);
     advance(600 * minute); expect(onLock).not.toHaveBeenCalled();
     watcher.stop();
+  });
+});
+
+describe('what pauses the idle lock [unit test]', () => {
+  it('pauses only for a call that is really ringing or running, not a stale active flag', () => {
+    for (const state of ['initiating', 'ringing', 'incoming', 'connecting', 'connected'] as const) expect(callKeepsAppInUse(true, state)).toBe(true);
+    for (const state of ['idle', 'ended', 'cancelled', 'timeout', 'ice-failed', 'rejected'] as const) expect(callKeepsAppInUse(true, state)).toBe(false);
+    expect(callKeepsAppInUse(false, 'connected')).toBe(false);
+  });
+  it('counts a file as in use only while data moves', () => {
+    for (const phase of ['Preparing', 'Encrypting', 'Uploading', 'Downloading', 'Verifying']) expect(transferKeepsAppInUse(phase)).toBe(true);
+    for (const phase of ['Idle', 'WaitingForRecipient', 'Complete', 'Failed', 'Canceled', undefined]) expect(transferKeepsAppInUse(phase)).toBe(false);
+  });
+  it('holds while work such as a file transfer runs, until every hold is released once', () => {
+    expect(idleLockHeld()).toBe(false);
+    const first = holdIdleLock(); const second = holdIdleLock();
+    expect(idleLockHeld()).toBe(true);
+    first(); first();
+    expect(idleLockHeld()).toBe(true);
+    second();
+    expect(idleLockHeld()).toBe(false);
   });
 });
