@@ -12,8 +12,10 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -L -r 0-0 "$URL")
 [ "$CODE" = "200" ] || [ "$CODE" = "206" ] || { echo "release asset not reachable ($CODE): $URL"; exit 3; }
 F="$(dirname "$0")/../site/index.html"
 VERSION="${TAG#v}"
-sed -i -E \
+# -i.bak works on both GNU and BSD (macOS) sed; the backup is removed below.
+sed -i.bak -E \
   -e "s#(<a class=\"dl\" href=\")[^\"]*(\")#\1$URL\2#" \
   -e "s#<strong>Android beta [^<]*</strong>#<strong>Android beta $VERSION</strong>#" \
   -e "s#(APK SHA-256 <code[^>]*>)[0-9a-f]{64}(</code>)#\1$SHA\2#" "$F"
+rm -f "$F.bak"
 grep -c "$URL" "$F" >/dev/null && grep -c "$SHA" "$F" >/dev/null && echo "updated: $VERSION, $URL"
