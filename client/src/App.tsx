@@ -6,7 +6,9 @@ import { FileProvider } from './context/FileContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MediaMessageWorkflow } from '@chat-e2ee/service';
 import { useChat } from './context/ChatContext';
-import { SetupOverlay } from './components/SetupOverlay/SetupOverlay';
+import { SetupOverlay, type SetupEntry } from './components/SetupOverlay/SetupOverlay';
+import { sharedSearchIndex } from './product/messageSearch';
+import { clearMessageFocus } from './product/messageFocus';
 import { ChatContainer } from './components/ChatContainer/ChatContainer';
 import { Sidebar } from './components/AppShell/Sidebar';
 import { SettingsPanel } from './components/Settings/SettingsPanel';
@@ -38,6 +40,10 @@ const AppContent: React.FC = () => {
   const [errorDiagnostic, setErrorDiagnostic] = useState<SafeDiagnosticCode>();
   const [activeSection, setActiveSection] = useState<'chats' | 'contacts' | 'calls'>('chats');
   const [backgrounded, setBackgrounded] = useState(false);
+  const [setupEntry, setSetupEntry] = useState<SetupEntry>();
+  /** Contacts' Invite someone / Scan QR / Paste invite link open the existing invite and join screens. */
+  const openSetup = (view: SetupEntry['view']) => { setSetupEntry({ view, nonce: Date.now() }); setActiveSection('chats'); setShowSetup(true); };
+  useEffect(() => { if (!showSetup) setSetupEntry(undefined); }, [showSetup]);
   const mediaWorkflow = useMemo(() => new MediaMessageWorkflow(new HttpAttachmentGateway(getRuntimeConfig().baseUrl ?? '', attachmentRequestHeaders)), [attachmentRequestHeaders]);
   const openVerification = () => { setShowVerification(true); setShowSettings(true); };
   const reportConversationOpenFailure = (cause: unknown) => {
@@ -77,6 +83,9 @@ const AppContent: React.FC = () => {
 
   useEffect(() => { void retryInitialization(); }, [retryInitialization]);
 
+  // Search keeps decrypted text in memory only while unlocked; locking forgets it.
+  useEffect(() => { if (accountState !== 'ready') { sharedSearchIndex.clear(); clearMessageFocus(); } }, [accountState]);
+
   // Phone: once the vault is open and there are chats, land on the chat list instead of the invite screen.
   useEffect(() => {
     if (!isPhone || autoListShown.current || accountState !== 'ready') return;
@@ -109,7 +118,7 @@ const AppContent: React.FC = () => {
         settingsOpen={showSettings}
       />
       <section className="conversation-workspace" aria-label="Conversation workspace">
-        <SetupOverlay onOpenInvitation={(roomId) => { setActiveSection('chats'); setShowSetup(false); beginConversationOpen(roomId); }} onModernSetupComplete={() => {
+        <SetupOverlay entry={setupEntry} onOpenInvitation={(roomId) => { setActiveSection('chats'); setShowSetup(false); beginConversationOpen(roomId); }} onModernSetupComplete={() => {
           // Invitation fragments contain bearer authorization material. Once
           // setup or restore succeeds, keep them out of the active app URL.
           window.history.replaceState(null, '', window.location.pathname);
@@ -122,7 +131,7 @@ const AppContent: React.FC = () => {
             onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }}
             onOpenSettings={() => setShowSettings(true)} />}
           <ChatContainer isHidden={showSetup || listShown} onBack={isPhone ? () => setPhoneChatOpen(false) : undefined} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onVerifyContact={openVerification} />
-        </FileProvider></MediaProvider> : !showSetup && <WorkspaceSection section={activeSection} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onOpenConversation={(roomId) => {
+        </FileProvider></MediaProvider> : !showSetup && <WorkspaceSection section={activeSection} onInvite={openSetup} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onOpenConversation={(roomId) => {
           setActiveSection('chats');
           beginConversationOpen(roomId);
         }} />}

@@ -1,0 +1,191 @@
+/*
+ * Contacts (U2). Light and Dark: Slate Trust rows like the chat list. Bugged: a terminal listing
+ * (Martian Mono names, "> filter_" prompt, square avatars, bracketed section marks, accent check).
+ * Tokens only; the sticky search bar height is --contacts-top so letter headers stick under it.
+ */
+.contacts { --contacts-top: 113px; position: relative; height: 100%; min-width: 0; overflow-y: auto; padding-bottom: 24px; color: var(--ink); background: var(--canvas); }
+.contacts :where(button) { font: inherit; }
+.contacts :is(button, input):focus-visible { outline: 2px solid var(--focus-outline); outline-offset: 2px; }
+
+/* Header and search: one sticky block. */
+.contacts-top { position: sticky; top: 0; z-index: 4; background: var(--surface-raised); border-bottom: 1px solid var(--border); }
+.contacts-head { height: 58px; display: flex; align-items: center; gap: 11px; padding: 6px 16px; }
+.contacts-head h1 { min-width: 0; margin: 0; font-family: var(--font-display); font-size: 1.375rem; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+.contacts-head__count { margin-left: auto; color: var(--muted); font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.contacts-search { height: 44px; display: flex; align-items: center; gap: 8px; margin: 0 12px 10px; padding: 0 6px 0 14px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); background: var(--surface-muted); }
+.contacts-search:focus-within { border-color: var(--brand); box-shadow: var(--focus-shadow); }
+.contacts-search input { flex: 1; min-width: 0; height: 42px; border: 0; color: var(--ink); background: transparent; font: inherit; font-size: 1rem; outline: none; box-shadow: none; }
+.contacts-search input:focus, .contacts-search input:focus-visible { border: 0; outline: none; box-shadow: none; }
+.contacts-search input::placeholder { color: var(--muted); }
+.contacts-search input::-webkit-search-cancel-button { display: none; }
+.contacts-search__prompt { display: none; }
+.contacts-search__clear { width: 32px; height: 32px; display: grid; place-items: center; flex: none; border: 0; border-radius: 50%; color: var(--muted); background: transparent; cursor: pointer; }
+.contacts-search__clear:hover { color: var(--ink); background: var(--surface-tint); }
+
+/* Add people: three tiles. */
+.contacts-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 14px 16px 4px; }
+.contacts-action { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 9px; border: 1px solid var(--border); border-radius: 16px; color: var(--ink); background: var(--surface-raised); font-size: .75rem; font-weight: 600; line-height: 1.25; letter-spacing: -.005em; text-align: center; cursor: pointer; transition: border-color var(--motion-fast, .15s) ease, transform var(--motion-fast, .15s) ease; }
+.contacts-action:hover { border-color: var(--border-strong); }
+.contacts-action:active { transform: scale(.98); }
+.contacts-action__icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 13px; color: var(--brand-strong); background: var(--brand-soft); }
+.contacts-action--primary .contacts-action__icon { color: var(--brand-contrast); background: var(--brand-grad); }
+.contacts-action__glyph, .contacts-action__cmd { display: none; }
+.contacts-feedback { margin: 8px 16px 0; color: var(--muted); font-size: .8rem; }
+
+/* Sections */
+.contacts-section { margin-top: 8px; }
+.contacts-section__title { display: flex; align-items: center; gap: 7px; margin: 0; padding: 12px 16px 6px; color: var(--muted); font-family: var(--font-interface); font-size: .75rem; line-height: 16px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.contacts-section__count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; color: var(--muted-strong); background: var(--surface-tint); font-size: .6875rem; line-height: 20px; letter-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.contacts-section--checked .contacts-section__icon { color: var(--success); }
+.contacts-section--unchecked .contacts-section__icon { color: var(--muted); }
+.contacts-section--attention { margin: 12px 12px 0; padding-bottom: 2px; border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--danger-soft) 60%, transparent); }
+.contacts-section--attention .contacts-section__title { padding: 12px 14px 4px; color: var(--danger); }
+.contacts-section--attention .contacts-section__count { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.contacts-section--attention .contact-row { padding-left: 14px; }
+/* Needs attention: the caption is the point, so it runs under the actions at full width. */
+.contacts-section--attention .contact-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 1px; align-items: center; padding-top: 10px; padding-bottom: 10px; }
+.contacts-section--attention :is(.contact-row__who, .contact-row__copy) { display: contents; }
+.contacts-section--attention .contact-row .avatar { grid-column: 1; grid-row: 1 / span 2; }
+.contacts-section--attention .contact-row__name { grid-column: 2; grid-row: 1; cursor: pointer; }
+.contacts-section--attention .contact-row__actions { grid-column: 3; grid-row: 1; }
+.contacts-section--attention .contact-row__caption { grid-column: 2 / 4; grid-row: 2; align-items: flex-start; }
+.contacts-section--attention .contact-row__caption-text { white-space: normal; overflow-wrap: anywhere; }
+.contacts-section--attention .contact-row__alert { margin-top: 3px; }
+.contacts-section--attention .contact-row::after { left: 72px; right: 14px; background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.contacts-letter { position: sticky; top: var(--contacts-top); z-index: 2; margin: 0; padding: 4px 16px; color: var(--brand-strong); background: color-mix(in srgb, var(--canvas) 94%, transparent); font-family: var(--font-display); font-size: .8125rem; line-height: 18px; font-weight: 700; }
+.contacts-list { margin: 0; padding: 0; list-style: none; }
+
+/* Rows */
+.contact-row { position: relative; min-height: 72px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 16px; }
+.contact-row::after { content: ''; position: absolute; left: 74px; right: 16px; bottom: 0; height: 1px; background: color-mix(in srgb, var(--border) 55%, transparent); }
+.contact-row:last-child::after { display: none; }
+.contact-row:hover { background: color-mix(in srgb, var(--surface-muted) 70%, transparent); }
+.contacts-section--attention .contact-row:hover { background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.contact-row__who { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 12px 0; cursor: pointer; }
+.contact-row__copy { min-width: 0; display: grid; gap: 2px; }
+.contact-row__name { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 1rem; line-height: 22px; font-weight: 600; }
+.contact-row__name bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contact-row__check { flex: none; color: var(--success); }
+.contact-row__caption { min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: .875rem; line-height: 20px; }
+.contact-row__caption-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contact-row--danger .contact-row__caption { color: var(--danger); font-weight: 600; }
+.contact-row--danger .u2-px--warn { fill: var(--danger); }
+.contact-row__alert { flex: none; color: var(--danger); }
+.contact-row--warning .contact-row__caption { color: var(--warning); }
+.contact-row__actions { flex: none; display: flex; align-items: center; gap: 4px; }
+.contact-action { position: relative; width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 12px; color: var(--brand); background: var(--surface-muted); cursor: pointer; }
+.contact-action::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+.contact-action:hover { color: var(--brand-strong); background: var(--brand-soft); }
+.contact-action--more { width: 32px; color: var(--muted); background: transparent; }
+.contact-action--more[aria-expanded='true'] { color: var(--ink); background: var(--surface-tint); }
+.contact-action--text { width: auto; padding: 0 12px; color: var(--brand-strong); background: var(--brand-soft); font-size: .8125rem; font-weight: 700; }
+.contact-action:disabled { opacity: .5; cursor: default; }
+.contact-menu { position: relative; }
+.contact-menu__list { position: absolute; right: 0; top: 42px; z-index: 8; min-width: 184px; display: grid; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: var(--shadow-md); }
+.contact-menu__item { width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); color: var(--ink); background: transparent; font-size: .9rem; text-align: left; cursor: pointer; }
+.contact-menu__item:hover, .contact-menu__item:focus-visible { background: var(--surface-muted); outline: none; }
+.contact-menu__item--danger { color: var(--danger); }
+.contact-menu__list p { margin: 4px 8px; color: var(--danger); font-size: .8rem; }
+
+/* Empty and no-match */
+.contacts-empty { display: grid; justify-items: center; gap: 10px; margin: 28px 24px; padding: 28px 20px; border: 1px dashed var(--border-strong); border-radius: 20px; text-align: center; }
+.contacts-empty--compact { margin-top: 20px; padding: 22px 18px; }
+.contacts-empty__mark { width: 64px; height: 64px; display: grid; place-items: center; border-radius: 30%; background: var(--brand-grad); }
+.contacts-empty__mark img { width: 38px; height: 38px; }
+.contacts-empty__kicker { display: none; }
+.contacts-empty h2 { margin: 4px 0 0; font-family: var(--font-display); font-size: 1.25rem; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.contacts-empty p { max-width: 34ch; margin: 0; color: var(--muted); font-size: .9375rem; line-height: 1.5; }
+.contacts-empty__more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; }
+.contacts-link { min-height: 40px; padding: 0 10px; border: 0; border-radius: 999px; color: var(--brand-strong); background: transparent; font-size: .875rem; font-weight: 600; cursor: pointer; }
+.contacts-link:hover { background: var(--brand-soft); }
+.contacts-cta { min-height: 46px; margin-top: 6px; padding: 0 22px; border: 0; border-radius: 999px; color: var(--brand-contrast); background: var(--brand-grad); font-size: .9375rem; font-weight: 700; cursor: pointer; box-shadow: var(--glow); }
+
+/* Archived */
+.contacts-archived { margin: 18px 16px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-raised); }
+.contacts-archived summary { color: var(--muted-strong); font-size: .875rem; font-weight: 600; cursor: pointer; }
+.contacts-archived > p { margin: 8px 0; color: var(--muted); font-size: .8rem; line-height: 1.45; }
+.contacts-archived__row { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.contacts-archived__row strong { flex: 1; min-width: 0; overflow: hidden; font-size: .9rem; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 620px) {
+  .contacts { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+}
+@media (min-width: 621px) {
+  .contacts { --contacts-top: 146px; padding: 0 max(24px, calc((100% - 760px) / 2)) 40px; }
+  .contacts-top { padding-top: 24px; border-bottom: 0; background: var(--canvas); }
+  .contacts-head { height: 64px; padding: 0 4px; }
+  .contacts-head__tile { display: none; }
+  .contacts-head h1 { font-size: 2rem; line-height: 40px; letter-spacing: -.03em; }
+  .contacts-search { margin: 0 0 12px; }
+  .contacts-actions { display: flex; flex-wrap: wrap; padding: 4px 0 6px; }
+  .contacts-action { flex-direction: row; gap: 10px; padding: 7px 16px 7px 7px; border-radius: 999px; font-size: .875rem; }
+  .contacts-action__icon { width: 34px; height: 34px; border-radius: 50%; }
+  .contacts-section--attention { margin: 14px 0 0; }
+  .contact-row { padding: 0 8px 0 12px; border-radius: 14px; }
+  .contact-row::after { left: 68px; right: 12px; }
+  .contacts-section__title { padding-left: 12px; }
+  .contacts-letter { padding-left: 12px; }
+  .contacts-empty { margin: 32px 0; }
+  .contacts-archived { margin: 22px 0 0; }
+  .contacts-feedback { margin: 8px 0 0; }
+}
+
+/* ---------- Bugged ---------- */
+:root[data-theme='bugged'] .contacts { background: transparent; }
+:root[data-theme='bugged'] .contacts-top { background: var(--surface-raised); }
+:root[data-theme='bugged'] .contacts-head__tile { display: none; }
+:root[data-theme='bugged'] .contacts-head h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: 0; }
+:root[data-theme='bugged'] .contacts-head__count { color: var(--bugged-prompt); font-weight: 500; }
+:root[data-theme='bugged'] .contacts-search { border-radius: 6px; padding-left: 12px; background: var(--surface); }
+:root[data-theme='bugged'] .contacts-search__icon { display: none; }
+:root[data-theme='bugged'] .contacts-search__prompt { display: block; color: var(--brand); font-weight: 700; }
+:root[data-theme='bugged'] .contacts-search input { font-size: .9375rem; }
+:root[data-theme='bugged'] .contacts-search input::placeholder { color: var(--bugged-prompt); }
+:root[data-theme='bugged'] .contacts-search__clear { border-radius: 4px; }
+:root[data-theme='bugged'] .contacts-actions { gap: 6px; }
+:root[data-theme='bugged'] .contacts-action { flex-direction: row; justify-content: center; gap: 5px; min-height: 40px; padding: 8px 6px; border-radius: 4px; color: var(--muted-strong); background: var(--surface); font-size: .6875rem; font-weight: 500; text-transform: lowercase; }
+:root[data-theme='bugged'] .contacts-action:hover { color: var(--ink); border-color: var(--border-strong); }
+:root[data-theme='bugged'] .contacts-action--primary { color: var(--ink); border-color: var(--brand); background: var(--brand-soft); font-weight: 700; }
+:root[data-theme='bugged'] .contacts-action__icon { display: none; }
+:root[data-theme='bugged'] .contacts-action__glyph { display: inline; flex: none; color: var(--brand); font-weight: 700; }
+:root[data-theme='bugged'] .contacts-action__label { display: none; }
+:root[data-theme='bugged'] .contacts-action__cmd { display: inline; white-space: nowrap; }
+:root[data-theme='bugged'] .contacts-action__glyph::before { content: '['; color: var(--bugged-leader); }
+:root[data-theme='bugged'] .contacts-action__glyph::after { content: ']'; color: var(--bugged-leader); }
+:root[data-theme='bugged'] .contacts-section__title { padding-top: 14px; color: var(--bugged-prompt); font-family: var(--font-interface); font-weight: 600; letter-spacing: .02em; text-transform: lowercase; }
+:root[data-theme='bugged'] .contacts-section__icon { display: none; }
+:root[data-theme='bugged'] .contacts-section__title::before { font-weight: 700; letter-spacing: 0; }
+:root[data-theme='bugged'] .contacts-section--attention .contacts-section__title::before { content: '[!]'; color: var(--danger); }
+:root[data-theme='bugged'] .contacts-section--checked .contacts-section__title::before { content: '[\2713]'; color: var(--brand); }
+:root[data-theme='bugged'] .contacts-section--unchecked .contacts-section__title::before { content: '[ ]'; color: var(--bugged-leader); }
+:root[data-theme='bugged'] .contacts-section__title::after { content: ''; flex: 1; height: 1px; margin-left: 2px; background: var(--border); }
+:root[data-theme='bugged'] .contacts-section__count { min-width: 0; height: auto; padding: 0; color: var(--bugged-prompt); background: transparent; font-size: .75rem; line-height: 16px; }
+:root[data-theme='bugged'] .contacts-section__count::before { content: '('; }
+:root[data-theme='bugged'] .contacts-section__count::after { content: ')'; }
+:root[data-theme='bugged'] .contacts-section--attention { margin: 10px 12px 0; border: 1px dashed color-mix(in srgb, var(--danger) 55%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--danger-soft) 45%, transparent); }
+:root[data-theme='bugged'] .contacts-section--attention .contacts-section__title { color: var(--danger); }
+:root[data-theme='bugged'] .contacts-section--attention .contacts-section__count { color: var(--danger); background: transparent; }
+:root[data-theme='bugged'] .contacts-letter { color: var(--brand); background: color-mix(in srgb, var(--canvas) 94%, transparent); font-size: .75rem; }
+:root[data-theme='bugged'] .contacts-letter::before { content: '// '; color: var(--bugged-leader); }
+:root[data-theme='bugged'] .contact-row__name { font-family: var(--font-display); font-size: .9375rem; }
+:root[data-theme='bugged'] .contact-row__check { color: var(--brand); }
+:root[data-theme='bugged'] .contact-row__caption { font-size: .8125rem; text-transform: lowercase; }
+:root[data-theme='bugged'] .contact-row--success .contact-row__caption { color: var(--muted); }
+:root[data-theme='bugged'] .contact-row--danger .contact-row__caption { color: var(--danger); font-weight: 500; }
+:root[data-theme='bugged'] .contact-action { border: 1px solid var(--border); border-radius: 6px; color: var(--ink); background: transparent; }
+:root[data-theme='bugged'] .contact-action:hover { border-color: var(--brand); color: var(--brand); background: transparent; }
+:root[data-theme='bugged'] .contact-action--more { width: 28px; border-color: transparent; color: var(--muted); }
+:root[data-theme='bugged'] .contact-action--text { color: var(--brand); font-size: .75rem; text-transform: lowercase; }
+:root[data-theme='bugged'] .contact-menu__list { border-radius: 6px; }
+:root[data-theme='bugged'] .contact-menu__item { border-radius: 4px; text-transform: lowercase; }
+:root[data-theme='bugged'] .contacts-empty { border-radius: 6px; text-align: left; justify-items: start; }
+:root[data-theme='bugged'] .contacts-empty__mark { display: none; }
+:root[data-theme='bugged'] .contacts-empty__kicker { display: block; color: var(--bugged-prompt); font-size: .8125rem; }
+:root[data-theme='bugged'] .contacts-empty h2 { font-size: 1rem; font-weight: 700; letter-spacing: 0; }
+:root[data-theme='bugged'] .contacts-empty h2::before { content: '> '; color: var(--brand); }
+:root[data-theme='bugged'] .contacts-cta { border-radius: 4px; color: var(--brand-contrast); background: var(--brand); box-shadow: none; text-transform: lowercase; }
+:root[data-theme='bugged'] .contacts-archived { border-radius: 6px; }
+:root[data-theme='bugged'] .contacts-empty__more { justify-content: flex-start; }
+:root[data-theme='bugged'] .contacts-link { padding: 0 6px; border-radius: 4px; color: var(--brand); font-size: .8125rem; text-transform: lowercase; }
+:root[data-theme='bugged'] .contacts-link::before { content: '> '; color: var(--bugged-leader); }
+@media (prefers-reduced-motion: reduce) { .contacts-action { transition: none; } }

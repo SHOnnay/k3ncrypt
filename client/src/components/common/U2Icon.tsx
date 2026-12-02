@@ -32,7 +32,7 @@ const GRIDS: Record<string, string[]> = {
   "backup": ["............", "XXXXXXXXXXXX", "X..........X", "XXXXXXXXXXXX", ".X........X.", ".X..AAAA..X.", ".X........X.", ".X........X.", ".X........X.", ".XXXXXXXXXX.", "............", "............"],
 };
 
-export type U2IconName = keyof typeof GRIDS | 'logo' | 'chevron' | 'check' | 'check2' | 'file' | 'download' | 'bell';
+export type U2IconName = keyof typeof GRIDS | 'logo' | 'chevron' | 'check' | 'check2' | 'file' | 'download' | 'bell' | 'qr' | 'link' | 'person add' | 'shield';
 
 /** Vector file for each name; names without a pixel grid keep the vector in every theme. */
 const VECTOR: Record<string, string> = {
@@ -40,6 +40,7 @@ const VECTOR: Record<string, string> = {
   attach: 'clip', video: 'video', locked: 'securechat', delivered: 'check2', back: 'back', more: 'more', close: 'close',
   'end call': 'endcall', mute: 'mute', notifications: 'bell', invite: 'userplus', camera: 'video', loudspeaker: 'speaker', bluetooth: 'signal',
   'not checked': 'warn', backup: 'storage', logo: 'logo', chevron: 'chev', check: 'check1', check2: 'check2', file: 'file', download: 'download', bell: 'bell',
+  qr: 'qr', link: 'clip', 'person add': 'userplus', shield: 'shield',
 };
 
 const CLASS_FOR: Record<string, string> = { X: 'u2-px--ink', A: 'u2-px--accent', W: 'u2-px--warn', R: 'u2-px--red' };

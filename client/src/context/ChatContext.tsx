@@ -2005,6 +2005,11 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setCallHistory(buildCallHistory(rooms));
   }, [vault, accountState, savedConversations]);
   useEffect(() => { if (accountState !== 'ready') setCallHistory([]); }, [accountState]);
+  // Search: one saved chat's decrypted history, read on this device only while unlocked. Never fetched from the network.
+  const readRoomHistory = useCallback(async (roomId: string): Promise<Message[]> => {
+    if (!vault || accountState !== 'ready' || vault.isLocked() || !savedConversations.some((item) => item.roomId === roomId && !item.locallyArchived)) return [];
+    return readMessages(vault, roomId).catch(() => []);
+  }, [vault, accountState, savedConversations]);
   useEffect(() => {
     let active = true;
     if (!vault || !channelHash || accountState !== 'ready') { setFileDetails({}); return undefined; }
@@ -2172,6 +2177,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     savedConversations,
     callHistory,
     refreshCallHistory,
+    readRoomHistory,
     fileDetailsForReference,
     rememberFileDetails: rememberFileDetailsForRoom,
     savedContactVerification,

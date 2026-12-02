@@ -19,6 +19,11 @@ interface JoinHashViewProps {
   onBack: () => void;
   onJoin: () => void;
   isLoading?: boolean;
+  /** Opened from Contacts → Scan QR: start the camera at once. */
+  startScan?: boolean;
+  /** Opened from Contacts → Paste invite link: put the cursor in the field. */
+  focusInput?: boolean;
+  entryNonce?: number;
 }
 
 export const JoinHashView: React.FC<JoinHashViewProps> = ({
@@ -27,6 +32,9 @@ export const JoinHashView: React.FC<JoinHashViewProps> = ({
   onBack,
   onJoin,
   isLoading = false,
+  startScan = false,
+  focusInput = false,
+  entryNonce,
 }) => {
   const { invite } = useUrlHash();
 
@@ -36,6 +44,10 @@ export const JoinHashView: React.FC<JoinHashViewProps> = ({
       onInviteInputChange(`room=${invite.roomId}&secret=${invite.secret}&control=${invite.controlCapability}`);
     }
   }, [invite, inviteInput, onInviteInputChange]);
+
+  useEffect(() => {
+    if (focusInput) document.getElementById('channel-hash')?.focus();
+  }, [focusInput, entryNonce]);
 
   return (
     <div className="join-hash-view">
@@ -47,7 +59,7 @@ export const JoinHashView: React.FC<JoinHashViewProps> = ({
         onChange={onInviteInputChange}
       />
       <p className="invite-note">An invitation doesn’t show who sent it. Check it’s really them before sharing files.</p>
-      <InvitationQrScanner onScanned={onInviteInputChange} />
+      <InvitationQrScanner key={entryNonce} onScanned={onInviteInputChange} autoStart={startScan} />
 
       <div className="button-group">
         <Button id="back-btn" variant="secondary" onClick={onBack} disabled={isLoading}>

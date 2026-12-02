@@ -11,9 +11,19 @@ let suppress = 0;
 let listening = false;
 let lastHref = typeof window === 'undefined' ? '' : window.location.href;
 
+/** Entries of layers closed in this render that have not been popped yet. */
+let pendingBack = 0;
+
 const push = (layer: Layer): void => {
   stack.push(layer);
+  // One layer closed and another opened in the same render (Contacts → Invite someone): reuse the entry
+  // instead of going back and forward, which raced and could walk Back off the app.
+  if (pendingBack > 0) { pendingBack -= 1; window.history.replaceState({ k3ncryptBack: stack.length }, '', window.location.href); return; }
   window.history.pushState({ k3ncryptBack: stack.length }, '', window.location.href);
+};
+
+const flushBack = (): void => {
+  while (pendingBack > 0) { pendingBack -= 1; suppress += 1; window.history.back(); }
 };
 
 const onPop = (): void => {
@@ -40,7 +50,7 @@ export const useBackLayer = (active: boolean, onBack: () => boolean | void): voi
       if (at === -1) return; // already closed by Back
       stack.splice(at, 1);
       // Closed from the screen itself: drop its entry when it is the newest one, so Back does not need an extra press.
-      if (at === stack.length) { suppress += 1; window.history.back(); }
+      if (at === stack.length) { pendingBack += 1; queueMicrotask(flushBack); }
     };
   }, [active]);
 };
