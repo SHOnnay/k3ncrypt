@@ -8,6 +8,7 @@ import { Button } from '../common/Button';
 import { CopyIcon, PhoneIcon, TrashIcon, VideoIcon } from '../common/icons';
 import { ApprovedIcon } from '../common/ApprovedIcon';
 import { Avatar } from '../common/Avatar';
+import { U2Icon } from '../common/U2Icon';
 import { StatusPill } from '../common/StatusPill';
 import { deriveSecurityVisibility } from '../../product/securityVisibility';
 import { callLaunchBlockMessage, getCallLaunchBlockReason } from '../../calls/callLaunchReadiness';
@@ -25,9 +26,10 @@ interface ChatHeaderProps {
   onStartCall: () => void;
   onStartVideoCall: () => void;
   disableStartCall?: boolean;
+  onBack?: () => void;
 }
 
-export const ChatHeader: React.FC<ChatHeaderProps> = ({ onStartCall, onStartVideoCall, disableStartCall = false }) => {
+export const ChatHeader: React.FC<ChatHeaderProps> = ({ onStartCall, onStartVideoCall, disableStartCall = false, onBack }) => {
   const { isConnected, channelHash, deleteChannel, protocolMode, sessionHealth, conversations, contactIdentity, pendingConversation, conversationOpenError } = useChat();
   const [hashCopied, setHashCopied] = useState(false);
   const openCheck = useOpenCheck();
@@ -84,6 +86,7 @@ const handleDelete = async () => {
 
   return (
     <header className={`chat-header glass ${isConnected ? 'active' : ''}`}>
+      {onBack && <button type="button" className="chat-header__back" aria-label="Back to chats" onClick={onBack}><U2Icon name="back" size={20} /></button>}
       <Avatar label={contactLabel} size="medium" />
       <div className="header-info">
         <div className="title-row">

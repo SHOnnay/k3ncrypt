@@ -8,3 +8,20 @@
 
 .avatar { border-color: color-mix(in srgb, var(--brand) 24%, var(--border)); background: linear-gradient(145deg, var(--brand-soft), var(--surface-tint)); font-family: var(--font-interface); box-shadow: inset 0 1px var(--sheen); }
 .avatar--medium { border-radius: 15px; }
+
+/* U2 avatar (AV2-A): name-hued tile with the Mark in the corner; Bugged: square tile, two letters in a name colour. */
+.avatar { width: var(--avatar-size, 46px); height: var(--avatar-size, 46px); border: 0; border-radius: 30%; color: #fff; font-family: var(--font-interface); font-weight: 600; font-size: calc(var(--avatar-size, 46px) * .37); box-shadow: none; overflow: hidden;
+  background: linear-gradient(155deg, hsl(var(--avatar-hue) 50% 52%), hsl(calc(var(--avatar-hue) + 14) 56% 34%)); }
+.avatar[class*='avatar--'] { width: var(--avatar-size); height: var(--avatar-size); border-radius: 30%; background: linear-gradient(155deg, hsl(var(--avatar-hue) 50% 52%), hsl(calc(var(--avatar-hue) + 14) 56% 34%)); }
+.avatar--small { --avatar-size: 36px; }
+.avatar--medium { --avatar-size: 46px; }
+.avatar--large { --avatar-size: 58px; }
+.avatar--hero { --avatar-size: 104px; }
+.avatar__initials { display: none; }
+.avatar__mark { position: absolute; top: 6%; right: 6%; width: 26%; height: 26%; opacity: .55; fill: #fff; stroke: #fff; stroke-width: 4.5; stroke-linecap: round; }
+.avatar__mark path { fill: none; opacity: .55; }
+.avatar--small .avatar__mark { display: none; }
+:root[data-theme='bugged'] .avatar[class*='avatar--'] { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--avatar-ink); font-family: var(--font-display); font-weight: 600; font-size: calc(var(--avatar-size) * .29); }
+:root[data-theme='bugged'] .avatar--hero { border-color: var(--border-strong); border-radius: 10px; font-weight: 800; }
+:root[data-theme='bugged'] .avatar__initial, :root[data-theme='bugged'] .avatar__mark { display: none; }
+:root[data-theme='bugged'] .avatar__initials { display: inline; }

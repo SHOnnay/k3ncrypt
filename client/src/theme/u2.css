@@ -19,3 +19,33 @@
 :root[data-theme='bugged'][data-bugged-cursor='underscore'] .u2-cursor { width: .55em; height: 2px; vertical-align: 0; }
 @keyframes u2-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .u2-cursor { animation: none !important; } }
+
+/* Icons: vector in Light and Dark, 12 x 12 pixel grid in Bugged. */
+.u2-icon { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; vertical-align: middle; }
+.u2-icon__vector { width: 100%; height: 100%; }
+.u2-icon__pixel { display: none; width: 100%; height: 100%; }
+.u2-px--ink { fill: currentColor; }
+.u2-px--accent { fill: var(--brand); }
+.u2-px--warn { fill: var(--warning); }
+.u2-px--red { fill: var(--danger); }
+:root[data-theme='bugged'] .u2-icon--has-pixel .u2-icon__vector { display: none; }
+:root[data-theme='bugged'] .u2-icon--has-pixel .u2-icon__pixel { display: block; }
+
+/* Phone: tonal bottom tab bar (Android U2). */
+@media (max-width: 620px) {
+  .sidebar { height: calc(70px + env(safe-area-inset-bottom)); padding: 0 4px env(safe-area-inset-bottom); border-top: 1px solid var(--border); background: var(--surface-raised); box-shadow: none; }
+  .sidebar .primary-navigation { align-items: stretch; }
+  .sidebar .primary-navigation button { height: 68px; min-width: 0; gap: 4px; padding: 0 2px; border-radius: 0; color: var(--muted); background: transparent; font-size: .75rem; font-weight: 600; box-shadow: none; }
+  .sidebar .primary-navigation button:hover { color: var(--muted); background: transparent; }
+  .sidebar .primary-navigation button.active, .sidebar .primary-navigation button.active:hover { color: var(--brand); background: transparent; box-shadow: none; }
+  :root[data-theme='bugged'] .sidebar .primary-navigation button { font-size: .72rem; font-weight: 500; text-transform: lowercase; }
+  :root[data-theme='bugged'] .sidebar .primary-navigation button.active { font-weight: 700; }
+  :root[data-theme='bugged'] .sidebar .primary-navigation button.active span:last-child { padding-bottom: 3px; border-bottom: 2px solid var(--brand); }
+  .app-shell--in-chat .sidebar { display: none; }
+  .app-shell--in-chat .conversation-workspace { padding-bottom: 0; }
+}
+
+/* Avatars: win over the older .avatar rules in inkRail.css. */
+:root[data-theme] .avatar[class*='avatar--'] { color: #fff; border: 0; box-shadow: none; background: linear-gradient(155deg, hsl(var(--avatar-hue) 50% 52%), hsl(calc(var(--avatar-hue) + 14) 56% 34%)); }
+:root[data-theme='bugged'] .avatar[class*='avatar--'] { color: var(--avatar-ink); border: 1px solid var(--border); background: var(--surface); }
+:root[data-theme='bugged'] .avatar--hero { border-color: var(--border-strong); }

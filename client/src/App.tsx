@@ -19,9 +19,15 @@ import { WorkspaceSection } from './components/AppShell/WorkspaceSection';
 import { CallOverlay } from './components/CallOverlay/CallOverlay';
 import { classifySafeDiagnostic, logSafeFailure, safeFailureCopy, type SafeDiagnosticCode } from './product/safeDiagnostics';
 import { SafeDiagnosticDetails } from './components/common/SafeDiagnosticDetails';
+import { ChatListScreen } from './components/ChatList/ChatListScreen';
+import { useIsPhone } from './hooks/useIsPhone';
 
 const AppContent: React.FC = () => {
-  const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences } = useChat();
+  const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences, accountState, conversations } = useChat();
+  const isPhone = useIsPhone();
+  // Phone: one screen at a time. The chat list is home; a conversation opens full screen and Back returns to the list.
+  const [phoneChatOpen, setPhoneChatOpen] = useState(false);
+  const autoListShown = React.useRef(false);
   const [showSetup, setShowSetup] = useState(true);
   const [error, setError] = useState<string>('');
   const [initializationError, setInitializationError] = useState<string>('');
@@ -41,6 +47,7 @@ const AppContent: React.FC = () => {
     setError(safeFailureCopy('conversation-open', code));
   };
   const beginConversationOpen = (roomId: string) => {
+    if (isPhone) setPhoneChatOpen(true);
     setError('');
     setErrorDiagnostic(undefined);
     void openConversation(roomId).catch(reportConversationOpenFailure);
@@ -61,6 +68,15 @@ const AppContent: React.FC = () => {
 
   useEffect(() => { void retryInitialization(); }, [retryInitialization]);
 
+  // Phone: once the vault is open and there are chats, land on the chat list instead of the invite screen.
+  useEffect(() => {
+    if (!isPhone || autoListShown.current || accountState !== 'ready') return;
+    if (!conversations.some((conversation) => !(conversation.relationship === 'invitation' && !conversation.remoteAddress))) return;
+    if (window.location.hash.length > 1) return;
+    autoListShown.current = true;
+    setShowSetup(false);
+  }, [isPhone, accountState, conversations]);
+
   useEffect(() => {
     const update = () => setBackgrounded(document.visibilityState !== 'visible');
     document.addEventListener('visibilitychange', update); update();
@@ -68,11 +84,11 @@ const AppContent: React.FC = () => {
   }, []);
 
   return (
-    <div className={`app-shell ${privacyPreferences.blurSensitiveContent && backgrounded ? 'app-shell--privacy-blur' : ''}`}>
+    <div className={`app-shell ${privacyPreferences.blurSensitiveContent && backgrounded ? 'app-shell--privacy-blur' : ''} ${isPhone && activeSection === 'chats' && phoneChatOpen && !showSetup ? 'app-shell--in-chat' : ''}`}>
       <Sidebar
         isWelcomeActive={showSetup}
         activeSection={activeSection}
-        onNavigate={(section) => { setActiveSection(section); setShowSetup(false); }}
+        onNavigate={(section) => { setActiveSection(section); setShowSetup(false); if (section === 'chats') setPhoneChatOpen(false); }}
         onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }}
         onOpenConversation={(roomId) => {
           setActiveSection('chats');
@@ -89,8 +105,11 @@ const AppContent: React.FC = () => {
           window.history.replaceState(null, '', window.location.pathname);
           setShowSetup(false);
         }} isHidden={!showSetup} />
-        {activeSection === 'chats' ? <MediaProvider workflow={mediaWorkflow}><FileProvider>
-          <ChatContainer isHidden={showSetup} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onVerifyContact={openVerification} />
+        {isPhone && activeSection === 'chats' && !phoneChatOpen && !showSetup && accountState === 'ready' ? <ChatListScreen
+          onOpenConversation={(roomId) => beginConversationOpen(roomId)}
+          onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }}
+          onOpenSettings={() => setShowSettings(true)} /> : activeSection === 'chats' ? <MediaProvider workflow={mediaWorkflow}><FileProvider>
+          <ChatContainer isHidden={showSetup} onBack={isPhone ? () => setPhoneChatOpen(false) : undefined} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onVerifyContact={openVerification} />
         </FileProvider></MediaProvider> : !showSetup && <WorkspaceSection section={activeSection} onNewConversation={() => { setActiveSection('chats'); setShowSetup(true); }} onOpenConversation={(roomId) => {
           setActiveSection('chats');
           beginConversationOpen(roomId);

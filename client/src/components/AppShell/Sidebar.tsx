@@ -5,6 +5,7 @@ import React from 'react';
 import { useChat } from '../../context/ChatContext';
 import { PlusIcon } from '../common/icons';
 import { ApprovedIcon } from '../common/ApprovedIcon';
+import { U2Icon } from '../common/U2Icon';
 import { Avatar } from '../common/Avatar';
 import { contactDisplayName, copy } from '../../content/copy';
 import { classifySidebarConversations, conversationStateCopy, plainConversationState } from '../../product/conversationEligibility';
@@ -63,10 +64,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isWelcomeActive, activeSection
       </button>
 
       <nav className="primary-navigation" aria-label="Main navigation">
-        <button type="button" className={activeSection === 'chats' ? 'active' : ''} onClick={() => onNavigate('chats')} aria-current={activeSection === 'chats' ? 'page' : undefined}><ApprovedIcon name="chat" /><span>Chats</span></button>
-        <button type="button" className={activeSection === 'contacts' ? 'active' : ''} onClick={() => onNavigate('contacts')} aria-current={activeSection === 'contacts' ? 'page' : undefined}><ApprovedIcon name="contacts" /><span>Contacts</span></button>
-        <button type="button" className={activeSection === 'calls' ? 'active' : ''} onClick={() => onNavigate('calls')} aria-current={activeSection === 'calls' ? 'page' : undefined}><ApprovedIcon name="call" /><span>Calls</span></button>
-        <button type="button" className={settingsOpen ? 'active' : ''} onClick={onOpenSettings} aria-current={settingsOpen ? 'page' : undefined}><ApprovedIcon name="settings" /><span>Settings</span></button>
+        <button type="button" className={activeSection === 'chats' ? 'active' : ''} onClick={() => onNavigate('chats')} aria-current={activeSection === 'chats' ? 'page' : undefined}><U2Icon name="chats" size={20} /><span>Chats</span></button>
+        <button type="button" className={activeSection === 'contacts' ? 'active' : ''} onClick={() => onNavigate('contacts')} aria-current={activeSection === 'contacts' ? 'page' : undefined}><U2Icon name="contacts" size={20} /><span>Contacts</span></button>
+        <button type="button" className={activeSection === 'calls' ? 'active' : ''} onClick={() => onNavigate('calls')} aria-current={activeSection === 'calls' ? 'page' : undefined}><U2Icon name="calls" size={20} /><span>Calls</span></button>
+        <button type="button" className={settingsOpen ? 'active' : ''} onClick={onOpenSettings} aria-current={settingsOpen ? 'page' : undefined}><U2Icon name="settings" size={20} /><span>Settings</span></button>
       </nav>
 
       <div className="conversation-section">
@@ -135,10 +136,10 @@ const LockedSidebar: React.FC = () => (
     </div>
     <button className="new-conversation" type="button" disabled><PlusIcon size={17} />New conversation</button>
     <nav className="primary-navigation" aria-label="Main navigation">
-      <button type="button" disabled><ApprovedIcon name="chat" /><span>Chats</span></button>
-      <button type="button" disabled><ApprovedIcon name="contacts" /><span>Contacts</span></button>
-      <button type="button" disabled><ApprovedIcon name="call" /><span>Calls</span></button>
-      <button type="button" disabled><ApprovedIcon name="settings" /><span>Settings</span></button>
+      <button type="button" disabled><U2Icon name="chats" size={20} /><span>Chats</span></button>
+      <button type="button" disabled><U2Icon name="contacts" size={20} /><span>Contacts</span></button>
+      <button type="button" disabled><U2Icon name="calls" size={20} /><span>Calls</span></button>
+      <button type="button" disabled><U2Icon name="settings" size={20} /><span>Settings</span></button>
     </nav>
     <div className="conversation-section">
       <div className="conversation-placeholder" role="status"><strong>{contactsCopy.lockedTitle}</strong><span>{contactsCopy.lockedHelp}</span></div>

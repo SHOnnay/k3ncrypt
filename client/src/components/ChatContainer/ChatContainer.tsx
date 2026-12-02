@@ -22,9 +22,11 @@ interface ChatContainerProps {
   isHidden: boolean;
   onNewConversation: () => void;
   onVerifyContact: () => void;
+  /** Phone only: goes back up one level to the chat list. */
+  onBack?: () => void;
 }
 
-export const ChatContainer: React.FC<ChatContainerProps> = ({ isHidden, onNewConversation, onVerifyContact }) => {
+export const ChatContainer: React.FC<ChatContainerProps> = ({ isHidden, onNewConversation, onVerifyContact, onBack }) => {
   const { startCall, startVideoCall, callLifecycleState, callError: remoteCallError, conversations, channelHash, protocolMode, pendingConversation, conversationOpenError } = useChat();
   const [isStartingCall, setIsStartingCall] = useState<boolean>(false);
   const [callError, setCallError] = useState('');
@@ -84,7 +86,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({ isHidden, onNewCon
     <>
       <CheckContactProvider value={onVerifyContact}>
       <div id="chat-container" className={`chat-container ${isHidden ? 'hidden' : ''}`}>
-        <ChatHeader onStartCall={handleStartCall} onStartVideoCall={handleStartVideoCall} disableStartCall={isCallBusy || isStartingCall} />
+        <ChatHeader onBack={onBack} onStartCall={handleStartCall} onStartVideoCall={handleStartVideoCall} disableStartCall={isCallBusy || isStartingCall} />
         {(callError || remoteCallError) && <div className="chat-call-error" role="alert">{remoteCallError || callError}</div>}
         {!callError && !remoteCallError && <CallOutcome />}
         <MessagesArea />
