@@ -1,3 +1,4 @@
+import { createWebBackup } from '../product/backupExport';
 import { enrichInvitationExpiries } from '../product/invitationExpiryEnrichment';
 import { probeConversationRoom, probeInvitationExpiry } from '../product/conversationRoom';
 import { ConversationSelection, commitPreparedSelection } from '../product/conversationSelection';
@@ -2057,6 +2058,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (accept && typeof Notification !== 'undefined') await Notification.requestPermission().catch(() => undefined);
   }, []);
 
+  const backup = useMemo(() => accountState === 'ready' && vault && !vaultLocked ? createWebBackup(vault) : undefined, [accountState, vault, vaultLocked]);
   const value: ChatContextType = {
     unreadCounts,
     mutedChats,
@@ -2104,6 +2106,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     sessionError,
     sessionNote,
     turnConfigured,
+    backup,
     sessionHealth,
     syncStatus,
     privacyPreferences,
