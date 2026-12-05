@@ -6,10 +6,21 @@ export type FileBinding = Pick<AttachmentAuthenticatedContext, 'conversationId' 
 export interface FileReference { version: 2; context: AttachmentAuthenticatedContext; key: string; createdAt: number; expiresAt: number; }
 export interface WireObject { nonce: string; ciphertext: string; }
 export interface FileStatus { version: 2; context: AttachmentAuthenticatedContext; createdAt: number; expiresAt: number; state: 'incomplete' | 'available' | 'canceled' | 'expired'; indices: number[]; manifest?: WireObject; }
-export const b64 = (value: Uint8Array): string => { let s = ''; for (const n of value) s += String.fromCharCode(n); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+// K3-208: the relay (Node) uses its native base64url codec; byte-for-byte the same text as the browser path below,
+// which stays for the web client. On a 0.1-CPU host the JS path cost ~1.1 s per 256 KiB chunk.
+type NodeBuffer = { from(v: ArrayBufferLike | string, a?: number | string, b?: number): { toString(e: string): string; length: number; buffer: ArrayBufferLike; byteOffset: number } };
+const nodeBuffer = (globalThis as { Buffer?: NodeBuffer }).Buffer;
+export const b64 = (value: Uint8Array): string => {
+    if (nodeBuffer) return nodeBuffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64url');
+    let s = ''; for (const n of value) s += String.fromCharCode(n); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
 export const unb64 = (s: string, max: number): Uint8Array => {
     if (typeof s !== 'string' || s.length > Math.ceil(max * 4 / 3) || !/^[A-Za-z0-9_-]+$/.test(s)) throw new Error('Invalid file object.');
-    const value = Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+    let value: Uint8Array;
+    if (nodeBuffer) { const decoded = nodeBuffer.from(s, 'base64url'); value = new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.length).slice(); }
+    else value = Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+    // Length 1 mod 4 is never valid base64; atob throws for it, Node would silently drop the character.
+    if (s.length % 4 === 1) throw new Error('Invalid file object.');
     if (value.length > max || b64(value) !== s) throw new Error('Invalid file object.'); return value;
 };
 export const wire = (v: AttachmentCiphertext): WireObject => ({ nonce: b64(v.nonce), ciphertext: b64(v.ciphertext) });
