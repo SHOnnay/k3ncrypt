@@ -26,7 +26,8 @@ export class LocalCallHistory {
   constructor(private readonly monotonicNow: () => number = () => performance.now()) {}
   failed(id: string): void { const call = this.calls.get(id); if (call && !call.finished) call.failed = true; }
   connected(id: string): void { const call = this.calls.get(id); if (call && !call.finished) call.connectedAt ??= this.monotonicNow(); }
-  observe(session: CallSession): Message | undefined {
+  /** `unanswered`: the contact's phone stopped ringing and reported it as a failure; recorded like an expired call. */
+  observe(session: CallSession, options: { unanswered?: boolean } = {}): Message | undefined {
     const terminal = ['ended', 'rejected', 'cancelled', 'expired', 'failed'].includes(session.state);
     let call = this.calls.get(session.callId);
     // A terminal callback alone cannot establish a locally observed call or
@@ -40,7 +41,7 @@ export class LocalCallHistory {
     if (session.state === 'connected') this.connected(session.callId);
     if (!terminal || call.finished) return undefined;
     call.finished = true;
-    const outcome: LocalCallEvent['outcome'] = session.state === 'rejected' ? 'declined' : session.state === 'failed' || call.failed ? 'failed' : call.connectedAt !== undefined ? 'completed' : call.direction === 'incoming' ? 'missed' : 'canceled';
+    const outcome: LocalCallEvent['outcome'] = session.state === 'rejected' ? 'declined' : (session.state === 'failed' && !options.unanswered) || call.failed ? 'failed' : call.connectedAt !== undefined ? 'completed' : call.direction === 'incoming' ? 'missed' : 'canceled';
     const event: LocalCallEvent = { mode: session.mediaMode, outcome, direction: call.direction, ...(call.connectedAt === undefined ? {} : { durationSeconds: Math.max(0, Math.floor((this.monotonicNow() - call.connectedAt) / 1000)) }) };
     if (this.calls.size > 2000) { const oldest = this.calls.keys().next().value; if (oldest) this.calls.delete(oldest); }
     return { id: `local-call:${session.callId}`, sender: 'local-call-history', type: 'received', text: callEventLabel(event), timestamp: new Date(session.updatedAt), callEvent: event };

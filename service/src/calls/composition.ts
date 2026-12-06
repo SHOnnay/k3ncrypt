@@ -14,6 +14,8 @@ import { CALL_SIGNAL_LIFETIME_MS } from './callSecurityPolicy';
 import { PENDING_CALL_SIGNAL_WINDOW_MS, PendingSignals } from './pendingSignals';
 
 const TERMINAL_SIGNAL_WAIT_MS = 3_000;
+/** A callee's `fail` this long into an unanswered outgoing ring is its ring limit (45 s on Android), not an error. */
+const UNANSWERED_RING_FAIL_AFTER_MS = 40_000;
 const TERMINAL_EVENTS: readonly CallEvent[] = ['reject', 'cancel', 'end', 'fail', 'expire'];
 
 const callSignalDiagnostic = (category: 'device-trust-rejected' | 'invite-binding-rejected' | 'session-binding-rejected' | 'media-listener-missing' | 'media-listener-missing-held' | 'media-handler-rejected' | 'call-state-transition-rejected'): void => {
@@ -51,6 +53,8 @@ export interface AuthenticatedCallComposition {
   readonly end: (callId: string) => Promise<CallSession | undefined>;
   /** Ends a call locally without attempting unauthenticated terminal signaling. */
   readonly terminateLocally: (callId: string) => Promise<CallSession | undefined>;
+  /** True when this outgoing call ended because the contact's phone stopped ringing unanswered (it reports that as `fail`). */
+  readonly endedUnanswered?: (callId: string) => boolean;
   readonly onCallUpdate: (listener: (session: CallSession) => void) => () => void;
   readonly onProtocolIssue: (listener: (issue: CallProtocolIssue) => void) => () => void;
   /** Polls only this composition's pinned local contact/device authority while a call is active. */
@@ -120,6 +124,11 @@ export const createAuthenticatedCallComposition = (input: AuthenticatedCallCompo
     onBuilt?.(signal);
     await signaling.send(session, signal);
     return signal;
+  };
+  const unansweredCalls = new Set<string>();
+  const rememberUnanswered = (callId: string): void => {
+    unansweredCalls.add(callId);
+    while (unansweredCalls.size > 32) unansweredCalls.delete(unansweredCalls.values().next().value as string);
   };
   const clearExpiry = (callId: string): void => {
     const timer = expiryTimers.get(callId);
@@ -229,6 +238,9 @@ export const createAuthenticatedCallComposition = (input: AuthenticatedCallCompo
       try { for (const listener of mediaListeners) await listener(existing, signal); } catch { callSignalDiagnostic('media-handler-rejected'); throw new Error('Call media handler rejected.'); }
       return;
     }
+    // A phone stops ringing after at most 45 s and then sends `fail`. Late in the ring that means nobody answered: the
+    // call still ends as failed, but it is remembered so the caller can say "No answer". Nothing is sent.
+    if (signal.event === 'fail' && existing.state === 'inviting' && Date.now() - existing.createdAt >= UNANSWERED_RING_FAIL_AFTER_MS) rememberUnanswered(signal.callId);
     let updated: CallSession;
     try { updated = await service.event(signal.callId, signal.event); } catch { callSignalDiagnostic('call-state-transition-rejected'); throw new Error('Call state transition rejected.'); }
     notify(updated);
@@ -371,5 +383,5 @@ export const createAuthenticatedCallComposition = (input: AuthenticatedCallCompo
   };
   // Keep the transport listener alive for the lifetime of the composition.
   void unsubscribeSignals;
-  return Object.freeze({ assertVerifiedContact, service, signaling, signalTransport, repository, invite, reinvite, accept: (id: string) => respond(id, 'accept'), reject: (id: string) => respond(id, 'reject'), cancel: (id: string) => respond(id, 'cancel'), end, terminateLocally, onCallUpdate, onProtocolIssue, watchVerification, sendMediaSignal, onMediaSignal });
+  return Object.freeze({ assertVerifiedContact, service, signaling, signalTransport, repository, invite, reinvite, accept: (id: string) => respond(id, 'accept'), reject: (id: string) => respond(id, 'reject'), cancel: (id: string) => respond(id, 'cancel'), end, terminateLocally, endedUnanswered: (id: string) => unansweredCalls.has(id), onCallUpdate, onProtocolIssue, watchVerification, sendMediaSignal, onMediaSignal });
 };

@@ -88,3 +88,12 @@ it('caps the call list', () => {
   const messages = Array.from({ length: 250 }, (_, i) => ({ id: `c${i}`, sender: 'local-call-history', type: 'received' as const, text: 'Call', timestamp: new Date(i * 1000), callEvent: { mode: 'audio', outcome: 'completed', direction: 'outgoing', durationSeconds: 1 } as never }));
   expect(buildCallHistory([{ roomId: 'r', name: 'A', messages }])).toHaveLength(200);
 });
+
+it('records an outgoing call the contact stopped ringing unanswered like an expired one, not as failed', () => {
+  const history = new LocalCallHistory();
+  history.observe(session('inviting', 'unanswered'));
+  history.observe(session('inviting', 'expired'));
+  const unanswered = history.observe(session('failed', 'unanswered'), { unanswered: true });
+  expect(unanswered?.callEvent).toEqual(history.observe(session('expired', 'expired'))?.callEvent);
+  expect(unanswered?.callEvent?.outcome).not.toBe('failed');
+});

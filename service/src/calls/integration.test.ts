@@ -10,6 +10,9 @@ import { identityBinding, VerifiedCallIdentityVerifier, legacySignalDigest, sign
 import type { CallSession, CallSignal } from './contracts';
 import { CALL_SETUP_AFTER_ACCEPT_MS } from './callSecurityPolicy';
 
+let testNonce = 0;
+const generateTestNonce = (): string => `33333333-3333-4333-8333-${String(++testNonce).padStart(12, '0')}`;
+
 if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
 
 const conversationId = '11111111-1111-4111-8111-111111111111';
@@ -323,6 +326,30 @@ describe('authenticated bidirectional call flow', () => {
 
       expect(await caller.service.get(call.callId)).toMatchObject({ state: 'expired' });
       expect(observed).toContain('expired');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // beta.52: the phone stops ringing after at most 45 s and sends `fail`. For the caller that is a call nobody answered,
+  // so it reports "No answer", not a failed call. A `fail` early in the ring is still a failure. The state stays failed.
+  const remoteFail = async (call: CallSession): Promise<EncryptedEnvelope> => {
+    const unsigned: Omit<CallSignal, 'payloadDigest'> = {
+      callId: call.callId, protocolVersion: 2, conversationId, sender: participant('bob', 'bob-id'), receiverIdentityId: 'alice-id',
+      mediaMode: 'audio', nonce: generateTestNonce(), event: 'fail', kind: 'control', sequence: 2, timestamp: Date.now(),
+      expiresAt: Date.now() + 30_000, identityBinding: call.identityBinding,
+    };
+    return session().encrypt('signaling', new TextEncoder().encode(JSON.stringify({ ...unsigned, payloadDigest: await signalDigest(unsigned) })).buffer);
+  };
+  it.each([[45_000, true], [5_000, false]])('a fail from the callee %i ms into the ring: unanswered %s', async (after, unanswered) => {
+    jest.useFakeTimers();
+    try {
+      const caller = createAuthenticatedCallComposition({ session: session(), transport: connectedTransports().alice, conversationId, localIdentityId: 'alice-id', localParticipantId: 'alice', remoteParticipant: participant('bob', 'bob-id'), identity: identity('alice', 'bob'), deviceTrust });
+      const call = await caller.invite();
+      await jest.advanceTimersByTimeAsync(after);
+      await caller.signalTransport.receive(await remoteFail(call));
+      expect(await caller.service.get(call.callId)).toMatchObject({ state: 'failed' });
+      expect(caller.endedUnanswered?.(call.callId)).toBe(unanswered);
     } finally {
       jest.useRealTimers();
     }
