@@ -30,3 +30,46 @@ describe('call relay credentials', () => {
       .toEqual([{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }]);
   });
 });
+
+// K3-106: a static TURN provider (ExpressTURN free) from the environment. Cloudflare wins when both are set.
+describe('static call relay', () => {
+  const staticEnv = {
+    K3NCRYPT_TURN_STATIC_URLS: 'turn:free.expressturn.com:3478?transport=udp,turn:free.expressturn.com:3478?transport=tcp',
+    K3NCRYPT_TURN_STATIC_USERNAME: 'static-user-fixture', K3NCRYPT_TURN_STATIC_CREDENTIAL: 'static-credential-fixture',
+  } as NodeJS.ProcessEnv;
+
+  it('issues the static servers without any network request', async () => {
+    const fetchImpl = jest.fn();
+    expect(callRelayConfigured(staticEnv)).toBe(true);
+    await expect(mintCallRelayCredentials(staticEnv, fetchImpl)).resolves.toEqual([{
+      urls: ['turn:free.expressturn.com:3478?transport=udp', 'turn:free.expressturn.com:3478?transport=tcp'],
+      username: 'static-user-fixture', credential: 'static-credential-fixture' }]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('trims spaces around the URLs and drops anything that is not a turn:/turns: URL', async () => {
+    const value = { ...staticEnv, K3NCRYPT_TURN_STATIC_URLS: ' turn:free.expressturn.com:3478?transport=udp , stun:x.example:3478, javascript:alert(1) ' };
+    await expect(mintCallRelayCredentials(value, jest.fn())).resolves.toEqual([{ urls: ['turn:free.expressturn.com:3478?transport=udp'],
+      username: 'static-user-fixture', credential: 'static-credential-fixture' }]);
+  });
+
+  it.each([
+    ['no URLs', { K3NCRYPT_TURN_STATIC_URLS: '' }],
+    ['only invalid URLs', { K3NCRYPT_TURN_STATIC_URLS: 'stun:x.example:3478' }],
+    ['no username', { K3NCRYPT_TURN_STATIC_USERNAME: '' }],
+    ['no credential', { K3NCRYPT_TURN_STATIC_CREDENTIAL: undefined }],
+    ['an oversize credential', { K3NCRYPT_TURN_STATIC_CREDENTIAL: 'c'.repeat(513) }],
+  ])('stays off with %s', async (_name, change) => {
+    const value = { ...staticEnv, ...change } as NodeJS.ProcessEnv;
+    expect(callRelayConfigured(value)).toBe(false);
+    await expect(mintCallRelayCredentials(value, jest.fn())).resolves.toEqual([]);
+  });
+
+  it('uses Cloudflare when both providers are set, and does not fall back to static on a Cloudflare error', async () => {
+    const both = { ...env, ...staticEnv } as NodeJS.ProcessEnv;
+    const fetchImpl = jest.fn(async () => ({ ok: true, json: async () => ({ iceServers: [{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }] }) }));
+    await expect(mintCallRelayCredentials(both, fetchImpl)).resolves.toEqual([{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(mintCallRelayCredentials(both, jest.fn(async () => ({ ok: false, json: async () => ({}) })))).resolves.toEqual([]);
+  });
+});
