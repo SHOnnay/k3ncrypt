@@ -7,9 +7,21 @@ export interface StoredFile extends FileStatus { reserved: number; chunks: Recor
 export interface FileObjectWrite { transferId: string; index: number; value: WireObject; }
 export interface FileLedger { _id: string; revision: number; transfers: StoredFile[]; }
 export interface FileLedgerPersistence { read(account: string): Promise<FileLedger | undefined>; locate(id: string): Promise<FileLedger | undefined>; replace(before: FileLedger | undefined, after: FileLedger, object?: FileObjectWrite): Promise<boolean>; object(account: string, transferId: string, index: number): Promise<WireObject | undefined>; accounts(): AsyncIterable<string>; }
-export class FileError extends Error { constructor(readonly category: 'authorization' | 'limits' | 'quota' | 'conflict' | 'incomplete' | 'expired' | 'canceled' | 'storage') { super(`File transfer: ${category}.`); } }
+export class FileError extends Error { constructor(readonly category: 'authorization' | 'limits' | 'quota' | 'conflict' | 'incomplete' | 'expired' | 'canceled' | 'storage', readonly retryAt?: number) { super(`File transfer: ${category}.`); } }
 const deny = (): never => { throw new FileError('authorization'); };
 const view = (f: StoredFile): FileStatus => ({ version: 2, context: { ...f.context }, createdAt: f.createdAt, expiresAt: f.expiresAt, state: f.state, indices: Object.keys(f.chunks).map(Number).sort((a, b) => a - b), ...(f.manifest ? { manifest: { ...f.manifest } } : {}) });
+/**
+ * K3-212: when a stored-bytes quota refusal ends: the expiry of the sender's own file after which at least `needed`
+ * bytes are free (files expire 24 h after creation). Undefined when expiries alone never free enough.
+ */
+const storedSpaceFreesAt = (transfers: readonly StoredFile[], needed: number): number | undefined => {
+    let freed = 0;
+    for (const f of [...transfers].filter(t => t.reserved > 0).sort((a, b) => a.expiresAt - b.expiresAt)) {
+        freed += f.reserved;
+        if (freed >= needed) return f.expiresAt;
+    }
+    return undefined;
+};
 /** Each account is ONE bounded Mongo document: quota reservation, state and bytes commit together, even without replica-set transactions. */
 export class FileLedgerService {
     constructor(private readonly persistence: FileLedgerPersistence, private readonly identity: (conversation: string, participant: string) => Promise<string | undefined>, private readonly now: () => number = Date.now) {}
@@ -55,7 +67,8 @@ export class FileLedgerService {
         const result = await this.atomic(auth.accountIdentityReference!, ledger => {
             const stored = ledger.transfers.reduce((s, f) => s + f.reserved, 0);
             const active = ledger.transfers.filter(f => f.state === 'incomplete');
-            if (ledger.transfers.length >= L.MAX_RECORDS || active.length >= L.MAX_ACTIVE_TRANSFERS || stored + reserved > L.MAX_STORED_BYTES_PER_USER || active.reduce((s, f) => s + f.reserved, 0) + reserved > L.MAX_INCOMPLETE_BYTES_PER_USER) throw new FileError('quota');
+            if (ledger.transfers.length >= L.MAX_RECORDS || active.length >= L.MAX_ACTIVE_TRANSFERS || active.reduce((s, f) => s + f.reserved, 0) + reserved > L.MAX_INCOMPLETE_BYTES_PER_USER) throw new FileError('quota');
+            if (stored + reserved > L.MAX_STORED_BYTES_PER_USER) throw new FileError('quota', storedSpaceFreesAt(ledger.transfers, stored + reserved - L.MAX_STORED_BYTES_PER_USER));
             const createdAt = this.now(); const f: StoredFile = { version: 2, context, createdAt, expiresAt: createdAt + L.TRANSFER_EXPIRY, state: 'incomplete', indices: [], reserved, chunks: {} };
             ledger.transfers.push(f); return view(f);
         }, undefined, () => this.revalidate(auth));

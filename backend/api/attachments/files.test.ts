@@ -21,3 +21,17 @@ test('all V2 endpoints require explicit version and proof authentication; unsupp
     expect((await request(app).delete(`/files/${id}`).set('X-K3ncrypt-File-Version', '2')).status).toBe(403);
     expect(operations).toContain('attachment:create'); expect(operations).toContain('attachment:write'); expect(operations).toContain('attachment:read'); expect(operations).toContain('attachment:delete');
 });
+test('K3-212: a full quota answers 429 with the time space frees, when the ledger knows it', async () => {
+    const { FileError } = await import('../../attachments/fileLedger');
+    const failing = (error: Error) => {
+        const quotaApp = express(); quotaApp.use(express.json({ limit: '64kb' }));
+        quotaApp.use('/files', createFileRouter(async () => ({ ...auth, requestId: randomUUID() }), () => ({ create: async () => { throw error; } }) as unknown as FileLedgerService));
+        return request(quotaApp).post('/files/create').set('X-K3ncrypt-File-Version', '2').send({});
+    };
+    const withTime = await failing(new FileError('quota', 1_800_000_000_000));
+    expect(withTime.status).toBe(429); expect(withTime.body).toEqual({ failure: 'quota', retryAt: 1_800_000_000_000 });
+    const withoutTime = await failing(new FileError('quota'));
+    expect(withoutTime.status).toBe(429); expect(withoutTime.body).toEqual({ failure: 'quota' });
+    // Only quota failures carry a time.
+    expect((await failing(new FileError('limits', 1_800_000_000_000))).body).toEqual({ failure: 'limits' });
+});

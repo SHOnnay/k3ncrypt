@@ -185,3 +185,21 @@ test.each([2, 3])('write expiry at trust fence %i cannot report an available upl
     const request = { ...auth(), deviceTrust: { assertTrusted: async () => { if (++checks === fence) now += L.TRANSFER_EXPIRY; } } };
     await expect(service.put(request, f.context.transferId, 0, object(17, 2))).rejects.toThrow('expired');
 });
+// K3-212: a full stored-bytes quota says when enough of the sender's own files expire, so the app can say "frees at <time>".
+test('a stored-bytes quota refusal carries retryAt, the expiry that frees enough space; other refusals carry none', async () => {
+    const MiB = 1024 * 1024;
+    const stored = (size: number, createdAt: number) => ({ version: 2 as const, context: { ...binding, transferId: randomUUID(), fileSize: size, chunkSize: L.MAX_CHUNK_SIZE, chunkCount: Math.ceil(size / L.MAX_CHUNK_SIZE) },
+        createdAt, expiresAt: createdAt + L.TRANSFER_EXPIRY, state: 'available' as const, indices: [], reserved: reservationBytes(size, Math.ceil(size / L.MAX_CHUNK_SIZE)), chunks: {} });
+    // Reservations are about 4/3 of the file size: three 2 MiB files hold ~8.1 of the 12 MiB.
+    const oldest = stored(2 * MiB, now - 3 * 3_600_000), middle = stored(2 * MiB, now - 2 * 3_600_000), newest = stored(2 * MiB, now - 3_600_000);
+    persistence.records.set('account-alice', { _id: 'account-alice', revision: 1, transfers: [newest, oldest, middle] });
+    // 4 MiB fits after the oldest file expires; 6 MiB needs the oldest and the middle one.
+    await expect(create(4 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: oldest.expiresAt });
+    await expect(create(6 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: middle.expiresAt });
+    // Two uploads already in progress: not a time-based limit, so no retryAt.
+    persistence.records.set('account-alice', { _id: 'account-alice', revision: 2, transfers: [] });
+    await create(); await create();
+    const refusal = await create().catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ category: 'quota' });
+    expect((refusal as { retryAt?: number }).retryAt).toBeUndefined();
+});

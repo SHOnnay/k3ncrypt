@@ -17,7 +17,9 @@ export const createFileRouter = (authenticate: (req: Request, operation: DeviceO
             res.json(await run(auth, req));
         } catch (e) {
             const category = e instanceof FileError ? e.category : e instanceof AttachmentTrustError ? 'authorization' : 'storage';
-            res.status(category === 'authorization' ? 403 : category === 'quota' ? 429 : category === 'expired' ? 410 : category === 'storage' ? 503 : 409).json({ failure: category });
+            // K3-212: a full quota tells the client when the oldest stored files expire, so it can say when space frees.
+            const retryAt = category === 'quota' && e instanceof FileError && Number.isSafeInteger(e.retryAt) ? e.retryAt : undefined;
+            res.status(category === 'authorization' ? 403 : category === 'quota' ? 429 : category === 'expired' ? 410 : category === 'storage' ? 503 : 409).json({ failure: category, ...(retryAt === undefined ? {} : { retryAt }) });
         }
     };
     router.post('/create', route('attachment:create', (a, r) => service().create(a, r.body as { version: 2; binding: FileBinding; fileSize: number })));
