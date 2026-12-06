@@ -19,7 +19,10 @@ import { forwardSessionRepair, routeRoomSignal, notifyRoomPeerFeatures, register
 import { roomEnvelopeDedupeKey, storeRoomEnvelope } from './roomEnvelopeStore';
 import { observeMailboxHead } from './mailboxHeadDiagnostics';
 import { CALL_RELAY_TTL_SECONDS, mintCallRelayCredentials } from './callRelayCredentials';
-import { sessionRepairLimiter } from './sessionRepair';
+import { parseAuthenticatedRepairRequest, sessionRepairForwardingEnabled, sessionRepairLimiter } from './sessionRepair';
+import { SUPPORTED_PROTOCOL_FEATURES } from './protocolFeatures';
+
+const LEGACY_REPAIR_KEYS = ['version', 'deviceAuthorizationProof', 'proofNonce', 'proofOperation'] as const;
 
 const clients = getClientInstance();
 const socketIsDisconnected = (socket: CustomSocket): boolean => socket.connected === false;
@@ -33,7 +36,6 @@ const OFFLINE_REPLAY_ACK_MS = 10 * 1000;
 const LIVE_DELIVERY_ACK_MS = 5 * 1000;
 /** Burst of 40 messages, refilling at 10/s — plenty for normal signaling/chat traffic. */
 const rateLimiter = new RateLimiter({ capacity: 40, refillPerSecond: 10 });
-const SUPPORTED_PROTOCOL_FEATURES = new Set(['join-introduction-v1', 'room-message-v1', 'room-call-signal-v2']);
 
 type RecipientOutcome = { accepted?: unknown; outcome?: unknown; reasonClass?: unknown };
 const permanentReason = (value: unknown): value is OfflineRejectionReason =>
@@ -603,13 +605,15 @@ const connectionListener = (socket: CustomSocket, io) => {
   onSafe(socket, 'session-repair-request', async (payload: Record<string, unknown>, ack: Ack) => {
     if (!controlEventLimiter.consume(socket.id)) { ack({ error: 'Rate limit exceeded.' }); return; }
     if (!socket.userID || !socket.channelID || !payload || typeof payload !== 'object' || Array.isArray(payload) ||
-        !exactKeys(payload, ['version', 'deviceAuthorizationProof', 'proofNonce', 'proofOperation']) || payload.version !== 1 ||
+        !(exactKeys(payload, [...LEGACY_REPAIR_KEYS]) || exactKeys(payload, [...LEGACY_REPAIR_KEYS, 'authenticatedRequest'])) ||
+        parseAuthenticatedRepairRequest(payload.authenticatedRequest) === null || payload.version !== 1 ||
         payload.proofOperation !== 'relay:signal' || !validCarrier(payload) ||
         (payload as unknown as ProofCarrier).deviceAuthorizationProof.resource?.conversationId !== socket.channelID) { ack({ error: 'Session repair rejected.' }); return; }
     if (!currentLegacyOwner(socket) || !await verifyCarrier(socket, payload as unknown as ProofCarrier, 'relay:signal') || !currentLegacyOwner(socket)) { ack({ error: 'Device authorization rejected.' }); return; }
+    if (!sessionRepairForwardingEnabled()) { ack({ status: 'ok', forwarded: false }); return; }
     if (!sessionRepairLimiter.allow(socket.channelID, socket.userID)) { ack({ error: 'Rate limit exceeded.' }); return; }
     const recipient = clients.getReceiverIDBySenderID(socket.userID, socket.channelID) ?? muxPeerForLegacy(socket.channelID, socket.userID)?.muxSubscriptions?.get(socket.channelID)?.routingAddress;
-    ack({ status: 'ok', forwarded: await forwardSessionRepair(socket.channelID, socket.userID, recipient, io) });
+    ack({ status: 'ok', forwarded: await forwardSessionRepair(socket.channelID, socket.userID, recipient, io, parseAuthenticatedRepairRequest((payload as Record<string, unknown>).authenticatedRequest) ?? undefined) });
   });
 
   onSafe(socket, 'recipient-rejected', async (payload: { id?: unknown; roomId?: unknown; claimId?: unknown; reasonClass?: unknown }, ack: Ack) => {

@@ -16,7 +16,10 @@ import { RateLimiter } from './rateLimiter';
 import { storeRoomEnvelope } from './roomEnvelopeStore';
 import { observeMailboxHead } from './mailboxHeadDiagnostics';
 import { CALL_RELAY_TTL_SECONDS, mintCallRelayCredentials } from './callRelayCredentials';
-import { sessionRepairLimiter } from './sessionRepair';
+import { parseAuthenticatedRepairRequest, sessionRepairForwardingEnabled, sessionRepairLimiter, type AuthenticatedRepairRequest } from './sessionRepair';
+import { SUPPORTED_PROTOCOL_FEATURES } from './protocolFeatures';
+
+const MUX_REPAIR_KEYS = ['deviceAuthorizationProof', 'proofNonce', 'proofOperation', 'roomId', 'version'] as const;
 
 import { muxRelayEnabled } from '../security/muxFeatureGate';
 export { muxRelayEnabled } from '../security/muxFeatureGate';
@@ -41,7 +44,7 @@ const MUX_OFFLINE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MUX_MAX_OFFLINE_PER_MAILBOX = 64;
 const MUX_MAX_ENVELOPE_BYTES = 32 * 1024;
 const MUX_MAX_PENDING_OPERATIONS = 64;
-const FEATURES = new Set(['join-introduction-v1', 'room-message-v1', 'room-call-signal-v2']);
+const FEATURES = SUPPORTED_PROTOCOL_FEATURES;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type MuxRoomSubscription = {
@@ -241,18 +244,21 @@ export const notifyRoomSender = async (roomId: string, address: string, id: stri
  * K3-307: tells the other participant of a room that the sender asks for a fresh session. Content-free; nothing is
  * stored; false when the recipient is not connected (the sender asks again after its next undecryptable message).
  */
-export const forwardSessionRepair = async (roomId: string, sender: string, recipient: string | undefined, io: MuxServer): Promise<boolean> => {
-  if (!recipient) return false;
+export const forwardSessionRepair = async (roomId: string, sender: string, recipient: string | undefined, io: MuxServer,
+  authenticatedRequest?: AuthenticatedRepairRequest): Promise<boolean> => {
+  if (!recipient || !sessionRepairForwardingEnabled()) return false;
+  // K3-308 (ADR 0010): the signed request is forwarded unchanged, at both emit sites; absent stays absent.
+  const signed = authenticatedRequest ? { authenticatedRequest } : {};
   const targetMux = muxRoomOwner(roomId, recipient);
   if (targetMux) {
     const subscription = await currentSubscription(targetMux, roomId);
     if (!subscription || subscription.peerRoutingAddress !== sender || !locallyOwnsSubscription(targetMux, subscription)) return false;
-    targetMux.emit('mux-session-repair-requested', { version: MUX_PROTOCOL_VERSION, roomId, connectionGeneration: subscription.connectionGeneration, subscriptionNonce: subscription.nonce });
+    targetMux.emit('mux-session-repair-requested', { version: MUX_PROTOCOL_VERSION, roomId, connectionGeneration: subscription.connectionGeneration, subscriptionNonce: subscription.nonce, ...signed });
     return true;
   }
   const legacy = legacyRoomOwner(roomId, recipient, io);
   if (!legacy || !await activeBoundDevice(legacy) || legacyRoomOwner(roomId, recipient, io) !== legacy) return false;
-  legacy.emit('session-repair-requested', { roomId });
+  legacy.emit('session-repair-requested', { roomId, ...signed });
   return true;
 };
 
@@ -802,13 +808,16 @@ export const registerMultiplexedRelay = (socket: CustomSocket, io: MuxServer): v
     const subscription = typeof roomId === 'string' ? await currentSubscription(socket, roomId) : undefined;
     const reject = (): void => ack({ error: 'Multiplexed session repair rejected.' });
     if (!muxRelayEnabled() || !body || typeof body !== 'object' || Array.isArray(body) ||
-        !exactKeys(body, ['deviceAuthorizationProof', 'proofNonce', 'proofOperation', 'roomId', 'version']) || body.version !== MUX_PROTOCOL_VERSION ||
+        !(exactKeys(body, [...MUX_REPAIR_KEYS]) || exactKeys(body, [...MUX_REPAIR_KEYS, 'authenticatedRequest'])) ||
+        parseAuthenticatedRepairRequest(body.authenticatedRequest) === null || body.version !== MUX_PROTOCOL_VERSION ||
         body.proofOperation !== 'relay:signal' || !subscription || !socket.muxConnectionGeneration) { reject(); return; }
     const resource: DeviceResourceContext = { conversationId: subscription.roomId, routingAddress: subscription.routingAddress,
       peerRoutingAddress: subscription.peerRoutingAddress, connectionGeneration: subscription.connectionGeneration };
     if (!await verifyMuxCarrier(socket, body as unknown as ProofCarrier, 'relay:signal', resource, false) || !await currentSubscription(socket, subscription.roomId)) { reject(); return; }
+    if (!sessionRepairForwardingEnabled()) { ack({ version: MUX_PROTOCOL_VERSION, status: 'ok', roomId: subscription.roomId, forwarded: false }); return; }
     if (!sessionRepairLimiter.allow(subscription.roomId, subscription.routingAddress)) { ack({ error: 'Rate limit exceeded.' }); return; }
-    const forwarded = await forwardSessionRepair(subscription.roomId, subscription.routingAddress, subscription.peerRoutingAddress, io);
+    const forwarded = await forwardSessionRepair(subscription.roomId, subscription.routingAddress, subscription.peerRoutingAddress, io,
+      parseAuthenticatedRepairRequest(body.authenticatedRequest) ?? undefined);
     ack({ version: MUX_PROTOCOL_VERSION, status: 'ok', roomId: subscription.roomId, forwarded });
   }, ack, 'Multiplexed session repair rejected.'));
 

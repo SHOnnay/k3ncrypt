@@ -727,3 +727,127 @@ describe('K3-106 call relay credentials are issued only to a proven room owner',
     expect(revoked).toHaveProperty('error'); expect(revoked).not.toHaveProperty('iceServers');
   });
 });
+
+// K3-308 relay reader (ADR 0010): the feature hint, the optional signed request and the global off switch.
+describe('K3-308 relay reader', () => {
+  const FEATURE = 'session-repair-auth-v1';
+  const signed = { canonicalUnsignedJson: '{"purpose":"k3ncrypt:session-repair-request:v1","version":1}', signature: 'c2lnbmF0dXJl' };
+  const legacyJoinWith = (p: Awaited<ReturnType<typeof peer>>, r: Awaited<ReturnType<typeof room>>, side: number, protocolFeatures: string[]) => {
+    const carrier = p.proof('relay:message');
+    return ack(p.socket, 'chat-join', { userID: r.routes[side], channelID: r.roomId, controlCapability: r.controlCapability,
+      routingProof: r.proofs[side], deviceAuthorizationProof: carrier.deviceAuthorizationProof, proofNonce: carrier.proofNonce, protocolFeatures });
+  };
+  const subscribeWith = (p: Awaited<ReturnType<typeof peer>>, r: Awaited<ReturnType<typeof room>>, side: number, protocolFeatures: string[]) => ack(p.socket, 'mux-subscribe', {
+    version: 1, roomId: r.roomId, routingAddress: r.routes[side], peerRoutingAddress: r.routes[1 - side],
+    controlCapability: r.controlCapability, routingProof: r.proofs[side], connectionGeneration: p.socket.id, protocolFeatures,
+    ...p.proof('relay:subscribe', { conversationId: r.roomId, routingAddress: r.routes[side], peerRoutingAddress: r.routes[1 - side], connectionGeneration: p.socket.id }),
+  });
+  const legacyRequest = (p: Awaited<ReturnType<typeof peer>>, r: Awaited<ReturnType<typeof room>>, extra: object = {}) =>
+    ack(p.socket, 'session-repair-request', { version: 1, ...p.proof('relay:signal', { conversationId: r.roomId }), ...extra });
+  const muxRequest = (p: Awaited<ReturnType<typeof peer>>, r: Awaited<ReturnType<typeof room>>, side: number, extra: object = {}) =>
+    ack(p.socket, 'mux-session-repair-request', { version: 1, roomId: r.roomId,
+      ...p.proof('relay:signal', { conversationId: r.roomId, routingAddress: r.routes[side], peerRoutingAddress: r.routes[1 - side], connectionGeneration: p.socket.id }), ...extra });
+  const savedSwitch = process.env.SESSION_REPAIR_FORWARDING;
+  beforeEach(() => { process.env.NODE_ENV = 'development'; process.env.K3NCRYPT_MUX_MESSAGE_DELIVERY = 'true'; delete process.env.SESSION_REPAIR_FORWARDING; });
+  afterAll(() => { if (savedSwitch === undefined) delete process.env.SESSION_REPAIR_FORWARDING; else process.env.SESSION_REPAIR_FORWARDING = savedSwitch; });
+
+  it('accepts the feature hint on a legacy join and a Mux subscribe, and still rejects an unknown feature on both', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoinWith(alice, r, 0, ['room-message-v1', 'room-call-signal-v2', FEATURE])).toMatchObject({ status: 'accepted' });
+    expect(await authenticate(bob)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribeWith(bob, r, 1, ['room-message-v1', 'room-call-signal-v2', FEATURE])).toMatchObject({ status: 'subscribed' });
+    const other = await room(); const carol = await peer(); const dave = await peer();
+    expect(await legacyJoinWith(carol, other, 0, ['room-message-v1', 'unknown-feature-v9'])).toHaveProperty('error');
+    expect(await authenticate(dave)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribeWith(dave, other, 1, ['room-message-v1', 'unknown-feature-v9'])).toHaveProperty('error');
+  });
+
+  it('forwards a legacy request unchanged with and without the signed request', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    let received = new Promise<RecordResponse>(resolve => bob.socket.once('session-repair-requested', resolve));
+    expect(await legacyRequest(alice, r)).toMatchObject({ status: 'ok', forwarded: true });
+    expect(await received).toEqual({ roomId: r.roomId });
+    received = new Promise<RecordResponse>(resolve => bob.socket.once('session-repair-requested', resolve));
+    expect(await legacyRequest(alice, r, { authenticatedRequest: signed })).toMatchObject({ status: 'ok', forwarded: true });
+    expect(await received).toEqual({ roomId: r.roomId, authenticatedRequest: signed });
+  });
+
+  it('forwards a Mux request unchanged with and without the signed request', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await authenticate(alice)).toMatchObject({ status: 'authenticated' });
+    expect(await authenticate(bob)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribe(alice, r, 0)).toMatchObject({ status: 'subscribed' });
+    expect(await subscribe(bob, r, 1)).toMatchObject({ status: 'subscribed' });
+    const base = { version: 1, roomId: r.roomId, connectionGeneration: bob.socket.id, subscriptionNonce: bob.server.muxSubscriptions?.get(r.roomId)?.nonce };
+    let received = new Promise<RecordResponse>(resolve => bob.socket.once('mux-session-repair-requested', resolve));
+    expect(await muxRequest(alice, r, 0)).toMatchObject({ status: 'ok', forwarded: true });
+    expect(await received).toEqual(base);
+    received = new Promise<RecordResponse>(resolve => bob.socket.once('mux-session-repair-requested', resolve));
+    expect(await muxRequest(alice, r, 0, { authenticatedRequest: signed })).toMatchObject({ status: 'ok', forwarded: true });
+    expect(await received).toEqual({ ...base, authenticatedRequest: signed });
+  });
+
+  it('forwards across transports: legacy sender to a Mux recipient carries the signed request', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await authenticate(bob)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribe(bob, r, 1)).toMatchObject({ status: 'subscribed' });
+    const received = new Promise<RecordResponse>(resolve => bob.socket.once('mux-session-repair-requested', resolve));
+    expect(await legacyRequest(alice, r, { authenticatedRequest: signed })).toMatchObject({ status: 'ok', forwarded: true });
+    expect(await received).toMatchObject({ roomId: r.roomId, authenticatedRequest: signed });
+  });
+
+  const malformed: Array<[string, unknown]> = [
+    ['an extra key', { ...signed, extra: 'x' }],
+    ['a missing signature', { canonicalUnsignedJson: signed.canonicalUnsignedJson }],
+    ['a non-string signature', { ...signed, signature: 7 }],
+    ['a non-object', 'text'],
+    ['an array', [signed.canonicalUnsignedJson, signed.signature]],
+    ['null', null],
+    ['more than 2 KB', { canonicalUnsignedJson: 'a'.repeat(2_000), signature: 'b'.repeat(49) }],
+  ];
+  it.each(malformed)('rejects a signed request with %s on legacy and Mux, and forwards nothing', async (_name, authenticatedRequest) => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    const forwarded = jest.fn(); bob.socket.on('session-repair-requested', forwarded);
+    expect(await legacyRequest(alice, r, { authenticatedRequest })).toHaveProperty('error');
+    const m = await room(); const carol = await peer(); const dave = await peer();
+    expect(await authenticate(carol)).toMatchObject({ status: 'authenticated' });
+    expect(await authenticate(dave)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribe(carol, m, 0)).toMatchObject({ status: 'subscribed' });
+    expect(await subscribe(dave, m, 1)).toMatchObject({ status: 'subscribed' });
+    dave.socket.on('mux-session-repair-requested', forwarded);
+    expect(await muxRequest(carol, m, 0, { authenticatedRequest })).toHaveProperty('error');
+    await new Promise<void>(resolve => setTimeout(resolve, 50));
+    expect(forwarded).not.toHaveBeenCalled();
+  });
+
+  it('accepts exactly 2 KB', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    expect(await legacyRequest(alice, r, { authenticatedRequest: { canonicalUnsignedJson: 'a'.repeat(2_000), signature: 'b'.repeat(48) } })).toMatchObject({ status: 'ok', forwarded: true });
+  });
+
+  it('with SESSION_REPAIR_FORWARDING=off answers forwarded: false on legacy and Mux and forwards nothing', async () => {
+    process.env.SESSION_REPAIR_FORWARDING = 'off';
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    const forwarded = jest.fn(); bob.socket.on('session-repair-requested', forwarded);
+    expect(await legacyRequest(alice, r, { authenticatedRequest: signed })).toEqual({ status: 'ok', forwarded: false });
+    expect(await legacyRequest(alice, r)).toEqual({ status: 'ok', forwarded: false });
+    const m = await room(); const carol = await peer(); const dave = await peer();
+    expect(await authenticate(carol)).toMatchObject({ status: 'authenticated' });
+    expect(await authenticate(dave)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribe(carol, m, 0)).toMatchObject({ status: 'subscribed' });
+    expect(await subscribe(dave, m, 1)).toMatchObject({ status: 'subscribed' });
+    dave.socket.on('mux-session-repair-requested', forwarded);
+    expect(await muxRequest(carol, m, 0, { authenticatedRequest: signed })).toMatchObject({ status: 'ok', forwarded: false });
+    await new Promise<void>(resolve => setTimeout(resolve, 50));
+    expect(forwarded).not.toHaveBeenCalled();
+  });
+});
