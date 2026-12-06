@@ -421,7 +421,9 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           void composition.reject(session.callId).catch(() => undefined);
           return;
         }
-        const event = localCallHistory.current.observe(session, { unanswered: session.state === 'failed' && composition.endedUnanswered?.(session.callId) === true });
+        // The contact's phone stopped ringing unanswered (it reports that as a failure): show and record it as no answer.
+        const noAnswer = session.state === 'failed' && callMediaFailureRef.current !== 'microphone-unavailable' && composition.endedUnanswered?.(session.callId) === true;
+        const event = localCallHistory.current.observe(session, { unanswered: noAnswer });
         const { alert: callAlert, closeRinging } = callAlertStep({ callId: session.callId, state: session.state, outcome: event?.callEvent?.outcome, direction: event?.callEvent?.direction }, ringingCallAlerts.current);
         // When this call stops ringing (answered, declined, ended, missed), its ringing alert goes, even with the tab in front.
         if (closeRinging) closeNotifications(notificationTag('incoming-call', session.conversationId));
@@ -456,8 +458,6 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setCallMediaMode(session.mediaMode);
         if (session.state === 'inviting') setCallWasOutgoing(true); else if (session.state === 'ringing') setCallWasOutgoing(false);
         const failedMedia = session.state === 'failed' ? callMediaFailureRef.current : undefined;
-        // The contact's phone stopped ringing unanswered (it reports that as a failure): show it as no answer.
-        const noAnswer = session.state === 'failed' && !failedMedia && composition.endedUnanswered?.(session.callId) === true;
         setCallLifecycleState(noAnswer ? 'timeout' : failedMedia === 'microphone-unavailable' ? 'media-failed' : session.state === 'inviting' || session.state === 'ringing' ? 'ringing' : session.state === 'accepted' || session.state === 'connecting' || session.state === 'reconnecting' ? 'connecting' : session.state === 'connected' ? 'connected' : session.state === 'rejected' ? 'rejected' : session.state === 'cancelled' ? 'cancelled' : session.state === 'expired' ? 'timeout' : session.state === 'ended' ? 'ended' : 'ice-failed');
         setIsIncomingCall(session.state === 'ringing');
         setCallActive(!terminal);
