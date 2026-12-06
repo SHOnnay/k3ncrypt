@@ -1,6 +1,6 @@
 {
-  "latest": { "versionCode": 51, "versionName": "0.1.0-beta.51" },
+  "latest": { "versionCode": 52, "versionName": "0.1.0-beta.52" },
   "minimum": { "versionCode": 37 },
-  "downloadUrl": "https://github.com/SHOnnay/k3ncrypt/releases/tag/v0.1.0-beta.51",
-  "sha256": "0b27021f774a45c46d89a0b4696baefed3080a5e4e2e5e84d161bc9cf738a568"
+  "downloadUrl": "https://github.com/SHOnnay/k3ncrypt/releases/tag/v0.1.0-beta.52",
+  "sha256": "92ba4869174953e12dbb73bffc9d7f7a01ac2bedaced56a959781aec0b1b19bb"
 }
