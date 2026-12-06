@@ -1,0 +1,106 @@
+{
+  "fixtureVersion": 1,
+  "description": "K3-308 signed session repair request (ADR 0010). Synthetic key; the private key was discarded after generation.",
+  "syntheticEd25519PublicKey": "xZFLCmz67buqZwj27bJS5aSUQTnx9L6gt_-5itUenHQ",
+  "context": {
+    "roomId": "11111111-1111-4111-8111-111111111111",
+    "localRoutingId": "33333333-3333-4333-8333-333333333333",
+    "contactRoutingId": "22222222-2222-4222-8222-222222222222",
+    "contactIdentityReference": "aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU",
+    "contactCheckedAndUnchanged": true
+  },
+  "now": 1765000001000,
+  "accepted": {
+    "request": {
+      "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000}",
+      "signature": "02PPLbYp36qTa0-vUgd0MoiX9ZXMAAgoZWVvqvxg-MUVuYujp5a2hV4C38xd4cQbus2WWVyyJSv6Y31E_rfuCQ"
+    },
+    "expected": {
+      "accepted": true,
+      "nonce": "AAECAwQFBgcICQoLDA0ODw",
+      "expiresAt": 1765000300000
+    }
+  },
+  "rejected": [
+    {
+      "name": "modified field",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000001,\"expiresAt\":1765000300000}",
+        "signature": "02PPLbYp36qTa0-vUgd0MoiX9ZXMAAgoZWVvqvxg-MUVuYujp5a2hV4C38xd4cQbus2WWVyyJSv6Y31E_rfuCQ"
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "signed by another key",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000}",
+        "signature": "1UhHayl3nOoD_U3yLErvCN0ab2mnBSboooKvRrE0Hg32RiBFCA4R2ni-uTg-o4rJlXKl7Sj55pWZp1DzxEgWCQ"
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "reordered fields",
+      "request": {
+        "canonicalUnsignedJson": "{\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"version\":1,\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000}",
+        "signature": "uv0opyR7B5QVB0Xamm1KE51UvjFVo2bNGoopM9qIQ0XP8ONtcW9pa1M8oJQ6wToAL72OFcsF34-gMq-MPZr4Dw"
+      },
+      "reason": "unauthenticated"
+    },
+    {
+      "name": "extra field",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000,\"extra\":\"x\"}",
+        "signature": "Bu8zGkHBANY9Q6kjmnhU_4pkkRH-dPALrud_mNg9GW5q0U4v8ZwtzyHX-bmSDu6FDfqIVRdp0JSeuDMAjV7eCg"
+      },
+      "reason": "unauthenticated"
+    },
+    {
+      "name": "another purpose",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:device-proof:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000}",
+        "signature": "Zwt2uByrDTx5M4MXCbD_e6ECNiTMRSN8gRKShDmy_kk-2bTc4rnEwwjdjPopDk8owHbEU7HOMRbHBBGhZ_FPBg"
+      },
+      "reason": "unauthenticated"
+    },
+    {
+      "name": "another room",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"44444444-4444-4444-8444-444444444444\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000}",
+        "signature": "tmLx2ah98UHZul93l_apfuOenEl45yKqwsUizcJdxmYFrwXGcIZ_WxaRLPJPq5cYNEhMz0JXPPI2zuBtT_zJCg"
+      },
+      "reason": "wrong_room"
+    },
+    {
+      "name": "another target device",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"44444444-4444-4444-8444-444444444444\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000}",
+        "signature": "1-mpI1mfOmL5gi4n0-miQA54tbNn9RmliUEqZq8VFMt4O0dqxJtucX8tVO-qHLrYD7FVGM3unGUECwMEynwPCA"
+      },
+      "reason": "wrong_room"
+    },
+    {
+      "name": "another identity reference",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"b3RoZXItaWRlbnRpdHktcmVmZXJlbmNl\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300000}",
+        "signature": "TyqtYJDwnfTD7G_zQQY77aLGSqDTFdHAv0Y7SYjR4YSuBA0USSnMoCL0OLZ1jn3J8lxQaedoXL_rvVtuF8ETBw"
+      },
+      "reason": "key_changed"
+    },
+    {
+      "name": "expired",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1764998800000,\"expiresAt\":1764999100000}",
+        "signature": "Zg-cy3ZtPI4A1k3lv6oaHKwKfL9lLaJxmhBLEfiawNKchuKSmmJlS9dWCKOFt5tg0THuITQJSmYtBq9r3vqqCA"
+      },
+      "reason": "expired"
+    },
+    {
+      "name": "lifetime over 5 minutes",
+      "request": {
+        "canonicalUnsignedJson": "{\"version\":1,\"purpose\":\"k3ncrypt:session-repair-request:v1\",\"roomId\":\"11111111-1111-4111-8111-111111111111\",\"requesterRoutingId\":\"22222222-2222-4222-8222-222222222222\",\"targetRoutingId\":\"33333333-3333-4333-8333-333333333333\",\"requesterIdentityReference\":\"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"createdAt\":1765000000000,\"expiresAt\":1765000300001}",
+        "signature": "vsfddmAIEvVGowsSTpy6YdVFxR_Ocv0nUQICfds7koFY6yZVv4bE0v8AOSQQ1giUsfFvetF4GWSrSB-3tcnOAw"
+      },
+      "reason": "expired"
+    }
+  ]
+}

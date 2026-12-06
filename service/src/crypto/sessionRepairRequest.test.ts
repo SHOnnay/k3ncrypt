@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { webcrypto } from 'crypto';
 import { canonicalRepairRequest, verifyRepairRequest, type RepairRequestContext, type RepairRequestFields } from './sessionRepairRequest';
 
@@ -114,5 +116,16 @@ describe('K3-308 signed session repair request (ADR 0010)', () => {
   it('refuses to build a request with characters outside the allowed sets', () => {
     expect(() => canonicalRepairRequest({ ...fields, roomId: 'room"x' })).toThrow();
     expect(() => canonicalRepairRequest({ ...fields, nonce: 'a/b' })).toThrow();
+  });
+});
+
+describe('shared fixture protocol-fixtures/v1/session-repair-request.json (Android reads the same file)', () => {
+  const fixture = JSON.parse(readFileSync(resolve(__dirname, '../../../protocol-fixtures/v1/session-repair-request.json'), 'utf8'));
+  const fixtureContext = (): RepairRequestContext => ({ ...fixture.context, contactEd25519: fixture.syntheticEd25519PublicKey });
+  it('accepts the accepted case', async () => {
+    expect(await verifyRepairRequest(fixture.accepted.request, fixtureContext(), fixture.now)).toEqual(fixture.accepted.expected);
+  });
+  it.each(fixture.rejected.map((c: { name: string }) => [c.name, c]))('ignores %s with the fixture reason', async (_name, c) => {
+    expect(await verifyRepairRequest(c.request, fixtureContext(), fixture.now)).toEqual({ accepted: false, reason: c.reason });
   });
 });
