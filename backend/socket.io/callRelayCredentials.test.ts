@@ -1,4 +1,4 @@
-import { callRelayConfigured, mintCallRelayCredentials, relayServersFrom } from './callRelayCredentials';
+import { callRelayConfigured, callRelayProvider, mintCallRelayCredentials, relayServersFrom } from './callRelayCredentials';
 
 const env = { K3NCRYPT_TURN_KEY_ID: 'turnkey_0123456789', K3NCRYPT_TURN_API_TOKEN: 't'.repeat(40) } as NodeJS.ProcessEnv;
 
@@ -59,6 +59,8 @@ describe('static call relay', () => {
     ['no username', { K3NCRYPT_TURN_STATIC_USERNAME: '' }],
     ['no credential', { K3NCRYPT_TURN_STATIC_CREDENTIAL: undefined }],
     ['an oversize credential', { K3NCRYPT_TURN_STATIC_CREDENTIAL: 'c'.repeat(513) }],
+    ['an oversize username', { K3NCRYPT_TURN_STATIC_USERNAME: 'u'.repeat(513) }],
+    ['URLs that are only commas and spaces', { K3NCRYPT_TURN_STATIC_URLS: ' , ,  ' }],
   ])('stays off with %s', async (_name, change) => {
     const value = { ...staticEnv, ...change } as NodeJS.ProcessEnv;
     expect(callRelayConfigured(value)).toBe(false);
@@ -71,5 +73,33 @@ describe('static call relay', () => {
     await expect(mintCallRelayCredentials(both, fetchImpl)).resolves.toEqual([{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     await expect(mintCallRelayCredentials(both, jest.fn(async () => ({ ok: false, json: async () => ({}) })))).resolves.toEqual([]);
+  });
+
+  it('keeps turns: URLs and at most 6 URLs', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => `turns:relay${i}.example:443?transport=tcp`).join(',');
+    const [server] = await mintCallRelayCredentials({ ...staticEnv, K3NCRYPT_TURN_STATIC_URLS: many } as NodeJS.ProcessEnv, jest.fn());
+    expect(server.urls).toEqual(Array.from({ length: 6 }, (_, i) => `turns:relay${i}.example:443?transport=tcp`));
+  });
+
+  it('uses static when Cloudflare is only half set (a key id without a token, or a short token)', async () => {
+    for (const half of [{ K3NCRYPT_TURN_KEY_ID: env.K3NCRYPT_TURN_KEY_ID }, { ...env, K3NCRYPT_TURN_API_TOKEN: 'short' }]) {
+      const value = { ...half, ...staticEnv } as NodeJS.ProcessEnv;
+      const fetchImpl = jest.fn();
+      expect(callRelayProvider(value)).toBe('static');
+      await expect(mintCallRelayCredentials(value, fetchImpl)).resolves.toEqual([expect.objectContaining({ username: 'static-user-fixture' })]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not fall back to static when the Cloudflare request throws', async () => {
+    const both = { ...env, ...staticEnv } as NodeJS.ProcessEnv;
+    await expect(mintCallRelayCredentials(both, jest.fn(async () => { throw new Error('offline'); }))).resolves.toEqual([]);
+  });
+
+  it('names the provider in use for the startup log, never a value', () => {
+    expect(callRelayProvider({} as NodeJS.ProcessEnv)).toBe('off');
+    expect(callRelayProvider(staticEnv)).toBe('static');
+    expect(callRelayProvider(env)).toBe('cloudflare');
+    expect(callRelayProvider({ ...env, ...staticEnv } as NodeJS.ProcessEnv)).toBe('cloudflare');
   });
 });

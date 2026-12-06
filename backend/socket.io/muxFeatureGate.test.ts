@@ -687,3 +687,43 @@ it('does not accept a stale legacy live ACK and wakes the replacement Mux recipi
   expect(accepted).toBe(1);
   jest.mocked(old.server.emit).mockRestore();
 });
+
+// K3-106 (independent check, finding 3): the long-lived static TURN login is issued only on the authorized path.
+describe('K3-106 call relay credentials are issued only to a proven room owner', () => {
+  const STATIC = { K3NCRYPT_TURN_STATIC_URLS: 'turn:relay.example:3478?transport=udp', K3NCRYPT_TURN_STATIC_USERNAME: 'fixture-user', K3NCRYPT_TURN_STATIC_CREDENTIAL: 'fixture-credential' };
+  const saved = Object.fromEntries(Object.keys(STATIC).map(k => [k, process.env[k]]));
+  beforeEach(() => { process.env.NODE_ENV = 'development'; process.env.K3NCRYPT_MUX_MESSAGE_DELIVERY = 'true'; Object.assign(process.env, STATIC); });
+  afterAll(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  const issued = [{ urls: ['turn:relay.example:3478?transport=udp'], username: 'fixture-user', credential: 'fixture-credential' }];
+  const legacyAsk = (p: Awaited<ReturnType<typeof peer>>, conversationId: string, operation = 'relay:signal') =>
+    ack(p.socket, 'call-relay-credentials', { version: 1, ...p.proof(operation, { conversationId }) });
+  const muxAsk = (p: Awaited<ReturnType<typeof peer>>, r: Awaited<ReturnType<typeof room>>, side: number, operation = 'relay:signal') =>
+    ack(p.socket, 'mux-call-relay-credentials', { version: 1, roomId: r.roomId,
+      ...p.proof(operation, { conversationId: r.roomId, routingAddress: r.routes[side], peerRoutingAddress: r.routes[1 - side], connectionGeneration: p.socket.id }) });
+
+  it('legacy: issues to the joined owner; refuses a socket that has not joined, a proof for another room, the wrong operation and a revoked device', async () => {
+    const r = await room(); const alice = await peer(); const stranger = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyAsk(alice, r.roomId)).toEqual({ status: 'ok', iceServers: issued, ttlSeconds: 600 });
+    for (const refused of [await legacyAsk(stranger, r.roomId), await legacyAsk(alice, randomUUID()), await legacyAsk(alice, r.roomId, 'relay:message')]) {
+      expect(refused).toHaveProperty('error'); expect(refused).not.toHaveProperty('iceServers');
+    }
+    records.get(alice.deviceId)!.state = 'revoked';
+    const revoked = await legacyAsk(alice, r.roomId);
+    expect(revoked).toHaveProperty('error'); expect(revoked).not.toHaveProperty('iceServers');
+  });
+
+  it('Mux: issues to the subscribed owner; refuses an unsubscribed room, the wrong operation and a revoked device', async () => {
+    const r = await room(); const other = await room(); const alice = await peer();
+    expect(await authenticate(alice)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribe(alice, r, 0)).toMatchObject({ status: 'subscribed' });
+    expect(await muxAsk(alice, r, 0)).toMatchObject({ status: 'ok', roomId: r.roomId, iceServers: issued });
+    for (const refused of [await muxAsk(alice, other, 0), await muxAsk(alice, r, 0, 'relay:message')]) {
+      expect(refused).toHaveProperty('error'); expect(refused).not.toHaveProperty('iceServers');
+    }
+    records.get(alice.deviceId)!.state = 'revoked';
+    // A revoked device's Mux socket is invalidated and disconnected: no acknowledgement, so no TURN login either.
+    const revoked = await muxAsk(alice, r, 0).catch(() => ({ error: 'disconnected' }));
+    expect(revoked).toHaveProperty('error'); expect(revoked).not.toHaveProperty('iceServers');
+  });
+});

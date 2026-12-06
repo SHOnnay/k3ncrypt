@@ -8,6 +8,7 @@ import { validateProductionConfig } from './backend/security/productionConfig';
 import { operationalLog } from './backend/operations/logger';
 import { startPrivateWakeWorker } from './backend/push/privateWake';
 import { startSelfKeepAlive } from './backend/operations/selfKeepAlive';
+import { callRelayProvider } from './backend/socket.io/callRelayCredentials';
 
 const PORT = process.env.PORT || 3001;
 const BIND_HOST = process.env.K3NCRYPT_BIND_HOST;
@@ -28,7 +29,8 @@ process.on('exit', (code: number) => {
 });
 void (async () => {
   await db.connectDb();
-  const onListening = () => operationalLog('info', 'server_listening', { port: Number(PORT) });
+  // K3-106: the TURN provider's name only (cloudflare / static / off), so a typo that switches provider is visible.
+  const onListening = () => operationalLog('info', 'server_listening', { port: Number(PORT), callRelayProvider: callRelayProvider() });
   const server = BIND_HOST ? app.listen(Number(PORT), BIND_HOST, onListening) : app.listen(PORT, onListening);
   initSocket(server);
   initSyncRelay(server);

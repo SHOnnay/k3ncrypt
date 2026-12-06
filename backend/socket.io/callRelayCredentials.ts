@@ -25,7 +25,11 @@ export const staticRelayServers = (env: NodeJS.ProcessEnv = process.env): RelayI
   return relayServersFrom({ iceServers: [{ urls, username, credential }] });
 };
 
-export const callRelayConfigured = (env: NodeJS.ProcessEnv = process.env): boolean => cloudflareConfigured(env) || staticRelayServers(env).length > 0;
+/** Which provider calls use, for the startup log: a name only, never a value. A half-set Cloudflare counts as unset. */
+export const callRelayProvider = (env: NodeJS.ProcessEnv = process.env): 'cloudflare' | 'static' | 'off' =>
+  cloudflareConfigured(env) ? 'cloudflare' : staticRelayServers(env).length > 0 ? 'static' : 'off';
+
+export const callRelayConfigured = (env: NodeJS.ProcessEnv = process.env): boolean => callRelayProvider(env) !== 'off';
 
 /** Keeps only turn:/turns: entries with string credentials; STUN is already a client default. */
 export const relayServersFrom = (body: unknown): RelayIceServer[] => {
