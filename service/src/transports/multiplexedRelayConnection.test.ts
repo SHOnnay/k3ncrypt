@@ -138,6 +138,24 @@ describe('multiplexed relay connection Stage 1A', () => {
     await connection.close();
   });
 
+  it('K3-308: passes the signed repair request (if any) to the room handler; other extra keys still drop the frame', async () => {
+    const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
+    const roomId = room('9'), peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const manager = connection.forRoom(roomId, peer); manager.setDeviceProofProvider(proofs); manager.setProtocolFeatures(['room-message-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'routing-proof');
+    const sub = socket.events.find(({ event }) => event === 'mux-subscribe')!.payload;
+    const received: unknown[] = [];
+    manager.onSessionRepairRequested((request) => { received.push(request); });
+    const frame = { version: 1, roomId, connectionGeneration: socket.id, subscriptionNonce: sub.proofNonce };
+    const signed = { canonicalUnsignedJson: '{}', signature: 'c2ln' };
+    socket.trigger('mux-session-repair-requested', frame);
+    socket.trigger('mux-session-repair-requested', { ...frame, authenticatedRequest: signed });
+    socket.trigger('mux-session-repair-requested', { ...frame, extra: 'x' });
+    socket.trigger('mux-session-repair-requested', { ...frame, subscriptionNonce: 'stale', authenticatedRequest: signed });
+    expect(received).toEqual([undefined, signed]);
+    await connection.close();
+  });
+
   it('uses only an explicitly supplied authenticated message floor for offline sends, never for calls or another room', async () => {
     const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
     const roomId = room('8'), peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', local = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';

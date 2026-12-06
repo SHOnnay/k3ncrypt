@@ -117,7 +117,8 @@ export interface Transport {
     /** K3-307: asks the other participant for a fresh session (content-free). True when the relay forwarded it. Never throws. */
     requestSessionRepair?(timeoutMs?: number): Promise<boolean>;
     /** K3-307: called when the other participant asks this device for a fresh session (content-free). */
-    onSessionRepairRequested?(handler: () => void): void;
+    /** K3-308: `authenticatedRequest` is the signed request when the frame carries one (ADR 0010); verify before use. */
+    onSessionRepairRequested?(handler: (authenticatedRequest?: unknown) => void): void;
 }
 
 /** Chooses among transports without creating or resetting cryptographic state. */

@@ -25,6 +25,9 @@ const strictFeatures = (features: readonly string[]): string[] => {
 };
 
 /** One authenticated device socket shared by immutable room transport handles. */
+const MUX_REPAIR_FRAME_KEYS = ['connectionGeneration', 'roomId', 'subscriptionNonce', 'version'].sort().join('\0');
+const MUX_SIGNED_REPAIR_FRAME_KEYS = ['authenticatedRequest', 'connectionGeneration', 'roomId', 'subscriptionNonce', 'version'].sort().join('\0');
+
 export class MultiplexedRelayConnection {
   private readonly socket: Socket;
   private proofProvider?: MuxDeviceProofProvider;
@@ -452,17 +455,18 @@ export class MultiplexedRelayConnection {
   }
 
   /** K3-307 room handlers for the peer's content-free "fresh session" request. */
-  private readonly sessionRepairHandlers = new Map<string, () => void>();
-  public onSessionRepairRequested(roomId: string, handler: () => void): void { this.sessionRepairHandlers.set(roomId, handler); }
+  private readonly sessionRepairHandlers = new Map<string, (authenticatedRequest?: unknown) => void>();
+  public onSessionRepairRequested(roomId: string, handler: (authenticatedRequest?: unknown) => void): void { this.sessionRepairHandlers.set(roomId, handler); }
 
   private acceptSessionRepairRequested(payload: unknown): void {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
     const body = payload as Record<string, unknown>;
-    if (Object.keys(body).sort().join('\0') !== ['connectionGeneration', 'roomId', 'subscriptionNonce', 'version'].sort().join('\0') ||
-        body.version !== MUX_RELAY_PROTOCOL_VERSION || typeof body.roomId !== 'string') return;
+    // K3-308 (ADR 0010): the frame may carry the signed request; it is handed on as is and verified by the conversation.
+    const keys = Object.keys(body).sort().join('\0');
+    if ((keys !== MUX_REPAIR_FRAME_KEYS && keys !== MUX_SIGNED_REPAIR_FRAME_KEYS) || body.version !== MUX_RELAY_PROTOCOL_VERSION || typeof body.roomId !== 'string') return;
     const room = this.rooms.get(body.roomId);
     if (!room || body.connectionGeneration !== this.socket.id || body.connectionGeneration !== this.authenticatedGeneration || body.subscriptionNonce !== room.nonce) return;
-    try { this.sessionRepairHandlers.get(room.roomId)?.(); } catch { /* best effort */ }
+    try { this.sessionRepairHandlers.get(room.roomId)?.(body.authenticatedRequest); } catch { /* best effort */ }
   }
 
   /** K3-307: content-free request for a fresh session over this room's subscription. Never throws. */
@@ -658,7 +662,7 @@ export class MultiplexedRoomTransportManager implements TransportManager, Transp
   }
   public requestCallRelay(timeoutMs?: number): Promise<CallRelayIceServer[]> { return this.connection.requestCallRelay(this.roomId, timeoutMs); }
   public requestSessionRepair(timeoutMs?: number): Promise<boolean> { return this.connection.requestSessionRepair(this.roomId, timeoutMs); }
-  public onSessionRepairRequested(handler: () => void): void { this.connection.onSessionRepairRequested(this.roomId, handler); }
+  public onSessionRepairRequested(handler: (authenticatedRequest?: unknown) => void): void { this.connection.onSessionRepairRequested(this.roomId, handler); }
   public waitForPeerJoin(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void } { return this.connection.waitForPeerJoin(this.roomId, timeoutMs); }
   public connectionState(): TransportConnectionState { return this.connection.connectionState(); }
   public capabilities() { return { envelopes: true, blobs: false, localOnly: false }; }
