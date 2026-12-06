@@ -799,6 +799,74 @@ describe('K3-308 relay reader', () => {
     expect(await received).toMatchObject({ roomId: r.roomId, authenticatedRequest: signed });
   });
 
+  it('passes the hint on only to a peer that advertised it itself, so an older client keeps its feature list', async () => {
+    const base = ['room-message-v1', 'room-call-signal-v2'];
+    // Legacy: an older client (no hint) is told only the old hints; a release-N client is told the new one.
+    const r = await room(); const oldClient = await peer(); const newClient = await peer();
+    expect(await legacyJoinWith(oldClient, r, 0, base)).toMatchObject({ status: 'accepted' });
+    const toOld = new Promise<RecordResponse>(resolve => oldClient.socket.once('on-alice-join', resolve));
+    const joined = await legacyJoinWith(newClient, r, 1, [...base, FEATURE]);
+    expect(await toOld).toEqual({ protocolFeatures: base });
+    expect(JSON.stringify(joined)).not.toContain(FEATURE);
+    const r2 = await room(); const a = await peer(); const b = await peer();
+    expect(await legacyJoinWith(a, r2, 0, [...base, FEATURE])).toMatchObject({ status: 'accepted' });
+    const toA = new Promise<RecordResponse>(resolve => a.socket.once('on-alice-join', resolve));
+    expect(await legacyJoinWith(b, r2, 1, [...base, FEATURE])).toMatchObject({ status: 'accepted' });
+    expect(await toA).toEqual({ protocolFeatures: [...base, FEATURE] });
+    // Mux: an older subscriber gets a mux-peer-subscription it can parse.
+    const m = await room(); const oldMux = await peer(); const newMux = await peer();
+    expect(await authenticate(oldMux)).toMatchObject({ status: 'authenticated' });
+    expect(await authenticate(newMux)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribeWith(oldMux, m, 0, base)).toMatchObject({ status: 'subscribed' });
+    const toOldMux = new Promise<RecordResponse>(resolve => oldMux.socket.once('mux-peer-subscription', resolve));
+    const subscribed = await subscribeWith(newMux, m, 1, [...base, FEATURE]);
+    expect(await toOldMux).toMatchObject({ peerFeatures: base });
+    expect(JSON.stringify(subscribed)).not.toContain(FEATURE);
+  });
+
+  it('forwards a Mux sender\'s signed request to a legacy recipient', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await authenticate(alice)).toMatchObject({ status: 'authenticated' });
+    expect(await subscribe(alice, r, 0)).toMatchObject({ status: 'subscribed' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    const received = new Promise<RecordResponse>(resolve => bob.socket.once('session-repair-requested', resolve));
+    expect(await muxRequest(alice, r, 0, { authenticatedRequest: signed })).toMatchObject({ status: 'ok', forwarded: true });
+    expect(await received).toEqual({ roomId: r.roomId, authenticatedRequest: signed });
+  });
+
+  it('keeps the hourly forwarding limit when the signed request is present', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    for (let i = 0; i < 6; i += 1) expect(await legacyRequest(alice, r, { authenticatedRequest: signed })).toMatchObject({ status: 'ok' });
+    expect(await legacyRequest(alice, r, { authenticatedRequest: signed })).toEqual({ error: 'Rate limit exceeded.' });
+  });
+
+  it('counts the 2 KB bound in UTF-8 bytes', async () => {
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    // 1,000 two-byte characters = 2,000 bytes but only 1,000 UTF-16 units.
+    expect(await legacyRequest(alice, r, { authenticatedRequest: { canonicalUnsignedJson: '\u00e9'.repeat(1_000), signature: 'b'.repeat(49) } })).toHaveProperty('error');
+  });
+
+  it.each(['OFF', ' off ', 'Off'])('treats SESSION_REPAIR_FORWARDING=%p as off', async (value) => {
+    process.env.SESSION_REPAIR_FORWARDING = value;
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    expect(await legacyRequest(alice, r)).toEqual({ status: 'ok', forwarded: false });
+  });
+
+  it('still rejects a request with a bad proof while forwarding is off (the switch is no oracle)', async () => {
+    process.env.SESSION_REPAIR_FORWARDING = 'off';
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    records.get(alice.deviceId)!.state = 'revoked';
+    expect(await legacyRequest(alice, r)).toHaveProperty('error');
+  });
+
   const malformed: Array<[string, unknown]> = [
     ['an extra key', { ...signed, extra: 'x' }],
     ['a missing signature', { canonicalUnsignedJson: signed.canonicalUnsignedJson }],

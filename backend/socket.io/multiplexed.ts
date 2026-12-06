@@ -17,7 +17,7 @@ import { storeRoomEnvelope } from './roomEnvelopeStore';
 import { observeMailboxHead } from './mailboxHeadDiagnostics';
 import { CALL_RELAY_TTL_SECONDS, mintCallRelayCredentials } from './callRelayCredentials';
 import { parseAuthenticatedRepairRequest, sessionRepairForwardingEnabled, sessionRepairLimiter, type AuthenticatedRepairRequest } from './sessionRepair';
-import { SUPPORTED_PROTOCOL_FEATURES } from './protocolFeatures';
+import { peerFeaturesFor, SUPPORTED_PROTOCOL_FEATURES } from './protocolFeatures';
 
 const MUX_REPAIR_KEYS = ['deviceAuthorizationProof', 'proofNonce', 'proofOperation', 'roomId', 'version'] as const;
 
@@ -216,7 +216,10 @@ export const notifyRoomPeerFeatures = async (source: CustomSocket, roomId: strin
   const subscription = peerMux ? await currentSubscription(peerMux, roomId) : undefined;
   if (peerMux ? !subscription || subscription.peerRoutingAddress !== address : !await activeBoundDevice(peer)) return [];
   if (!sourceCurrent()) return [];
-  const features = sourceMux?.protocolFeatures ?? source.protocolFeatures ?? [];
+  const sourceFeatures = sourceMux?.protocolFeatures ?? source.protocolFeatures ?? [];
+  const peerFeatures = subscription?.protocolFeatures ?? peer.protocolFeatures ?? [];
+  // Each side sees an opt-in hint of the other only when it advertised that hint itself (protocolFeatures.ts).
+  const features = peerFeaturesFor(sourceFeatures, peerFeatures);
   if (subscription) {
     if (!locallyOwnsSubscription(peer, subscription)) return [];
     peer.emit('mux-peer-subscription', { version: MUX_PROTOCOL_VERSION, roomId, connectionGeneration: subscription.connectionGeneration,
@@ -225,7 +228,7 @@ export const notifyRoomPeerFeatures = async (source: CustomSocket, roomId: strin
     if (legacyRoomOwner(roomId, peerAddress, io) !== peer) return [];
     peer.emit('on-alice-join', { protocolFeatures: features });
   }
-  return subscription?.protocolFeatures ?? peer.protocolFeatures ?? [];
+  return peerFeaturesFor(peerFeatures, sourceFeatures);
 };
 
 export const notifyRoomSender = async (roomId: string, address: string, id: string, status: 'accepted' | 'rejected', io?: MuxServer): Promise<void> => {

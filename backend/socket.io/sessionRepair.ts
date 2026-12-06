@@ -50,4 +50,4 @@ export const parseAuthenticatedRepairRequest = (value: unknown): AuthenticatedRe
 };
 
 /** Global off switch, no app release needed: `SESSION_REPAIR_FORWARDING=off` answers `forwarded: false` and forwards nothing. */
-export const sessionRepairForwardingEnabled = (): boolean => process.env.SESSION_REPAIR_FORWARDING !== 'off';
+export const sessionRepairForwardingEnabled = (): boolean => process.env.SESSION_REPAIR_FORWARDING?.trim().toLowerCase() !== 'off';

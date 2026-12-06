@@ -6,3 +6,14 @@
 export const SUPPORTED_PROTOCOL_FEATURES: ReadonlySet<string> = new Set([
   'join-introduction-v1', 'room-message-v1', 'room-call-signal-v2', 'session-repair-auth-v1',
 ]);
+
+/**
+ * Hints an older client does not know. Older web clients drop the whole peer feature list (legacy) or the whole
+ * peer-subscription event (Mux) when it holds an unknown hint, which would cost them room-message-v1 and calls. So the
+ * relay passes such a hint on only to a peer that advertised it itself (a peer that knows it).
+ */
+const OPT_IN_PEER_FEATURES: ReadonlySet<string> = new Set(['session-repair-auth-v1']);
+
+/** The hints of `features` that may be shown to a recipient that advertised `recipientFeatures`. */
+export const peerFeaturesFor = (features: readonly string[], recipientFeatures: readonly string[]): string[] =>
+  features.filter((feature) => !OPT_IN_PEER_FEATURES.has(feature) || recipientFeatures.includes(feature));
