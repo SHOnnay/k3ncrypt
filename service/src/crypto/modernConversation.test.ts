@@ -2045,6 +2045,35 @@ it('deduplicates authenticated event identity within its room and rejects confli
     await conversation.close();
 });
 
+it('K3-308: a re-sent copy (same frame id, new ciphertext) is shown once, even after 60 newer messages', async () => {
+    // ADR 0010 re-send window: newest 50, at most 7 days. The seen record keeps every event id (no eviction), so a
+    // re-sent copy inside that window is always recognised.
+    jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
+    jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
+    const storage = new Storage();
+    const consumer = jest.fn(messageAcceptance(storage));
+    const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
+    const own = await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), consumer);
+    const frame = async (n: number, text: string) => encodeRoomMessageV1({ roomId: room, senderIdentityReference: await remoteCommitment(),
+        recipientIdentityReference: own.ownFingerprint, eventId: `eeeeeeee-eeee-4eee-8eee-${n.toString(16).padStart(12, '0')}`, kind: 'text',
+        payload: new TextEncoder().encode(text) });
+    const envelope = (ciphertext: string, type = 1): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
+        olmMessage: JSON.stringify({ version: 1, message_type: type, ciphertext }) } });
+    const original = await frame(0, 'sent before the repair');
+    decryptedBytes = new Uint8Array([1, 1, ...original]);
+    await expect(receiveFirstMessage(conversation, envelope('opaque-original'), remoteAddress)).resolves.toBe(true);
+    for (let n = 1; n <= 60; n++) {
+        decryptedBytes = new Uint8Array([1, 1, ...await frame(n, `newer ${n}`)]);
+        await expect(receiveDecision(conversation, envelope(`opaque-newer-${n}`), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+    }
+    expect(consumer).toHaveBeenCalledTimes(61);
+    decryptedBytes = new Uint8Array([1, 1, ...original]);
+    await expect(receiveDecision(conversation, envelope('opaque-re-sent-on-the-fresh-session'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+    expect(consumer).toHaveBeenCalledTimes(61);
+    decryptedBytes = undefined;
+    await conversation.close();
+});
+
 it('migrates a 20000-marker vault without eviction and durably accepts new messages across restart', async () => {
     jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
     jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
