@@ -104,6 +104,7 @@ let poisonedCiphertext: string | undefined;
 let encryptedPlaintexts: Uint8Array[] = [];
 /** K3-308: ciphertext -> the only session tag that opens it (tag = first stored byte; sessions made here have tag 0). */
 const archiveOnly = new Map<string, number>();
+let sessionLoads = 0;
 const session = (tag = 0): VodozemacSessionHandle => ({
     sessionId: () => 'session-test',
     encrypt: (plaintext) => { encryptions++; encryptedPlaintexts.push(plaintext.slice()); return JSON.stringify({ version: 1, message_type: 0, ciphertext: `opaque-${encryptions}` }); },
@@ -126,7 +127,7 @@ const account = (): VodozemacAccountHandle => ({
 });
 const loader = async () => ({ protocolVersion: 1 as const,
     accountFactory: { createAccount: account, loadAccount: account },
-    sessionFactory: { loadSession: (bytes: Uint8Array) => session(bytes[0]) } });
+    sessionFactory: { loadSession: (bytes: Uint8Array) => { sessionLoads++; return session(bytes[0]); } } });
 
 const fakeTransport = (supportsJoinIntroduction = false, failSends = 0, supportsRoomMessage = false, requiresRoomMessageV1 = false, terminalRejects = 0) => {
     const sent: EncryptedEnvelope[] = [];
@@ -2730,14 +2731,33 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
     });
 
     it('with an active session that cannot open it, the archive opens it before any repair request or marker', async () => {
-        const { conversation, received } = await established();
+        const { storage, conversation, received } = await established();
         await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
         await conversation.send('first message on the fresh session'); // a new active session (tag 0)
         archiveOnly.set('late-on-the-old-session', 1);
+        const commits = jest.spyOn(storage, 'compareAndSwapRecords');
         try {
             await expect(receiveDecision(conversation, normal('late-on-the-old-session'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
             expect(received).toEqual(['restored established message']);
             expect(conversation.hasEstablishedSession()).toBe(true);
+            const types = commits.mock.calls.map((call) => call[0].map((update) => update.recordType));
+            expect(types).toContainEqual(expect.arrayContaining([SESSION_ARCHIVE_RECORD]));
+            expect(types.flat()).not.toContain('vodozemac-session'); // the archive advanced; the active session was not written
+        } finally { archiveOnly.clear(); await conversation.close(); }
+    });
+
+    it('a pre-key message never uses the archive', async () => {
+        const { storage, conversation } = await established();
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
+        const archiveBefore = await storage.read(SESSION_ARCHIVE_RECORD, room);
+        const preKey: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
+            olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'pre-key-the-archive-could-open' }) } };
+        archiveOnly.set('pre-key-the-archive-could-open', 1);
+        const loadsBefore = sessionLoads;
+        try {
+            await receiveDecision(conversation, preKey, remoteAddress).catch(() => undefined);
+            expect(sessionLoads).toBe(loadsBefore);
+            expect(Buffer.from((await storage.read(SESSION_ARCHIVE_RECORD, room))!)).toEqual(Buffer.from(archiveBefore!));
         } finally { archiveOnly.clear(); await conversation.close(); }
     });
 

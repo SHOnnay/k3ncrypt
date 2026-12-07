@@ -62,7 +62,7 @@ const ROOM_MESSAGE_SEEN_RECORD = 'modern-seen-room-message-v1';
 const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
 const SESSION_RENEWAL_RECORD = 'conversation-session-renewal';
-import { REPAIR_NONCE_GRACE_MS, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterRepair, appendSessionArchive, decideRepair, readSessionArchive, SESSION_ARCHIVE_MAX_AGE_MS, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout } from './sessionRepair';
+import { REPAIR_NONCE_GRACE_MS, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterRepair, appendSessionArchive, decideRepair, readSessionArchive, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout } from './sessionRepair';
 import { parseRepairRequest, verifyRepairRequest } from './sessionRepairRequest';
 const JOIN_INTRODUCTION_RECORD = 'conversation-join-introduction';
 const JOIN_INTRODUCTION_SEEN_RECORD = 'conversation-join-introduction-seen';
@@ -1976,9 +1976,10 @@ export class ModernConversation {
                 if (isPreKeyWire(wireText)) return false;
                 const wasFirstSession = firstSession;
                 firstSession = false; // an archived session is an established one: no first-message framing or route set-up
-                if (await this.openWithArchivedSession(envelope, buildAcceptanceUpdates)) return true;
-                firstSession = wasFirstSession;
-                return false;
+                let opened = false;
+                try { opened = await this.openWithArchivedSession(envelope, buildAcceptanceUpdates); }
+                finally { if (!opened) firstSession = wasFirstSession; }
+                return opened;
             };
             try {
                 if (firstSession && await openFromArchive()) {
@@ -2042,8 +2043,9 @@ export class ModernConversation {
         if (!archiveBytes) return false;
         const now = Date.now();
         const entries = readSessionArchive(archiveBytes);
-        for (const entry of entries) {
-            if (entry.archivedAt > now || now - entry.archivedAt > SESSION_ARCHIVE_MAX_AGE_MS) continue;
+        // Same bound as Android on read: at most 7 days old, then the newest 2.
+        const usable = entries.filter((entry) => entry.archivedAt <= now && now - entry.archivedAt <= SESSION_ARCHIVE_MAX_AGE_MS).slice(0, SESSION_ARCHIVE_KEEP);
+        for (const entry of usable) {
             let archived: Uint8Array;
             try { archived = fromBase64Url(entry.session); } catch { continue; }
             const opened = await this.runtime.decryptArchivedAndCommit('message', envelope, archived, buildUpdates, (next) => ({
