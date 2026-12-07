@@ -2588,6 +2588,26 @@ describe('K3-307 automatic session repair (receiver)', () => {
         }
     });
 
+    it('K3-308 test builds only: after the signed request the contact\'s fresh pre-key session is accepted (rows 2, 4, 6); the hook goes on close', async () => {
+        const diagnostics = globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_DIAGNOSTICS__?: boolean; __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> };
+        diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__ = true;
+        const { conversation, notes } = await establishedChecked();
+        poisonedCiphertext = 'poisoned'; // the active session cannot open the contact's fresh session
+        try {
+            expect(typeof diagnostics.__k3ncryptRequestSignedSessionRepair).toBe('function');
+            await expect(diagnostics.__k3ncryptRequestSignedSessionRepair!()).resolves.toBe(true);
+            const before = inboundSessionCreations;
+            await expect(receiveDecision(conversation, envelope('poisoned-fresh-after-honour', 0), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+            expect(inboundSessionCreations).toBe(before + 1);
+            expect(notes).toEqual(['Secure session renewed']);
+            await conversation.close();
+            expect(diagnostics.__k3ncryptRequestSignedSessionRepair).toBeUndefined();
+        } finally {
+            poisonedCiphertext = undefined; delete diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__; delete diagnostics.__k3ncryptRequestSignedSessionRepair;
+            await conversation.close().catch(() => undefined);
+        }
+    });
+
     it('a dropped first message asks for repair, the fresh session from the same checked key is accepted, and later messages decrypt', async () => {
         const { conversation, received, notes, requestSessionRepair } = await establishedChecked();
         poisonedCiphertext = 'poisoned';

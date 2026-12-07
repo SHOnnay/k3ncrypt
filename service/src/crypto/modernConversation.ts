@@ -455,6 +455,8 @@ export class ModernConversation {
     private readonly inboundLockAbort = new AbortController();
     private localAddress?: string;
     private localIdentityId?: string;
+    /** Test builds only: the global hook this conversation installed, removed again on close. */
+    private testOnlyRepairHook?: () => Promise<boolean>;
     private userScope?: string;
     private localDeviceId?: string;
     private callComposition?: AuthenticatedCallComposition;
@@ -763,8 +765,9 @@ export class ModernConversation {
         void this.retryPending();
         if (testDiagnosticsEnabled()) {
             // Test builds only (owner rows 2-6): the test page asks the opened chat to send a signed repair request.
-            (globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> })
-                .__k3ncryptRequestSignedSessionRepair = () => this.testOnlyRequestSignedSessionRepair();
+            const hook = () => this.testOnlyRequestSignedSessionRepair();
+            this.testOnlyRepairHook = hook;
+            (globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> }).__k3ncryptRequestSignedSessionRepair = hook;
         }
         const details: ModernConnectionDetails = { ownFingerprint: own.identityId, ownAddress: localAddress,
             contact: this.remoteAddress ? await this.registry.get(this.remoteAddress) : undefined };
@@ -1637,6 +1640,9 @@ export class ModernConversation {
     }
 
     public async close(lockStorage = true): Promise<void> {
+        const diagnostics = globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> };
+        if (this.testOnlyRepairHook && diagnostics.__k3ncryptRequestSignedSessionRepair === this.testOnlyRepairHook) delete diagnostics.__k3ncryptRequestSignedSessionRepair;
+        this.testOnlyRepairHook = undefined;
         this.syncRelay?.close();
         if (this.retryTimer) clearInterval(this.retryTimer);
         await this.roomTransport?.close();
@@ -2140,8 +2146,12 @@ export class ModernConversation {
      * sender will. Always false in production builds or without the test diagnostics flag; sending stays off in N.
      */
     public async testOnlyRequestSignedSessionRepair(): Promise<boolean> {
-        if (!testDiagnosticsEnabled() || !this.roomId || !this.localAddress || !this.remoteAddress || !this.localIdentityId) return false;
+        if (!testDiagnosticsEnabled() || !this.roomId || !this.localAddress || !this.remoteAddress || !this.localIdentityId || !this.storage.compareAndSwapRecords) return false;
         const now = Date.now();
+        // Requester side (ADR 0010): open the repair window first, so the contact's fresh pre-key session is accepted.
+        const expected = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
+        const { next } = onUndecryptable(parseRepairState(expected), await this.getContact(), now);
+        if (!await this.storage.compareAndSwapRecords([{ recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected, next: encodeRepairState(next) }])) return false;
         let canonicalUnsignedJson: string;
         try { canonicalUnsignedJson = canonicalRepairRequest({ roomId: this.roomId, requesterRoutingId: this.localAddress,
             targetRoutingId: this.remoteAddress, requesterIdentityReference: this.localIdentityId,
