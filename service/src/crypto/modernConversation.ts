@@ -1812,6 +1812,7 @@ export class ModernConversation {
             let afterCommitRouteRepair: (() => void | Promise<void>) | undefined;
             let heldOutboxClientIds: string[] = [];
             let authenticatedRawEventId: string | undefined;
+            let sessionStart = false;
             const buildAcceptanceUpdates = async (plaintext: ArrayBuffer): Promise<readonly SecureRecordUpdate[]> => {
                 let payload: Uint8Array;
                 let authenticatedEventId: string | undefined;
@@ -1840,6 +1841,7 @@ export class ModernConversation {
                         }
                         authenticatedWrapperVersion = 1;
                         authenticatedRawEventId = decoded.eventId;
+                        sessionStart = decoded.kind === 'session-start';
                         const isIntroduction = startsWithBytes(payload, JOIN_INTRODUCTION_MAGIC);
                         const isAttachmentReference = startsWithBytes(payload, encoder.encode('k3ncrypt-file-'));
                         if ((decoded.kind === 'join-introduction') !== isIntroduction ||
@@ -1881,9 +1883,13 @@ export class ModernConversation {
                     acceptedPlan = await this.acceptJoinIntroduction(introduction, senderAddress, identity);
                     updates.push(...acceptedPlan.updates);
                 } else {
-                    let text: string;
-                    try { text = strictMessageDecoder.decode(payload); }
-                    catch { this.lastInboundFailureCategory = 'message-frame-parsing-failure'; throw new PermanentInboundRejection('authenticated-invalid'); }
+                    let text = '';
+                    // K3-308 (ADR 0010 A2): a session start has no content. It commits the session, route and replay
+                    // markers like a text message, but never reaches history, previews or alerts.
+                    if (!sessionStart) {
+                        try { text = strictMessageDecoder.decode(payload); }
+                        catch { this.lastInboundFailureCategory = 'message-frame-parsing-failure'; throw new PermanentInboundRejection('authenticated-invalid'); }
+                    }
                     await this.testOnlyRecordInboundStage('frame-parsed', senderFingerprint);
                     if (firstSession) {
                         if (this.remoteIdentityCommitment && this.remoteIdentityCommitment !== senderFingerprint) {
@@ -1911,16 +1917,18 @@ export class ModernConversation {
                         updates.push(...routePlan.updates);
                         afterCommitRouteRepair = routePlan.afterCommit;
                     }
-                    if (!this.onMessage) {
-                        this.lastInboundFailureCategory = 'persistence-failure';
-                        throw new Error('Inbound message consumer is unavailable.');
+                    if (!sessionStart) {
+                        if (!this.onMessage) {
+                            this.lastInboundFailureCategory = 'persistence-failure';
+                            throw new Error('Inbound message consumer is unavailable.');
+                        }
+                        acceptedPlan = await this.onMessage(text, authenticatedEventId ?? m1);
+                        if (!acceptedPlan || !Array.isArray(acceptedPlan.updates)) {
+                            this.lastInboundFailureCategory = 'persistence-failure';
+                            throw new Error('Inbound message consumer did not prepare durable acceptance.');
+                        }
+                        updates.push(...acceptedPlan.updates);
                     }
-                    acceptedPlan = await this.onMessage(text, authenticatedEventId ?? m1);
-                    if (!acceptedPlan || !Array.isArray(acceptedPlan.updates)) {
-                        this.lastInboundFailureCategory = 'persistence-failure';
-                        throw new Error('Inbound message consumer did not prepare durable acceptance.');
-                    }
-                    updates.push(...acceptedPlan.updates);
                 }
 
                 const floorUpdate = authenticatedWrapperVersion === undefined

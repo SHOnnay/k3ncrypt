@@ -11,7 +11,11 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 export const ROOM_MESSAGE_V1_FEATURE = 'room-message-v1';
 export const ROOM_MESSAGE_V1_DOMAIN = 'K3NCRYPT/ROOM-MESSAGE';
 
-export type RoomMessageKind = 'text' | 'attachment-reference' | 'join-introduction';
+/**
+ * K3-308 (ADR 0010 Amendment A, accepted 2026-12-07): 'session-start' (kind 4) is the content-free first message of a
+ * renewed session. Release N reads it (empty body only); only release N+1 writes it, so the encoder refuses it here.
+ */
+export type RoomMessageKind = 'text' | 'attachment-reference' | 'join-introduction' | 'session-start';
 export type RoomMessageDecodeFailure = 'legacy-forbidden' | 'unsupported-version' | 'unsupported-kind' | 'binding-mismatch' | 'authenticated-invalid';
 export class RoomMessageDecodeError extends Error {
     constructor(readonly failure: RoomMessageDecodeFailure, message: string) { super(message); this.name = 'RoomMessageDecodeError'; }
@@ -20,6 +24,7 @@ const KIND_TO_BYTE: Record<RoomMessageKind, number> = {
     text: 1,
     'attachment-reference': 2,
     'join-introduction': 3,
+    'session-start': 4,
 };
 const BYTE_TO_KIND = new Map(Object.entries(KIND_TO_BYTE).map(([kind, value]) => [value, kind as RoomMessageKind]));
 
@@ -80,6 +85,8 @@ const validateKindPayload = (kind: RoomMessageKind, payload: Uint8Array): void =
         if (!startsWith(payload, encoder.encode('k3ncrypt-file-'))) throw new RoomMessageDecodeError('authenticated-invalid', 'Room message attachment reference kind is invalid.');
     } else if (kind === 'join-introduction') {
         if (!startsWith(payload, new Uint8Array([0x00, 0x4b, 0x33, 0x4e, 0x43, 0x49, 0x01]))) throw new RoomMessageDecodeError('authenticated-invalid', 'Room message introduction kind is invalid.');
+    } else if (kind === 'session-start') {
+        if (payload.byteLength !== 0) throw new RoomMessageDecodeError('authenticated-invalid', 'Room message session start must be empty.');
     } else {
         throw new RoomMessageDecodeError('unsupported-kind', 'Room message payload kind is unsupported.');
     }
@@ -97,6 +104,8 @@ export const encodeRoomMessageV1 = (message: RoomMessageV1): Uint8Array => {
     const sender = identityBytes(message.senderIdentityReference, 'sender');
     const recipient = identityBytes(message.recipientIdentityReference, 'recipient');
     const event = roomUuidBytes(exactUuid(message.eventId, 'event ID'));
+    // No writer in release N (ADR 0010 A2): N+1 enables it together with the raised minimum version.
+    if (message.kind === 'session-start') throw new RoomMessageDecodeError('unsupported-kind', 'Room message session start is not written by this release.');
     const kind = kindByte(message.kind);
     validateKindPayload(message.kind, message.payload);
     if (sender.byteLength !== CANONICAL_IDENTITY_REFERENCE_BYTES || recipient.byteLength !== CANONICAL_IDENTITY_REFERENCE_BYTES) throw new Error('Room message identity reference is not canonical.');
