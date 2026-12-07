@@ -2091,10 +2091,14 @@ export class ModernConversation {
     public async honourSessionRepairRequest(authenticatedRequest?: unknown): Promise<boolean> {
         if (!this.roomId || !this.remoteAddress || !this.localAddress || !this.capability || !this.storage.compareAndSwapRecords) return false;
         const text = authenticatedRequest && typeof authenticatedRequest === 'object' ? (authenticatedRequest as Record<string, unknown>).canonicalUnsignedJson : undefined;
-        if (typeof text !== 'string' || !parseRepairRequest(text)) return false;
+        const parsed = typeof text === 'string' ? parseRepairRequest(text) : undefined;
+        if (!parsed) return false;
         return this.deliveryMutex.runExclusive(async () => {
             const contact = await this.getContact();
             if (!repairEligible(contact) || this.sessionHealth !== 'healthy' || !this.runtime.activeSessionId) return false;
+            // Read-only refusals before any network read (the compare-and-swap below checks again): replay, hourly limit.
+            if (await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, parsed.nonce)) return false;
+            if (!mayHonourRequest(parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!)), contact, Date.now())) return false;
             await this.assertCurrentDeviceTrust();
             const bundle = validateVodozemacPublicBundle(await fetchVodozemacBundle(this.roomId!, this.capability!, this.remoteAddress!));
             if (await fingerprintVodozemacIdentity(bundle.identity) !== contact.identityId) return false; // a changed key is never repaired automatically
@@ -2125,6 +2129,8 @@ export class ModernConversation {
                 // Absent before (CAS): a used nonce can never be honoured twice, even by two tabs at once.
                 { recordType: SESSION_REPAIR_REPLAY_RECORD, recordId: verdict.nonce, expected: undefined, next: asBytes(verdict.expiresAt) },
                 { recordType: SESSION_ARCHIVE_RECORD, recordId: this.roomId!, expected: archiveBytes, next: asBytes(archive) },
+                // Unchanged, but covered: a receive that moved the ratchet meanwhile makes this fail, so the archive is never stale.
+                { recordType: 'vodozemac-session', recordId: this.roomId!, expected: sessionBytes, next: sessionBytes },
             ]);
             if (!changed) return false;
             this.runtime.retireActiveSession();
@@ -2563,7 +2569,7 @@ export const readContactRemovalRequest = async (storage: SecureStorage, roomId: 
 };
 
 const ROOM_KEYED_RECORDS = [OUTBOX_RECORD, SEEN_RECORD, M1_SEEN_RECORD, ROOM_MESSAGE_SEEN_RECORD, SESSION_AUDIT_RECORD, SESSION_RENEWAL_RECORD,
-    JOIN_INTRODUCTION_RECORD, JOIN_INTRODUCTION_SEEN_RECORD, 'vodozemac-session', 'conversation-protocol', SESSION_ARCHIVE_RECORD] as const;
+    JOIN_INTRODUCTION_RECORD, JOIN_INTRODUCTION_SEEN_RECORD, 'vodozemac-session', 'conversation-protocol', SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD] as const;
 
 /** Deletes this device's session, keys and pinned identity for a removed contact. The account identity is untouched. */
 export const purgeRemovedConversation = async (storage: SecureStorage, roomId: string, remoteAddress?: string): Promise<void> => {

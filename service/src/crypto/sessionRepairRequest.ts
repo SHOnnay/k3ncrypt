@@ -110,6 +110,8 @@ const ed25519Verifies = async (publicKey: string, signature: string, text: strin
  */
 export const verifyRepairRequest = async (request: unknown, context: RepairRequestContext, now: number): Promise<RepairRequestVerdict> => {
     if (!request || typeof request !== 'object' || Array.isArray(request)) return { accepted: false, reason: 'unauthenticated' };
+    // Exactly the two fields, as the relay forwards them and Android checks.
+    if (Object.keys(request).length !== 2) return { accepted: false, reason: 'unauthenticated' };
     const { canonicalUnsignedJson, signature } = request as Record<string, unknown>;
     if (typeof canonicalUnsignedJson !== 'string' || typeof signature !== 'string' || !SIGNATURE.test(signature)) return { accepted: false, reason: 'unauthenticated' };
     const fields = parseRepairRequest(canonicalUnsignedJson);

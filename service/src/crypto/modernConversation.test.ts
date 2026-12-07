@@ -5,7 +5,7 @@ import type { VodozemacAccountHandle } from '../identity/vodozemacIdentity';
 import type { VodozemacSessionHandle } from '../core/vodozemacCryptoSession';
 import { sessionRepairRollout, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_REPLAY_RECORD } from './sessionRepair';
 import { canonicalRepairRequest, type RepairRequestFields } from './sessionRepairRequest';
-import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, staleTabLease, type SignedModernInvitation } from './modernConversation';
+import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, purgeRemovedConversation, staleTabLease, type SignedModernInvitation } from './modernConversation';
 
 it('treats a tab lease that is not refreshed as a closed tab, and a refreshed one as a live tab', () => {
     // K3-206: after a reload or a killed tab, the old lease lingers up to 15 s and must not block the new page.
@@ -2674,6 +2674,30 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
         expect(await storage.read(SESSION_REPAIR_REPLAY_RECORD, limited.fields.nonce)).toBeUndefined(); // a limited request keeps its nonce unused
         expect((await archived(storage)).length).toBe(2); // newest 2 kept for inbound
         await conversation.close();
+    });
+
+    it('a replayed or limited request costs no network read', async () => {
+        const { conversation } = await established();
+        const first = await signedRequest();
+        await expect(conversation.honourSessionRepairRequest(first.request)).resolves.toBe(true);
+        await conversation.send('fresh session');
+        const fetches = jest.mocked(fetchVodozemacBundle).mock.calls.length;
+        await expect(conversation.honourSessionRepairRequest(first.request)).resolves.toBe(false);
+        expect(jest.mocked(fetchVodozemacBundle).mock.calls.length).toBe(fetches);
+        for (let n = 0; n < 2; n += 1) { await conversation.honourSessionRepairRequest((await signedRequest()).request); await conversation.send(`s${n}`); }
+        const before = jest.mocked(fetchVodozemacBundle).mock.calls.length;
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(false);
+        expect(jest.mocked(fetchVodozemacBundle).mock.calls.length).toBe(before);
+        await conversation.close();
+    });
+
+    it('removing the contact removes the archive and the repair count', async () => {
+        const { conversation, storage } = await established();
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
+        await conversation.close();
+        await purgeRemovedConversation(storage, room, remoteAddress);
+        expect(await storage.read(SESSION_ARCHIVE_RECORD, room)).toBeUndefined();
+        expect(await storage.read('conversation-session-repair', room)).toBeUndefined();
     });
 
     it('a changed published key is never repaired', async () => {

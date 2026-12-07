@@ -37,6 +37,9 @@ describe('K3-308 signed session repair request (ADR 0010)', () => {
     const text = canonicalRepairRequest(fields);
     expect(await verifyRepairRequest({ canonicalUnsignedJson: text, signature: await sign(pair, text) }, context(publicKey), now + 1_000))
       .toEqual({ accepted: true, nonce: fields.nonce, expiresAt: fields.expiresAt });
+    // Exactly the two fields, as Android checks: a validly signed request with an extra key is not accepted.
+    expect(await verifyRepairRequest({ canonicalUnsignedJson: text, signature: await sign(pair, text), extra: 'x' }, context(publicKey), now + 1_000))
+      .toEqual({ accepted: false, reason: 'unauthenticated' });
   });
 
   it('ignores a missing or malformed request as unauthenticated', async () => {
