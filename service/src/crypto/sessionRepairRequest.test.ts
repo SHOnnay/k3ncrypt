@@ -17,7 +17,7 @@ const sign = async (pair: CryptoKeyPair, text: string): Promise<string> =>
 const now = 1_765_000_000_000;
 const fields: RepairRequestFields = {
   roomId: '11111111-1111-4111-8111-111111111111', requesterRoutingId: '22222222-2222-4222-8222-222222222222',
-  targetRoutingId: '33333333-3333-4333-8333-333333333333', requesterIdentityReference: 'aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU',
+  targetRoutingId: '33333333-3333-4333-8333-333333333333', requesterIdentityReference: 'K3 ABCD EFGH IJKL MNOP QRST UVWX YZ01 2345 6789 _-AB CDE',
   nonce: 'AAECAwQFBgcICQoLDA0ODw', createdAt: now, expiresAt: now + 5 * 60_000,
 };
 const context = (publicKey: string, overrides: Partial<RepairRequestContext> = {}): RepairRequestContext => ({
@@ -29,7 +29,7 @@ describe('K3-308 signed session repair request (ADR 0010)', () => {
   it('serialises the fixed field order with no whitespace', () => {
     expect(canonicalRepairRequest(fields)).toBe('{"version":1,"purpose":"k3ncrypt:session-repair-request:v1","roomId":"11111111-1111-4111-8111-111111111111",'
       + '"requesterRoutingId":"22222222-2222-4222-8222-222222222222","targetRoutingId":"33333333-3333-4333-8333-333333333333",'
-      + '"requesterIdentityReference":"aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU","nonce":"AAECAwQFBgcICQoLDA0ODw","createdAt":1765000000000,"expiresAt":1765000300000}');
+      + '"requesterIdentityReference":"K3 ABCD EFGH IJKL MNOP QRST UVWX YZ01 2345 6789 _-AB CDE","nonce":"AAECAwQFBgcICQoLDA0ODw","createdAt":1765000000000,"expiresAt":1765000300000}');
   });
 
   it('accepts a request signed by the pinned key of a checked contact for this room and device', async () => {
@@ -65,7 +65,7 @@ describe('K3-308 signed session repair request (ADR 0010)', () => {
 
   it('sends a request carrying another identity reference to the key-change path, never to repair', async () => {
     const { pair, publicKey } = await keyPair();
-    const text = canonicalRepairRequest({ ...fields, requesterIdentityReference: 'b3RoZXItaWRlbnRpdHktcmVmZXJlbmNl' });
+    const text = canonicalRepairRequest({ ...fields, requesterIdentityReference: 'K3 ZYXW VUTS RQPO NMLK JIHG FEDC BA98 7654 3210 -_ZY XWV' });
     expect(await verifyRepairRequest({ canonicalUnsignedJson: text, signature: await sign(pair, text) }, context(publicKey), now)).toEqual({ accepted: false, reason: 'key_changed' });
   });
 
@@ -116,6 +116,9 @@ describe('K3-308 signed session repair request (ADR 0010)', () => {
   it('refuses to build a request with characters outside the allowed sets', () => {
     expect(() => canonicalRepairRequest({ ...fields, roomId: 'room"x' })).toThrow();
     expect(() => canonicalRepairRequest({ ...fields, nonce: 'a/b' })).toThrow();
+    // The identity reference is the fingerprint as shown to people, never another encoding.
+    expect(() => canonicalRepairRequest({ ...fields, requesterIdentityReference: 'aWRlbnRpdHktcmVmZXJlbmNlLWZpeHR1cmU' })).toThrow();
+    expect(() => canonicalRepairRequest({ ...fields, requesterIdentityReference: `${fields.requesterIdentityReference} ` })).toThrow();
   });
 });
 

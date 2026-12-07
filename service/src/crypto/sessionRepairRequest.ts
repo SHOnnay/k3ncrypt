@@ -49,6 +49,8 @@ export type RepairRequestVerdict =
     | { readonly accepted: false; readonly reason: RepairRequestIgnoredReason };
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** The identity fingerprint as shown to people (same form as ROOM-MESSAGE-V1); spaces need no JSON escaping. */
+const IDENTITY_REFERENCE = /^K3 (?:[A-Z0-9_-]{4} ){10}[A-Z0-9_-]{3}$/;
 const NONCE = /^[A-Za-z0-9_-]{22}$/;
 const SIGNATURE = /^[A-Za-z0-9_+/-]{40,128}={0,2}$/;
 const FIELD_ORDER = ['version', 'purpose', 'roomId', 'requesterRoutingId', 'targetRoutingId', 'requesterIdentityReference', 'nonce', 'createdAt', 'expiresAt'] as const;
@@ -57,9 +59,10 @@ const validTime = (value: unknown): value is number => typeof value === 'number'
 
 /** The exact text that is signed. Throws when a field is outside its allowed characters or range. */
 export const canonicalRepairRequest = (fields: RepairRequestFields): string => {
-    for (const id of [fields.roomId, fields.requesterRoutingId, fields.targetRoutingId, fields.requesterIdentityReference]) {
+    for (const id of [fields.roomId, fields.requesterRoutingId, fields.targetRoutingId]) {
         if (!ID.test(id)) throw new Error('Invalid session repair request field.');
     }
+    if (!IDENTITY_REFERENCE.test(fields.requesterIdentityReference)) throw new Error('Invalid session repair request field.');
     if (!NONCE.test(fields.nonce) || !validTime(fields.createdAt) || !validTime(fields.expiresAt)) throw new Error('Invalid session repair request field.');
     // Insertion order is the fixed field order; JSON.stringify adds no whitespace and, for these characters, no escapes.
     return JSON.stringify({
