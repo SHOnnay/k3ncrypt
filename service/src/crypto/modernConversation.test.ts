@@ -1614,7 +1614,7 @@ it('K3-308 N (ADR 0010 A2): accepts a kind 4 session-start invisibly, commits th
     await conversation.close(false);
 });
 
-it('K3-308 N: keeps an authenticated kind 4 frame with a body, or a future kind, out of history', async () => {
+it('K3-308 N: drops an authenticated kind 4 frame with a body, or an unknown kind, and delivers the next message', async () => {
     jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
     jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
     const storage = new Storage();
@@ -1633,10 +1633,19 @@ it('K3-308 N: keeps an authenticated kind 4 frame with a body, or a future kind,
     decryptedBytes = await frame(4);
     await expect(receiveDecision(conversation, makeEnvelope('opaque-start-with-body'), remoteAddress))
         .resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'authenticated-invalid' });
+    // Owner 2026-12-07 (forward compatibility): an unknown kind is dropped with a terminal answer, never held as
+    // retryable, because a held delivery blocks every later message in the chat (relay replay stops at it).
     decryptedBytes = await frame(5);
-    await expect(receiveDecision(conversation, makeEnvelope('opaque-future-kind'), remoteAddress)).resolves.toEqual({ outcome: 'retryable' });
+    await expect(receiveDecision(conversation, makeEnvelope('opaque-future-kind'), remoteAddress))
+        .resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'unsupported-message' });
     expect(received).toEqual([]);
     expect(await storage.read('product-messages', room)).toBeUndefined();
+    const next = encodeRoomMessageV1({ roomId: room, senderIdentityReference: await remoteCommitment(),
+        recipientIdentityReference: own.ownFingerprint, eventId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd5', kind: 'text',
+        payload: new TextEncoder().encode('after the unknown kind') });
+    decryptedBytes = new Uint8Array([1, 1, ...next]);
+    await expect(receiveDecision(conversation, makeEnvelope('opaque-after-unknown'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+    expect(received).toEqual(['after the unknown kind']);
     await conversation.close(false);
 });
 

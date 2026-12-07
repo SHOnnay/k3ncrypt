@@ -1858,7 +1858,11 @@ export class ModernConversation {
                         // A future authenticated wrapper may become readable after an
                         // upgrade. Keep it retryable instead of irreversibly tombstoning
                         // the sender's potentially legitimate event.
-                        if (error.failure === 'unsupported-version' || error.failure === 'unsupported-kind') throw error;
+                        if (error.failure === 'unsupported-version') throw error;
+                        // Owner 2026-12-07 (K3-308 forward compatibility): an unknown frame kind is answered terminally.
+                        // Held as retryable it would block every later message in the chat, because the relay's
+                        // mailbox replay stops at a retryable delivery. The sender is told it was not delivered.
+                        if (error.failure === 'unsupported-kind') throw new PermanentInboundRejection('unsupported-message', error.message);
                         const reasonClass = error.failure === 'legacy-forbidden'
                             ? 'unsupported-message' : 'authenticated-invalid';
                         throw new PermanentInboundRejection(reasonClass, error.message);
