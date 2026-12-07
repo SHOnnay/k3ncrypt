@@ -64,7 +64,9 @@ const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
 const SESSION_RENEWAL_RECORD = 'conversation-session-renewal';
 import { REPAIR_NONCE_GRACE_MS, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterRepair, appendSessionArchive, decideRepair, readSessionArchive, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout } from './sessionRepair';
-import { canonicalRepairRequest, parseRepairRequest, REPAIR_REQUEST_MAX_LIFETIME_MS, verifyRepairRequest } from './sessionRepairRequest';
+import { canonicalRepairRequest, parseRepairRequest, REPAIR_REQUEST_CLOCK_SKEW_MS, REPAIR_REQUEST_MAX_LIFETIME_MS, verifyRepairRequest } from './sessionRepairRequest';
+/** Check LOW (K3-308): cap on pinned-key reads triggered by repair requests, per chat per hour (as Android). */
+const PINNED_KEY_READS_PER_HOUR = 6;
 const JOIN_INTRODUCTION_RECORD = 'conversation-join-introduction';
 const JOIN_INTRODUCTION_SEEN_RECORD = 'conversation-join-introduction-seen';
 const JOIN_INTRODUCTION_MAGIC = new Uint8Array([0x00, 0x4b, 0x33, 0x4e, 0x43, 0x49, 0x01]);
@@ -118,6 +120,8 @@ export interface SignedModernInvitation {
 type UnsignedModernInvitation = Omit<SignedModernInvitation, 'signature'>;
 const INVITATION_DOMAIN = 'K3NCRYPT_FIRST_CONTACT_INVITATION_V2\0';
 const canonicalInvitation = (event: UnsignedModernInvitation): Uint8Array => encoder.encode(`${INVITATION_DOMAIN}${JSON.stringify(event)}`);
+/** A normal (not pre-key) message arrived while there is no session and no archived session opens it. */
+class NoSessionForMessage extends Error { constructor() { super('No session for a normal message.'); } }
 const canonicalSignatureEncoding = (signature: string): string => signature.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 const parseSessionRenewal = (bytes: ArrayBuffer | undefined): SessionRenewal | undefined => {
     if (!bytes) return undefined;
@@ -455,6 +459,8 @@ export class ModernConversation {
     private readonly inboundLockAbort = new AbortController();
     private localAddress?: string;
     private localIdentityId?: string;
+    /** Pinned-key reads triggered by repair requests in the last hour (memory only; check LOW). */
+    private repairKeyReads: number[] = [];
     /** Test builds only: the global hook this conversation installed, removed again on close. */
     private testOnlyRepairHook?: () => Promise<boolean>;
     private userScope?: string;
@@ -1997,6 +2003,9 @@ export class ModernConversation {
                 if (firstSession && await openFromArchive()) {
                     // opened on an archived session
                 } else if (firstSession) {
+                    // ADR 0010 check finding 4: with no session, only a pre-key message can start one. A normal message no
+                    // archived session opens can never be opened, so it is quarantined at once instead of held as retryable.
+                    if (!isPreKeyWire(wireText)) throw new NoSessionForMessage();
                     await this.runtime.establishInboundSessionAndCommit(this.roomId, bundle!.identity.curve25519, wireText, buildAcceptanceUpdates);
                 } else {
                     try { await this.runtime.decryptAndCommitInbound('message', envelope, buildAcceptanceUpdates); }
@@ -2006,7 +2015,8 @@ export class ModernConversation {
                     }
                 }
             } catch (error) {
-                const undecryptable = !firstSession && error instanceof VodozemacBoundaryError && error.code === 'INVALID_CIPHERTEXT';
+                const noSession = error instanceof NoSessionForMessage;
+                const undecryptable = noSession || (!firstSession && error instanceof VodozemacBoundaryError && error.code === 'INVALID_CIPHERTEXT');
                 // K3-307: a fresh pre-key session from this contact, inside an open repair window, signed by the same
                 // checked identity key, replaces the broken one. A different key goes to the identity-change check.
                 if (undecryptable && priorSessionId && isPreKeyWire(wireText)) {
@@ -2025,7 +2035,7 @@ export class ModernConversation {
                 // Independent check finding 3: a pre-key message never opens a window for itself (only a broken
                 // message on the established session does), so a fresh session can never authorise its own replacement.
                 if (undecryptable && !isPreKeyWire(wireText)) void this.requestRepairAfterUndecryptable();
-                if (undecryptable && await this.quarantineUndecryptable(m1, seenBytes, seen, legacyDigest, m1ReplayState)) {
+                if (undecryptable && await this.quarantineUndecryptable(m1, seenBytes, seen, legacyDigest, m1ReplayState, noSession)) {
                     this.lastInboundFailureCategory = 'quarantined-undecryptable';
                     throw new PermanentInboundRejection('authenticated-invalid', 'An undecryptable message was replaced by a visible marker.');
                 }
@@ -2166,12 +2176,23 @@ export class ModernConversation {
         const text = authenticatedRequest && typeof authenticatedRequest === 'object' ? (authenticatedRequest as Record<string, unknown>).canonicalUnsignedJson : undefined;
         const parsed = typeof text === 'string' ? parseRepairRequest(text) : undefined;
         if (!parsed) return false;
-        return this.deliveryMutex.runExclusive(async () => {
+        // Check LOW: under the receive lock too (receive -> delivery, the same order as every receive), so a message being
+        // opened on the session never races its retirement; the compare-and-swap below stays the last line.
+        return this.receiveMutex.runExclusive(() => this.deliveryMutex.runExclusive(async () => {
             const contact = await this.getContact();
             if (!repairEligible(contact) || this.sessionHealth !== 'healthy' || !this.runtime.activeSessionId) return false;
             // Read-only refusals before any network read (the compare-and-swap below checks again): replay, hourly limit.
             if (await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, parsed.nonce)) return false;
             if (!mayHonourRequest(parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!)), contact, Date.now())) return false;
+            // Check LOW: what needs no key is refused before the network read (the verifier checks it all again), and the
+            // pinned-key read itself is capped per chat, so a stream of forged requests cannot drive fetches.
+            const early = Date.now(), lifetime = parsed.expiresAt - parsed.createdAt;
+            if (parsed.roomId !== this.roomId || parsed.targetRoutingId !== this.localAddress || parsed.requesterRoutingId !== this.remoteAddress ||
+                parsed.requesterIdentityReference !== contact.identityId || lifetime < 0 || lifetime > REPAIR_REQUEST_MAX_LIFETIME_MS ||
+                early < parsed.createdAt - REPAIR_REQUEST_CLOCK_SKEW_MS || early > parsed.expiresAt + REPAIR_REQUEST_CLOCK_SKEW_MS) return false;
+            this.repairKeyReads = this.repairKeyReads.filter((at) => at <= early && early - at < 60 * 60_000);
+            if (this.repairKeyReads.length >= PINNED_KEY_READS_PER_HOUR) return false;
+            this.repairKeyReads.push(early);
             await this.assertCurrentDeviceTrust();
             const bundle = validateVodozemacPublicBundle(await fetchVodozemacBundle(this.roomId!, this.capability!, this.remoteAddress!));
             if (await fingerprintVodozemacIdentity(bundle.identity) !== contact.identityId) return false; // a changed key is never repaired automatically
@@ -2210,7 +2231,7 @@ export class ModernConversation {
             await this.cleanupRetiredSession(this.roomId!);
             this.sessionRepairObserver?.(SESSION_RENEWED_NOTE);
             return true;
-        });
+        }));
     }
 
     /**
@@ -2219,11 +2240,11 @@ export class ModernConversation {
      * markers so it can never be counted twice. The session is untouched (the failed decrypt was not committed).
      */
     private async quarantineUndecryptable(m1: string, seenBytes: ArrayBuffer | undefined, seen: string[], legacyDigest: string,
-        m1ReplayState: Parameters<typeof prepareReplayAppend>[2]): Promise<boolean> {
+        m1ReplayState: Parameters<typeof prepareReplayAppend>[2], atOnce = false): Promise<boolean> {
         if (!this.roomId || !this.onMessage || !this.storage.compareAndSwapRecords) return false;
         const failureBytes = await this.storage.read(INBOUND_FAILURE_RECORD, this.roomId);
         const failures = parseList<{ id: string; count: number }>(failureBytes).filter((entry) => entry && typeof entry.id === 'string');
-        const count = (failures.find((entry) => entry.id === m1)?.count ?? 0) + 1;
+        const count = atOnce ? UNDECRYPTABLE_ATTEMPTS : (failures.find((entry) => entry.id === m1)?.count ?? 0) + 1;
         const nextFailures = [...failures.filter((entry) => entry.id !== m1), ...(count < UNDECRYPTABLE_ATTEMPTS ? [{ id: m1, count }] : [])].slice(-32);
         const failureUpdate: SecureRecordUpdate = { recordType: INBOUND_FAILURE_RECORD, recordId: this.roomId, expected: failureBytes, next: asBytes(nextFailures) };
         if (count < UNDECRYPTABLE_ATTEMPTS) { await this.storage.compareAndSwapRecords([failureUpdate]); return false; }

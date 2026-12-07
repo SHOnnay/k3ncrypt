@@ -1434,7 +1434,7 @@ it('latches authenticated V1 per room and pinned identity, then sends V1 offline
         recipientIdentityReference: own.ownFingerprint, eventId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', kind: 'text',
         payload: new TextEncoder().encode('authenticated V1') });
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-latch-first' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-latch-first' }) } };
     decryptedBytes = new Uint8Array([1, 1, ...v1]);
     await expect(receiveFirstMessage(first, envelope, remoteAddress)).resolves.toBe(true);
     await expect(readRoomMessageVersionFloor(storage, room, await remoteCommitment())).resolves.toBe(1);
@@ -1570,13 +1570,13 @@ it('terminally rejects legacy after the floor is latched and accepts the next va
     const storage = new Storage();
     const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
     const own = await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage));
-    const makeEnvelope = (tag: string): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: tag }) } });
+    const makeEnvelope = (tag: string, messageType = 1): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
+        olmMessage: JSON.stringify({ version: 1, message_type: messageType, ciphertext: tag }) } });
     const establish = encodeRoomMessageV1({ roomId: room, senderIdentityReference: await remoteCommitment(),
         recipientIdentityReference: own.ownFingerprint, eventId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', kind: 'text',
         payload: new TextEncoder().encode('establish floor') });
     decryptedBytes = new Uint8Array([1, 1, ...establish]);
-    await expect(receiveFirstMessage(conversation, makeEnvelope('opaque-latch-establish'), remoteAddress)).resolves.toBe(true);
+    await expect(receiveFirstMessage(conversation, makeEnvelope('opaque-latch-establish', 0), remoteAddress)).resolves.toBe(true);
     const legacy = new TextEncoder().encode('late legacy from prior mailbox');
     decryptedBytes = new Uint8Array([1, 1, ...legacy]);
     await expect(receiveDecision(conversation, makeEnvelope('opaque-late-legacy'), remoteAddress)).resolves.toEqual({
@@ -1599,14 +1599,14 @@ it('K3-308 N (ADR 0010 A2): accepts a kind 4 session-start invisibly, commits th
     const received: string[] = [];
     const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
     const own = await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage, received));
-    const makeEnvelope = (tag: string): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: tag }) } });
+    const makeEnvelope = (tag: string, messageType = 1): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
+        olmMessage: JSON.stringify({ version: 1, message_type: messageType, ciphertext: tag }) } });
     const sessionStart = encodeRoomMessageV1({ roomId: room, senderIdentityReference: await remoteCommitment(),
         recipientIdentityReference: own.ownFingerprint, eventId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4', kind: 'text', payload: new Uint8Array() });
     sessionStart[new TextEncoder().encode('K3NCRYPT/ROOM-MESSAGE\0').byteLength + 1] = 4;
     decryptedBytes = new Uint8Array([1, 1, ...sessionStart]);
 
-    await expect(receiveDecision(conversation, makeEnvelope('opaque-session-start'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+    await expect(receiveDecision(conversation, makeEnvelope('opaque-session-start', 0), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
     expect(await storage.read('vodozemac-session', room)).toBeDefined();
     expect(await storage.read('product-messages', room)).toBeUndefined();
     expect(received).toEqual([]);
@@ -1630,8 +1630,8 @@ it('K3-308 N: drops an authenticated kind 4 frame with a body, or an unknown kin
     const received: string[] = [];
     const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
     const own = await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage, received));
-    const makeEnvelope = (tag: string): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: tag }) } });
+    const makeEnvelope = (tag: string, messageType = 1): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
+        olmMessage: JSON.stringify({ version: 1, message_type: messageType, ciphertext: tag }) } });
     const frame = async (kindByte: number) => {
         const bytes = encodeRoomMessageV1({ roomId: room, senderIdentityReference: await remoteCommitment(),
             recipientIdentityReference: own.ownFingerprint, eventId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc4', kind: 'text',
@@ -1640,12 +1640,12 @@ it('K3-308 N: drops an authenticated kind 4 frame with a body, or an unknown kin
         return new Uint8Array([1, 1, ...bytes]);
     };
     decryptedBytes = await frame(4);
-    await expect(receiveDecision(conversation, makeEnvelope('opaque-start-with-body'), remoteAddress))
+    await expect(receiveDecision(conversation, makeEnvelope('opaque-start-with-body', 0), remoteAddress))
         .resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'authenticated-invalid' });
     // Owner 2026-12-07 (forward compatibility): an unknown kind is dropped with a terminal answer, never held as
     // retryable, because a held delivery blocks every later message in the chat (relay replay stops at it).
     decryptedBytes = await frame(5);
-    await expect(receiveDecision(conversation, makeEnvelope('opaque-future-kind'), remoteAddress))
+    await expect(receiveDecision(conversation, makeEnvelope('opaque-future-kind', 0), remoteAddress))
         .resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'unsupported-message' });
     expect(received).toEqual([]);
     expect(await storage.read('product-messages', room)).toBeUndefined();
@@ -1653,7 +1653,7 @@ it('K3-308 N: drops an authenticated kind 4 frame with a body, or an unknown kin
         recipientIdentityReference: own.ownFingerprint, eventId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd5', kind: 'text',
         payload: new TextEncoder().encode('after the unknown kind') });
     decryptedBytes = new Uint8Array([1, 1, ...next]);
-    await expect(receiveDecision(conversation, makeEnvelope('opaque-after-unknown'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+    await expect(receiveDecision(conversation, makeEnvelope('opaque-after-unknown', 0), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
     expect(received).toEqual(['after the unknown kind']);
     await conversation.close(false);
 });
@@ -1707,7 +1707,7 @@ it('rejects a wrong-room first-prekey wrapper before durable account, session, m
         eventId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', kind: 'text', payload: new TextEncoder().encode('must reject') });
     decryptedBytes = new Uint8Array([1, 1, ...wrongRoom]);
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-wrong-room' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-wrong-room' }) } };
     await expect(receiveDecision(conversation, envelope, remoteAddress)).resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'authenticated-invalid' });
     expect(await storage.read('vodozemac-account', 'local')).toEqual(accountBefore);
     expect(await storage.read('vodozemac-session', room)).toBeUndefined();
@@ -1732,7 +1732,7 @@ it('rolls back every first-prekey acceptance record on transaction abort and acc
         payload: new TextEncoder().encode('retry after atomic abort') });
     decryptedBytes = new Uint8Array([1, 1, ...wrapper]);
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-transaction-retry' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-transaction-retry' }) } };
     storage.failNextCas = 'before';
     await expect(receiveFirstMessage(conversation, envelope, remoteAddress)).rejects.toThrow();
     expect(await storage.read('vodozemac-account', 'local')).toEqual(accountBefore);
@@ -1772,7 +1772,7 @@ it('resolves uncertain first-prekey transaction completion only after all durabl
         payload: new TextEncoder().encode('durably committed once') });
     decryptedBytes = new Uint8Array([1, 1, ...wrapper]);
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-uncertain-first-prekey' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-uncertain-first-prekey' }) } };
     storage.failNextCas = 'after';
     await expect(receiveFirstMessage(conversation, envelope, remoteAddress)).resolves.toBe(true);
     expect(received).toEqual(['durably committed once']);
@@ -1801,7 +1801,7 @@ it('rejects an established-session cross-room file reference before the applicat
         payload: new TextEncoder().encode('establish') });
     decryptedBytes = new Uint8Array([1, 1, ...good]);
     const first: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-first' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-first' }) } };
     await expect(receiveFirstMessage(conversation, first, remoteAddress)).resolves.toBe(true);
     const messagesBefore = await storage.read('product-messages', room);
     const sessionBefore = await storage.read('vodozemac-session', room);
@@ -1834,7 +1834,7 @@ it('rejects a valid-room first-prekey wrapper whose claimed sender identity is n
         payload: new TextEncoder().encode('forged identity') });
     decryptedBytes = new Uint8Array([1, 1, ...forged]);
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-forged-first' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-forged-first' }) } };
     await expect(receiveDecision(conversation, envelope, remoteAddress)).resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'authenticated-invalid' });
     expect(await storage.read('vodozemac-account', 'local')).toEqual(accountBefore);
     expect(await storage.read('vodozemac-session', room)).toBeUndefined();
@@ -1859,7 +1859,7 @@ it('rejects an established-session wrapper claiming another K3 identity before a
         payload: new TextEncoder().encode('establish') });
     decryptedBytes = new Uint8Array([1, 1, ...establish]);
     const first: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-establish' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-establish' }) } };
     await expect(receiveFirstMessage(conversation, first, remoteAddress)).resolves.toBe(true);
     const messagesBefore = await storage.read('product-messages', room);
     const sessionBefore = await storage.read('vodozemac-session', room);
@@ -1920,7 +1920,7 @@ it('rejects first-session and established-session delivery while contact identit
     await setContactChangeStatus(firstStorage, remoteAddress, 'changed-pending-review');
     const pinnedBefore = await firstStorage.read('contact-identity', remoteAddress);
     const firstEnvelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-changed-first' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-changed-first' }) } };
     await expect(receiveDecision(first, firstEnvelope, remoteAddress)).resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'identity-changed' });
     expect(await firstStorage.read('contact-identity', remoteAddress)).toEqual(pinnedBefore);
     expect(await firstStorage.read('vodozemac-session', room)).toBeUndefined();
@@ -2025,7 +2025,7 @@ it('deduplicates authenticated event identity within its room and rejects confli
         recipientIdentityReference: own.ownFingerprint, eventId, kind: 'text', payload: new TextEncoder().encode('once') });
     decryptedBytes = new Uint8Array([1, 1, ...wrapper]);
     const first: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-event-first' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-event-first' }) } };
     await expect(receiveFirstMessage(conversation, first, remoteAddress)).resolves.toBe(true);
     expect(consumer).toHaveBeenCalledTimes(1);
 
@@ -2061,7 +2061,7 @@ it('K3-308: a re-sent copy (same frame id, new ciphertext) is shown once, even a
         olmMessage: JSON.stringify({ version: 1, message_type: type, ciphertext }) } });
     const original = await frame(0, 'sent before the repair');
     decryptedBytes = new Uint8Array([1, 1, ...original]);
-    await expect(receiveFirstMessage(conversation, envelope('opaque-original'), remoteAddress)).resolves.toBe(true);
+    await expect(receiveFirstMessage(conversation, envelope('opaque-original', 0), remoteAddress)).resolves.toBe(true);
     for (let n = 1; n <= 60; n++) {
         decryptedBytes = new Uint8Array([1, 1, ...await frame(n, `newer ${n}`)]);
         await expect(receiveDecision(conversation, envelope(`opaque-newer-${n}`), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
@@ -2085,7 +2085,7 @@ it('migrates a 20000-marker vault without eviction and durably accepts new messa
         recipientIdentityReference: own.ownFingerprint, eventId: '12121212-1212-4212-8212-121212121212', kind: 'text',
         payload: new TextEncoder().encode('cap evidence message') });
     const acceptedEnvelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-replay-cap-accepted' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-replay-cap-accepted' }) } };
     decryptedBytes = new Uint8Array([1, 1, ...wrapper]);
     await expect(receiveFirstMessage(conversation, acceptedEnvelope, remoteAddress)).resolves.toBe(true);
     const acceptedM1 = await envelopeIdForEnvelope(room, acceptedEnvelope);
@@ -2177,7 +2177,7 @@ it('maps a strict authenticated legacy frame to terminal unsupported-message wit
     await conversation.verifyContact(true);
     decryptedBytes = new Uint8Array([1, 1, ...new TextEncoder().encode('legacy but authenticated')]);
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-strict-legacy' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-strict-legacy' }) } };
 
     await expect(receiveDecision(conversation, envelope, remoteAddress)).resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'unsupported-message' });
     expect(delivered).not.toHaveBeenCalled();
@@ -2198,7 +2198,7 @@ it('keeps an authenticated future room-wrapper version retryable without durable
     futureVersion[new TextEncoder().encode('K3NCRYPT/ROOM-MESSAGE\0').byteLength] = 2;
     decryptedBytes = new Uint8Array([1, 1, ...futureVersion]);
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'authenticated-future-wrapper' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'authenticated-future-wrapper' }) } };
     const accountBefore = await storage.read('vodozemac-account', 'local');
 
     await expect(receiveDecision(conversation, envelope, remoteAddress)).resolves.toEqual({ outcome: 'retryable' });
@@ -2225,7 +2225,7 @@ it('quarantines a poisoned envelope as a visible marker and keeps delivering lat
     const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
     await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage, received));
     const envelope = (ciphertext: string): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1',
-        data: { version: 1, olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext }) } });
+        data: { version: 1, olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext }) } });
     poisonedCiphertext = 'poisoned-envelope';
     try {
         for (let attempt = 1; attempt < UNDECRYPTABLE_ATTEMPTS; attempt += 1) {
@@ -2271,7 +2271,7 @@ it('keeps an uncertain durable receive retryable and accepts it after storage re
         recipientIdentityReference: own.ownFingerprint, eventId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', kind: 'text',
         payload: new TextEncoder().encode('retry the same mailbox event') });
     const envelope: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext: 'opaque-db-retry' }) } };
+        olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'opaque-db-retry' }) } };
     storage.failNextCas = 'before';
     decryptedBytes = new Uint8Array([1, 1, ...wrapper]);
 
@@ -2765,6 +2765,20 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
         await conversation.close();
     });
 
+    it('a forged stream cannot drive pinned-key reads: key-free checks first, then at most 6 reads an hour', async () => {
+        const { conversation } = await established();
+        const base = jest.mocked(fetchVodozemacBundle).mock.calls.length;
+        await expect(conversation.honourSessionRepairRequest((await signedRequest({ roomId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' })).request)).resolves.toBe(false);
+        expect(jest.mocked(fetchVodozemacBundle).mock.calls.length).toBe(base);
+        const forger = generateKeyPairSync('ed25519');
+        for (let n = 0; n < 6; n += 1) await expect(conversation.honourSessionRepairRequest((await signedRequest({}, forger)).request)).resolves.toBe(false);
+        expect(jest.mocked(fetchVodozemacBundle).mock.calls.length).toBe(base + 6);
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(false); // capped
+        expect(jest.mocked(fetchVodozemacBundle).mock.calls.length).toBe(base + 6);
+        expect(conversation.hasEstablishedSession()).toBe(true);
+        await conversation.close();
+    });
+
     it('removing the contact removes the archive and the repair count', async () => {
         const { conversation, storage } = await established();
         await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
@@ -2812,6 +2826,18 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
             const types = commits.mock.calls.map((call) => call[0].map((update) => update.recordType));
             expect(types).toContainEqual(expect.arrayContaining([SESSION_ARCHIVE_RECORD]));
             expect(types.flat()).not.toContain('vodozemac-session'); // the archive advanced; the active session was not written
+        } finally { archiveOnly.clear(); await conversation.close(); }
+    });
+
+    it('with no session, a normal message no archive opens is quarantined at once, never held as retryable', async () => {
+        const { conversation, received } = await established();
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
+        archiveOnly.set('no-session-no-archive', 7); // no stored session has tag 7
+        try {
+            await expect(receiveDecision(conversation, normal('no-session-no-archive'), remoteAddress))
+                .resolves.toEqual({ outcome: 'permanent-rejection', reasonClass: 'authenticated-invalid' });
+            expect(received).toHaveLength(1); // the visible "could not be decrypted" marker
+            expect(conversation.hasEstablishedSession()).toBe(false);
         } finally { archiveOnly.clear(); await conversation.close(); }
     });
 
