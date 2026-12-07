@@ -131,7 +131,9 @@ describe('shared fixture protocol-fixtures/v1/session-repair-request.json (Andro
   it('accepts the accepted case', async () => {
     expect(await verifyRepairRequest(fixture.accepted.request, fixtureContext(), fixture.now)).toEqual(fixture.accepted.expected);
   });
-  it.each(fixture.rejected.map((c: { name: string }) => [c.name, c]))('ignores %s with the fixture reason', async (_name, c) => {
-    expect(await verifyRepairRequest(c.request, fixtureContext(), fixture.now)).toEqual({ accepted: false, reason: c.reason });
-  });
+  for (const c of fixture.rejected as Array<{ name: string; request: unknown; reason: string }>) {
+    it(`ignores ${c.name} with the fixture reason`, async () => {
+      expect(await verifyRepairRequest(c.request, fixtureContext(), fixture.now)).toEqual({ accepted: false, reason: c.reason });
+    });
+  }
 });
