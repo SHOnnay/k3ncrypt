@@ -3,7 +3,14 @@ import type { Db } from 'mongodb';
 import { FILE_LIMITS as L, exact, reservationBytes, sealed, validateFileContext, type FileBinding, type FileStatus, type WireObject } from '../../service/src/files/protocol';
 import type { AuthenticatedContext } from '../security/authorizationContext';
 import { ledgerPurgeAt } from '../db/retention';
-export interface StoredFile extends FileStatus { reserved: number; chunks: Record<string, { nonce: string; bytes: number }>; }
+/** releasedAt (K3-209): server-only; set once by the recipient's release, never part of the status answer. */
+export interface StoredFile extends FileStatus { reserved: number; chunks: Record<string, { nonce: string; bytes: number }>; releasedAt?: number; }
+/**
+ * K3-209 option A: after the recipient's release the ciphertext stays readable this long, so a save that fails after the
+ * release (or the recipient's retry) can still fetch it. Then reads see 'expired' and the next commit frees quota and bytes.
+ */
+export const RELEASE_GRACE = 10 * 60 * 1000;
+const goneAt = (f: StoredFile): number => f.releasedAt === undefined ? f.expiresAt : Math.min(f.expiresAt, f.releasedAt + RELEASE_GRACE);
 export interface FileObjectWrite { transferId: string; index: number; value: WireObject; }
 export interface FileLedger { _id: string; revision: number; transfers: StoredFile[]; }
 export interface FileLedgerPersistence { read(account: string): Promise<FileLedger | undefined>; locate(id: string): Promise<FileLedger | undefined>; replace(before: FileLedger | undefined, after: FileLedger, object?: FileObjectWrite): Promise<boolean>; object(account: string, transferId: string, index: number): Promise<WireObject | undefined>; accounts(): AsyncIterable<string>; }
@@ -16,9 +23,9 @@ const view = (f: StoredFile): FileStatus => ({ version: 2, context: { ...f.conte
  */
 const storedSpaceFreesAt = (transfers: readonly StoredFile[], needed: number): number | undefined => {
     let freed = 0;
-    for (const f of [...transfers].filter(t => t.reserved > 0).sort((a, b) => a.expiresAt - b.expiresAt)) {
+    for (const f of [...transfers].filter(t => t.reserved > 0).sort((a, b) => goneAt(a) - goneAt(b))) {
         freed += f.reserved;
-        if (freed >= needed) return f.expiresAt;
+        if (freed >= needed) return goneAt(f);
     }
     return undefined;
 };
@@ -26,7 +33,7 @@ const storedSpaceFreesAt = (transfers: readonly StoredFile[], needed: number): n
 export class FileLedgerService {
     constructor(private readonly persistence: FileLedgerPersistence, private readonly identity: (conversation: string, participant: string) => Promise<string | undefined>, private readonly now: () => number = Date.now) {}
     private expire(ledger: FileLedger): void {
-        for (const f of ledger.transfers) if (f.expiresAt <= this.now()) { f.state = 'expired'; f.reserved = 0; f.chunks = {}; delete f.manifest; }
+        for (const f of ledger.transfers) if (goneAt(f) <= this.now()) { f.state = 'expired'; f.reserved = 0; f.chunks = {}; delete f.manifest; }
         ledger.transfers = ledger.transfers.filter(f => f.expiresAt + L.TRANSFER_EXPIRY > this.now());
     }
     private async atomic<T>(account: string, change: (value: FileLedger) => T | Promise<T>, object?: FileObjectWrite, beforeCommit?: () => Promise<void>): Promise<T> {
@@ -112,7 +119,7 @@ export class FileLedgerService {
         checkWriteExpiry();
         return result;
     }
-    private live(f: StoredFile): void { if (f.state === 'expired' || f.expiresAt <= this.now()) throw new FileError('expired'); if (f.state === 'canceled') throw new FileError('canceled'); }
+    private live(f: StoredFile): void { if (f.state === 'expired' || goneAt(f) <= this.now()) throw new FileError('expired'); if (f.state === 'canceled') throw new FileError('canceled'); }
     status(auth: AuthenticatedContext, id: string): Promise<FileStatus> { return this.access(auth, id, 'attachment:read', f => { const result = view(f); if (auth.participantId !== f.context.senderParticipantId && f.state !== 'available') delete result.manifest; return result; }, undefined, true); }
     put(auth: AuthenticatedContext, id: string, index: 'manifest' | number, object: WireObject): Promise<FileStatus> {
         return this.access(auth, id, 'attachment:write', async (f, account) => {
@@ -133,18 +140,20 @@ export class FileLedgerService {
     chunk(auth: AuthenticatedContext, id: string, index: number): Promise<WireObject> { return this.access(auth, id, 'attachment:read', async (f, account) => { this.live(f); if (auth.participantId !== f.context.recipientParticipantId) deny(); if (f.state !== 'available') throw new FileError('incomplete'); if (!Number.isInteger(index) || index < 0 || index >= f.context.chunkCount || !f.chunks[String(index)]) throw new FileError('limits'); const object = await this.persistence.object(account, id, index); if (!object) throw new FileError('storage'); return object; }); }
     /**
      * Sender: cancel (any state). K3-209 option A: the bound recipient (same conversation, participant and identity,
-     * already authorized to read this file) releases a fully uploaded file after its verified download. The relay copy
-     * ends as if expired and the sender's reservation and stored bytes are freed in the same commit. The recipient can
-     * never touch an incomplete upload; after a cancel or expiry its release changes nothing.
+     * already authorized to read this file) releases a fully uploaded file after its verified download. The copy stays
+     * readable for RELEASE_GRACE, then ends as if expired; the next commit frees the reservation and stored bytes. The
+     * recipient can never touch an incomplete upload; after a cancel or expiry its release changes nothing.
      */
     cancel(auth: AuthenticatedContext, id: string): Promise<FileStatus> {
         return this.access(auth, id, 'attachment:delete', f => {
             const sender = auth.participantId === f.context.senderParticipantId && auth.identityReference === f.context.senderIdentityReference;
             if (!sender) {
                 if (f.state === 'incomplete') deny();
-                if (f.state !== 'available') return view(f);
-                f.state = 'expired';
-            } else if (f.state !== 'expired') f.state = 'canceled';
+                // Start the grace window once; a repeat never extends it. The answer stays today's 'available' status.
+                if (f.state === 'available' && f.releasedAt === undefined) f.releasedAt = this.now();
+                return view(f);
+            }
+            if (f.state !== 'expired') f.state = 'canceled';
             f.reserved = 0; f.chunks = {}; delete f.manifest; return view(f);
         });
     }

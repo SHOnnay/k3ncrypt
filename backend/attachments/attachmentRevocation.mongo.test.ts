@@ -9,7 +9,7 @@ import type { SignedLifecycleEvent } from '../security/lifecycleEvent';
 import { fingerprintVodozemacIdentity } from '../../service/src/identity/vodozemacIdentity';
 import { authenticateAttachment } from '../api/attachments/production';
 import { createFileRouter } from '../api/attachments/files';
-import { FileLedgerService, MongoFileLedgerPersistence, type FileLedger } from './fileLedger';
+import { FileLedgerService, MongoFileLedgerPersistence, RELEASE_GRACE, type FileLedger } from './fileLedger';
 import { MongoAttachmentPersistence } from './mongoAttachmentPersistence';
 import { AttachmentService, PersistentAttachmentDeliveryStore } from '../../service/src/attachments';
 import { AuthenticatedAttachmentService } from '../security/authenticatedAttachmentService';
@@ -255,7 +255,7 @@ suite('request-scoped attachment revocation using real signed devices and Mongo'
   }, 20000);
 
   // K3-209 option A: the recipient's signed DELETE after its download releases the file; only that recipient may.
-  test('K3-209: signed recipient release after download frees quota and ciphertext; third party and early release denied', async () => {
+  test('K3-209: signed recipient release keeps a 10-minute grace, then frees quota and ciphertext; third party and early release denied', async () => {
     const f = await fixture();
     const file = await f.service.create(await f.admitted(f.sender, 'attachment:create'), f.input);
     const id = file.context.transferId;
@@ -272,12 +272,25 @@ suite('request-scoped attachment revocation using real signed devices and Mongo'
     const download = await request(f.app).get('/files/' + id + '/chunks/0').set(await f.headers(f.recipient, 'attachment:read'));
     expect(download.status).toBe(200); expect(download.body).toEqual(chunk);
     expect(await f.persistence.object(f.sender.account, id, 0)).toEqual(chunk);
+    const before = await request(f.app).get('/files/' + id).set(await f.headers(f.recipient, 'attachment:read'));
     const released = await request(f.app).delete('/files/' + id).set(await f.headers(f.recipient, 'attachment:delete'));
-    expect(released.status).toBe(200); expect(released.body.state).toBe('expired');
+    expect(released.status).toBe(200); expect(released.body).toEqual(before.body); expect(released.body.state).toBe('available');
+    // Grace window: still readable, quota still held, and the status answer is the same as before the release.
+    const again = await request(f.app).get('/files/' + id + '/chunks/0').set(await f.headers(f.recipient, 'attachment:read'));
+    expect(again.status).toBe(200); expect(again.body).toEqual(chunk);
+    expect((await request(f.app).get('/files/' + id).set(await f.headers(f.recipient, 'attachment:read'))).body).toEqual(before.body);
+    const held = await database.collection<FileLedger>('file_ledgers_v2').findOne({ _id: f.sender.account });
+    expect(held!.transfers[0].reserved).toBeGreaterThan(0); expect(held!.transfers[0].releasedAt).toEqual(expect.any(Number));
+    expect((await request(f.app).delete('/files/' + id).set(await f.headers(f.recipient, 'attachment:delete'))).status).toBe(200);
+    expect((await database.collection<FileLedger>('file_ledgers_v2').findOne({ _id: f.sender.account }))!.transfers[0].releasedAt).toBe(held!.transfers[0].releasedAt);
+    // Move the release back past the grace window: reads fail as expired, the next commit frees quota and ciphertext.
+    await database.collection<FileLedger>('file_ledgers_v2').updateOne({ _id: f.sender.account }, { $set: { 'transfers.0.releasedAt': Date.now() - RELEASE_GRACE - 1 } });
+    expect((await request(f.app).get('/files/' + id + '/chunks/0').set(await f.headers(f.recipient, 'attachment:read'))).status).toBe(410);
+    expect(await f.persistence.object(f.sender.account, id, 0)).toEqual(chunk);
+    await f.service.cleanup();
     const ledger = await database.collection<FileLedger>('file_ledgers_v2').findOne({ _id: f.sender.account });
     expect(ledger!.transfers[0]).toMatchObject({ state: 'expired', reserved: 0, chunks: {} });
     expect(await f.persistence.object(f.sender.account, id, 0)).toBeUndefined();
-    expect((await request(f.app).get('/files/' + id + '/chunks/0').set(await f.headers(f.recipient, 'attachment:read'))).status).toBe(410);
     expect((await request(f.app).delete('/files/' + id).set(await f.headers(f.recipient, 'attachment:delete'))).status).toBe(200);
   }, 20000);
 

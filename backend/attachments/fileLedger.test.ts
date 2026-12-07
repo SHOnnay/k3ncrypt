@@ -203,28 +203,48 @@ test('a stored-bytes quota refusal carries retryAt, the expiry that frees enough
     expect(refusal).toMatchObject({ category: 'quota' });
     expect((refusal as { retryAt?: number }).retryAt).toBeUndefined();
 });
-// K3-209 option A: the authenticated recipient releases a fully uploaded file after its download; quota and bytes free at once.
+// K3-209 option A: the authenticated recipient releases a fully uploaded file after its download. The ciphertext stays
+// readable for a 10-minute grace window (a failed save can still fetch again), then the next commit purges it.
+const GRACE = 10 * 60 * 1000;
 const availableFile = async (size = 1) => {
     const f = await create(size); const id = f.context.transferId;
     await service.put(auth(), id, 'manifest', object(80, 1)); await service.put(auth(), id, 0, object(17, 2)); await service.complete(auth(), id);
     return id;
 };
-test('K3-209: recipient release frees the sender reservation and stored bytes in the same commit', async () => {
-    const id = await availableFile();
+test('K3-209: a release keeps the file readable and answers exactly as today during the grace window', async () => {
+    const id = await availableFile(); const before = await service.status(auth(bob), id);
+    await expect(service.cancel(auth(bob), id)).resolves.toEqual(before);
+    await expect(service.status(auth(bob), id)).resolves.toEqual(before);
+    await expect(service.status(auth(), id)).resolves.toMatchObject({ state: 'available', indices: [0] });
+    now += GRACE - 1;
     await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(object(17, 2));
-    await expect(service.cancel(auth(bob), id)).resolves.toMatchObject({ state: 'expired', indices: [] });
+    expect(persistence.records.get('account-alice')!.transfers[0].reserved).toBeGreaterThan(0);
+});
+test('K3-209: after the grace window reads fail as expired and the next commit frees reservation and stored bytes', async () => {
+    const id = await availableFile(); await service.cancel(auth(bob), id);
+    now += GRACE;
+    await expect(service.chunk(auth(bob), id, 0)).rejects.toThrow('expired');
+    await expect(service.status(auth(bob), id)).resolves.toMatchObject({ state: 'expired', indices: [] });
+    expect(persistence.records.get('account-alice')!.transfers[0].reserved).toBeGreaterThan(0);
+    await service.cleanup();
     expect(persistence.records.get('account-alice')!.transfers[0]).toMatchObject({ state: 'expired', reserved: 0, chunks: {} });
     expect(persistence.records.get('account-alice')!.transfers[0]).not.toHaveProperty('manifest');
     expect([...persistence.objects.keys()].some(k => k.includes(id))).toBe(false);
-    await expect(service.chunk(auth(bob), id, 0)).rejects.toThrow('expired');
-    await expect(service.status(auth(bob), id)).resolves.toMatchObject({ state: 'expired' });
     await expect(service.cancel(auth(bob), id)).resolves.toMatchObject({ state: 'expired' });
 });
-test('K3-209: a released file no longer blocks the next upload on the stored-bytes quota', async () => {
+test('K3-209: a repeated release does not extend the grace window', async () => {
+    const id = await availableFile(); await service.cancel(auth(bob), id);
+    now += GRACE - 1000; await service.cancel(auth(bob), id);
+    now += 1000;
+    await expect(service.chunk(auth(bob), id, 0)).rejects.toThrow('expired');
+});
+test('K3-209: quota frees at the purge, not at the release; a quota refusal says when the grace ends', async () => {
     const MiB = 1024 * 1024; const createdAt = now - 3_600_000; const transferId = randomUUID();
     persistence.records.set('account-alice', { _id: 'account-alice', revision: 1, transfers: [{ version: 2, context: { ...binding, transferId, fileSize: 8 * MiB, chunkSize: L.MAX_CHUNK_SIZE, chunkCount: 32 }, createdAt, expiresAt: createdAt + L.TRANSFER_EXPIRY, state: 'available', indices: [], reserved: reservationBytes(8 * MiB, 32), chunks: {} }] });
     await expect(create(2 * MiB)).rejects.toThrow('quota');
     await service.cancel(auth(bob), transferId);
+    await expect(create(2 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + GRACE });
+    now += GRACE;
     await expect(create(2 * MiB)).resolves.toMatchObject({ state: 'incomplete' });
 });
 test('K3-209: only the bound recipient may release, and only a fully uploaded file; third parties stay denied', async () => {
@@ -236,14 +256,15 @@ test('K3-209: only the bound recipient may release, and only a fully uploaded fi
     await expect(service.cancel({ ...auth(bob), conversationId: randomUUID() }, id)).rejects.toThrow('authorization');
     await expect(service.cancel({ ...auth(bob), permissions: ['attachment:read'] }, id)).rejects.toThrow('authorization');
     await expect(service.cancel({ ...auth(bob), deviceTrust: { assertTrusted: async () => { throw new Error('revoked'); } } }, id)).rejects.toThrow('revoked');
-    expect(persistence.records.get('account-alice')!.transfers.find(f => f.context.transferId === id)).toMatchObject({ state: 'available' });
+    now += GRACE;
     await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(object(17, 2));
 });
-test('K3-209: a recipient release after a sender cancel or expiry changes nothing; sender cancel is unchanged', async () => {
+test('K3-209: sender cancel stays immediate, also during the grace window; release after cancel or expiry changes nothing', async () => {
     const canceled = await availableFile(); await service.cancel(auth(), canceled);
     await expect(service.cancel(auth(bob), canceled)).resolves.toMatchObject({ state: 'canceled' });
-    const kept = await availableFile();
-    await expect(service.cancel(auth(), kept)).resolves.toMatchObject({ state: 'canceled' });
+    const released = await availableFile(); await service.cancel(auth(bob), released);
+    await expect(service.cancel(auth(), released)).resolves.toMatchObject({ state: 'canceled', indices: [] });
+    await expect(service.chunk(auth(bob), released, 0)).rejects.toThrow('canceled');
 });
 test('K3-209: a recipient that never releases (old client) keeps the file until the 24 h expiry', async () => {
     const id = await availableFile();

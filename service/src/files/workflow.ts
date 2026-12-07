@@ -141,6 +141,7 @@ export class FileTransferWorkflow {
                 this.fence(g); const result = await output.finish(manifest); this.fence(g); this.state.move(g, 'Complete', total);
                 // K3-209 option A: the verified file is saved, so release the relay copy (frees the sender's quota).
                 // Best effort and not awaited: an old relay refuses it and the file then expires after 24 h as before.
+                // The relay keeps the copy readable for a 10-minute grace window, so a save that fails later can fetch again.
                 void this.gateway.cancel(r.context.transferId).catch(() => undefined);
                 return result;
             } finally { key.fill(0); }
