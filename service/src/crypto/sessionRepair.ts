@@ -13,6 +13,31 @@ export const REPAIR_MAX_PER_HOUR = 3;
 export const SESSION_RENEWED_NOTE = 'Secure session renewed';
 
 /**
+ * K3-308 (ADR 0010 rule 4, "Honouring"): a used repair-request nonce (id = nonce, value = expiresAt), pruned on
+ * connect once `now > expiresAt + 5 min`, and the per-room archive of sessions retired by an honoured request: kept
+ * for inbound only (messages the contact sent before it saw the request), newest 2, at most 7 days.
+ */
+export const SESSION_REPAIR_REPLAY_RECORD = 'session-repair-replay-v1';
+export const SESSION_ARCHIVE_RECORD = 'vodozemac-session-archive-v1';
+export const REPAIR_NONCE_GRACE_MS = 5 * 60_000;
+export const SESSION_ARCHIVE_KEEP = 2;
+export const SESSION_ARCHIVE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+export interface ArchivedSession { readonly archivedAt: number; readonly session: string }
+
+/** The archive after adding `session` (base64url of the stored session record): newest first, bounded. Corrupt input starts empty. */
+export const appendSessionArchive = (existing: ArrayBuffer | undefined, session: string, now: number): ArchivedSession[] => {
+    let entries: ArchivedSession[] = [];
+    try {
+        const parsed: unknown = existing ? JSON.parse(new TextDecoder().decode(existing)) : [];
+        if (Array.isArray(parsed)) entries = parsed.filter((item): item is ArchivedSession =>
+            Boolean(item) && Number.isSafeInteger(item.archivedAt) && typeof item.session === 'string');
+    } catch { entries = []; }
+    return [{ archivedAt: now, session }, ...entries]
+        .filter((item) => item.archivedAt <= now && now - item.archivedAt <= SESSION_ARCHIVE_MAX_AGE_MS)
+        .slice(0, SESSION_ARCHIVE_KEEP);
+};
+
+/**
  * Reader-first rollout (owner rule): this release understands and honours repair requests and accepts verified
  * fresh sessions, but does not SEND requests. The next release turns this on once both clients understand it.
  */

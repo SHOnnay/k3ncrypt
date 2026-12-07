@@ -3,7 +3,8 @@ import { generateKeyPairSync, sign as ed25519Sign, webcrypto } from 'crypto';
 import type { SecureStorage, TransportManager, EncryptedEnvelope } from '../core/contracts';
 import type { VodozemacAccountHandle } from '../identity/vodozemacIdentity';
 import type { VodozemacSessionHandle } from '../core/vodozemacCryptoSession';
-import { sessionRepairRollout } from './sessionRepair';
+import { sessionRepairRollout, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_REPLAY_RECORD } from './sessionRepair';
+import { canonicalRepairRequest, type RepairRequestFields } from './sessionRepairRequest';
 import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, staleTabLease, type SignedModernInvitation } from './modernConversation';
 
 it('treats a tab lease that is not refreshed as a closed tab, and a refreshed one as a live tab', () => {
@@ -77,6 +78,10 @@ class Storage implements SecureStorage {
     async read(type: string, id: string) { return this.values.get(`${type}:${id}`)?.slice(0); }
     async write(type: string, id: string, value: ArrayBuffer) { this.values.set(`${type}:${id}`, value.slice(0)); }
     async delete(type: string, id: string) { this.values.delete(`${type}:${id}`); }
+    async listRecordIds(type: string, limit: number) {
+        const ids = [...this.values.keys()].filter((k) => k.startsWith(`${type}:`)).map((k) => k.slice(type.length + 1));
+        return { recordIds: ids.slice(0, limit), truncated: ids.length > limit };
+    }
     async withVodozemacPickleKey<T>(fn: (key: Uint8Array) => Promise<T>) { return fn(new Uint8Array(32)); }
 }
 
@@ -2589,8 +2594,17 @@ describe('K3-307 automatic session repair (receiver)', () => {
     });
 });
 
-describe('K3-307 automatic session repair (sender honours the request)', () => {
-    it('retires the session for a checked contact so the next message starts a fresh pre-key session; refuses an unchecked contact', async () => {
+describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transaction)', () => {
+    let nonceCounter = 0;
+    const signedRequest = async (overrides: Partial<RepairRequestFields> = {}, signer = remoteSigningPair) => {
+        const createdAt = Date.now();
+        const fields: RepairRequestFields = { roomId: room, requesterRoutingId: remoteAddress, targetRoutingId: localAddress,
+            requesterIdentityReference: await remoteCommitment(), nonce: `AAECAwQFBgcICQoLDA0O${String.fromCharCode(65 + Math.floor(nonceCounter / 26), 65 + (nonceCounter++ % 26))}`,
+            createdAt, expiresAt: createdAt + 300_000, ...overrides };
+        const canonicalUnsignedJson = canonicalRepairRequest(fields);
+        return { fields, request: { canonicalUnsignedJson, signature: ed25519Sign(null, Buffer.from(canonicalUnsignedJson), signer.privateKey).toString('base64url') } };
+    };
+    const established = async (checked = true) => {
         jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
         jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
         jest.mocked(claimVodozemacOneTimeKey).mockResolvedValue(bundle.oneTimeKeys[0]);
@@ -2599,17 +2613,89 @@ describe('K3-307 automatic session repair (sender honours the request)', () => {
         await conversation.connect(room, key(9), remoteAddress, await remoteCommitment());
         await conversation.send('establish the existing session');
         await conversation.acceptDelivery('relay-1');
-        await expect(conversation.honourSessionRepairRequest()).resolves.toBe(false); // not checked yet
-        await conversation.verifyContact(true);
+        if (checked) await conversation.verifyContact(true);
         const notes: string[] = [];
         conversation.onSessionRepaired((note) => notes.push(note));
+        return { storage, conversation, notes };
+    };
+    const archived = async (storage: Storage) => JSON.parse(new TextDecoder().decode((await storage.read(SESSION_ARCHIVE_RECORD, room))!)) as Array<{ archivedAt: number; session: string }>;
+
+    it('honours a signed request from the checked contact: archives (kept for inbound) and retires the session, uses the nonce, counts the repair', async () => {
+        const { storage, conversation, notes } = await established();
+        const sessionBefore = new Uint8Array((await storage.read('vodozemac-session', room))!);
+        const { fields, request } = await signedRequest();
         const outboundBefore = outboundSessionCreations;
-        await expect(conversation.honourSessionRepairRequest()).resolves.toBe(true);
+        await expect(conversation.honourSessionRepairRequest(request)).resolves.toBe(true);
         expect(conversation.hasEstablishedSession()).toBe(false);
         expect(notes).toEqual(['Secure session renewed']);
+        const archive = await archived(storage);
+        expect(archive).toHaveLength(1);
+        expect(Buffer.from(archive[0].session, 'base64url')).toEqual(Buffer.from(sessionBefore));
+        expect(new TextDecoder().decode((await storage.read(SESSION_REPAIR_REPLAY_RECORD, fields.nonce))!)).toBe(String(fields.expiresAt));
         await conversation.send('first message on the fresh session');
         expect(outboundSessionCreations).toBe(outboundBefore + 1);
         expect(await conversation.getContact()).toMatchObject({ verification: 'verified', changeStatus: 'unchanged' });
         await conversation.close();
     });
+
+    it('ignores an unsigned, unchecked, wrongly signed or misaddressed request and keeps the session', async () => {
+        const unchecked = await established(false);
+        await expect(unchecked.conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(false);
+        expect(unchecked.conversation.hasEstablishedSession()).toBe(true);
+        await unchecked.conversation.close();
+        const { conversation, storage, notes } = await established();
+        const fetchesBefore = jest.mocked(fetchVodozemacBundle).mock.calls.length;
+        await expect(conversation.honourSessionRepairRequest()).resolves.toBe(false);
+        await expect(conversation.honourSessionRepairRequest({ canonicalUnsignedJson: '{', signature: 'a'.repeat(86) })).resolves.toBe(false);
+        expect(jest.mocked(fetchVodozemacBundle).mock.calls.length).toBe(fetchesBefore); // no network read for junk
+        await expect(conversation.honourSessionRepairRequest((await signedRequest({}, generateKeyPairSync('ed25519'))).request)).resolves.toBe(false);
+        await expect(conversation.honourSessionRepairRequest((await signedRequest({ targetRoutingId: remoteAddress })).request)).resolves.toBe(false);
+        await expect(conversation.honourSessionRepairRequest((await signedRequest({ roomId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' })).request)).resolves.toBe(false);
+        expect(conversation.hasEstablishedSession()).toBe(true);
+        expect(notes).toEqual([]);
+        expect(await storage.read(SESSION_ARCHIVE_RECORD, room)).toBeUndefined();
+        await conversation.close();
+    });
+
+    it('a replayed request is a no-op, and at most 3 repairs per hour', async () => {
+        const { conversation, storage } = await established();
+        const first = await signedRequest();
+        await expect(conversation.honourSessionRepairRequest(first.request)).resolves.toBe(true);
+        await conversation.send('fresh session 1');
+        await expect(conversation.honourSessionRepairRequest(first.request)).resolves.toBe(false);
+        expect(conversation.hasEstablishedSession()).toBe(true);
+        for (let n = 2; n <= 3; n += 1) {
+            await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
+            await conversation.send(`fresh session ${n}`);
+        }
+        const limited = await signedRequest();
+        await expect(conversation.honourSessionRepairRequest(limited.request)).resolves.toBe(false);
+        expect(conversation.hasEstablishedSession()).toBe(true);
+        expect(await storage.read(SESSION_REPAIR_REPLAY_RECORD, limited.fields.nonce)).toBeUndefined(); // a limited request keeps its nonce unused
+        expect((await archived(storage)).length).toBe(2); // newest 2 kept for inbound
+        await conversation.close();
+    });
+
+    it('a changed published key is never repaired', async () => {
+        const { conversation } = await established();
+        jest.mocked(fetchVodozemacBundle).mockResolvedValue({ ...bundle, identity: { ...bundle.identity, ed25519: rawEd25519Public(generateKeyPairSync('ed25519')) } });
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(false);
+        expect(conversation.hasEstablishedSession()).toBe(true);
+        await conversation.close();
+    });
+
+    it('used nonces are pruned on connect once their window has passed', async () => {
+        const storage = new Storage();
+        await storage.write(SESSION_REPAIR_REPLAY_RECORD, 'AAECAwQFBgcICQoLDA0Ozz', new TextEncoder().encode(String(Date.now() - 6 * 60_000)).buffer as ArrayBuffer);
+        await storage.write(SESSION_REPAIR_REPLAY_RECORD, 'AAECAwQFBgcICQoLDA0Oyy', new TextEncoder().encode(String(Date.now() - 4 * 60_000)).buffer as ArrayBuffer);
+        jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
+        jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
+        const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
+        await conversation.connect(room, key(9), remoteAddress, await remoteCommitment());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(await storage.read(SESSION_REPAIR_REPLAY_RECORD, 'AAECAwQFBgcICQoLDA0Ozz')).toBeUndefined();
+        expect(await storage.read(SESSION_REPAIR_REPLAY_RECORD, 'AAECAwQFBgcICQoLDA0Oyy')).toBeDefined();
+        await conversation.close();
+    });
 });
+

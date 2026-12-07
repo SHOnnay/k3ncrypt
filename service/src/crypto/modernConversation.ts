@@ -62,7 +62,8 @@ const ROOM_MESSAGE_SEEN_RECORD = 'modern-seen-room-message-v1';
 const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
 const SESSION_RENEWAL_RECORD = 'conversation-session-renewal';
-import { SESSION_REPAIR_RECORD, SESSION_RENEWED_NOTE, afterRepair, decideRepair, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, sessionRepairRollout } from './sessionRepair';
+import { REPAIR_NONCE_GRACE_MS, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterRepair, appendSessionArchive, decideRepair, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout } from './sessionRepair';
+import { parseRepairRequest, verifyRepairRequest } from './sessionRepairRequest';
 const JOIN_INTRODUCTION_RECORD = 'conversation-join-introduction';
 const JOIN_INTRODUCTION_SEEN_RECORD = 'conversation-join-introduction-seen';
 const JOIN_INTRODUCTION_MAGIC = new Uint8Array([0x00, 0x4b, 0x33, 0x4e, 0x43, 0x49, 0x01]);
@@ -553,7 +554,7 @@ export class ModernConversation {
             finally { this.connecting = false; }
         }, true);
         const activeTransport = this.transport.activeTransport();
-        activeTransport?.onSessionRepairRequested?.(() => { if (sessionRepairRollout.honourRequests) void this.honourSessionRepairRequest().catch(() => false); });
+        activeTransport?.onSessionRepairRequested?.((authenticatedRequest) => { if (sessionRepairRollout.honourRequests) void this.honourSessionRepairRequest(authenticatedRequest).catch(() => false); });
         if (this.sessionHealth !== 'unhealthy' && activeTransport && 'requestMailboxReplay' in activeTransport && typeof activeTransport.requestMailboxReplay === 'function') await activeTransport.requestMailboxReplay();
         return details;
     }
@@ -654,6 +655,7 @@ export class ModernConversation {
         routingProof = currentMode?.routingProof ?? routingProof;
         await this.modes.write(roomId, { localAddress, remoteAddress: this.remoteAddress, sessionId: saved?.sessionId, routingProof });
         this.localAddress = localAddress;
+        await this.pruneSessionRepairNonces();
 
         this.deviceLifecyclePersistence = new SecureStorageDeviceLifecyclePersistence(this.storage);
         const legacyDeviceList = await this.deviceLifecyclePersistence.read(this.localIdentityId);
@@ -2064,24 +2066,52 @@ export class ModernConversation {
     }
 
     /**
-     * K3-307 sender side: the contact asked for a fresh session. For a checked, unchanged contact whose pinned key
-     * still matches the published one, the current session is retired the same way as the verified renewal, so the
-     * next message starts a fresh pre-key session. At most 3 per contact per hour.
+     * K3-308 sender side (ADR 0010 receiver rules 1-5, release N): the contact asked for a fresh session with a request
+     * signed by its identity key. Honoured only when the request is well formed and the contact checked and unchanged
+     * (both before any network read), the published key still matches the pinned one (a changed key is never repaired),
+     * the signature, room, devices and time window verify against that key, the nonce is new and the hourly limit
+     * allows it. One compare-and-swap then retires the session, archives it for inbound, stores the nonce and counts
+     * the repair: all or nothing, and a repeat is a no-op. The next message starts a fresh pre-key session; the
+     * content-free first message and the re-send set come with the writers in N+1.
      */
-    public async honourSessionRepairRequest(): Promise<boolean> {
-        if (!this.roomId || !this.remoteAddress || !this.capability || !this.storage.compareAndSwapRecords) return false;
+    /** ADR 0010 rule 4: used repair-request nonces go once `now > expiresAt + 5 min`. Best effort; retried at the next connect. */
+    private async pruneSessionRepairNonces(): Promise<void> {
+        try {
+            const listed = await this.storage.listRecordIds?.(SESSION_REPAIR_REPLAY_RECORD, 1000);
+            if (!listed) return;
+            const now = Date.now();
+            for (const id of listed.recordIds) {
+                const bytes = await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, id);
+                const expiresAt = bytes ? Number(decoder.decode(bytes)) : Number.NaN;
+                if (!Number.isSafeInteger(expiresAt) || now > expiresAt + REPAIR_NONCE_GRACE_MS) await this.storage.delete(SESSION_REPAIR_REPLAY_RECORD, id);
+            }
+        } catch { /* retried at the next connect */ }
+    }
+
+    public async honourSessionRepairRequest(authenticatedRequest?: unknown): Promise<boolean> {
+        if (!this.roomId || !this.remoteAddress || !this.localAddress || !this.capability || !this.storage.compareAndSwapRecords) return false;
+        const text = authenticatedRequest && typeof authenticatedRequest === 'object' ? (authenticatedRequest as Record<string, unknown>).canonicalUnsignedJson : undefined;
+        if (typeof text !== 'string' || !parseRepairRequest(text)) return false;
         return this.deliveryMutex.runExclusive(async () => {
             const contact = await this.getContact();
+            if (!repairEligible(contact) || this.sessionHealth !== 'healthy' || !this.runtime.activeSessionId) return false;
+            await this.assertCurrentDeviceTrust();
+            const bundle = validateVodozemacPublicBundle(await fetchVodozemacBundle(this.roomId!, this.capability!, this.remoteAddress!));
+            if (await fingerprintVodozemacIdentity(bundle.identity) !== contact.identityId) return false; // a changed key is never repaired automatically
+            const verdict = await verifyRepairRequest(authenticatedRequest, { roomId: this.roomId!, localRoutingId: this.localAddress!,
+                contactRoutingId: this.remoteAddress!, contactIdentityReference: contact.identityId!, contactEd25519: bundle.identity.ed25519,
+                contactCheckedAndUnchanged: true }, Date.now());
+            if (!verdict.accepted) return false;
+            if (await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, verdict.nonce)) return false;
             const stateBytes = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!);
             const state = parseRepairState(stateBytes);
             const now = Date.now();
-            if (!mayHonourRequest(state, contact, now) || this.sessionHealth !== 'healthy' || !this.runtime.activeSessionId) return false;
-            await this.assertCurrentDeviceTrust();
-            const bundle = validateVodozemacPublicBundle(await fetchVodozemacBundle(this.roomId!, this.capability!, this.remoteAddress!));
-            if (await fingerprintVodozemacIdentity(bundle.identity) !== contact!.identityId) return false; // a changed key is never repaired automatically
+            if (!mayHonourRequest(state, contact, now)) return false;
             const modeBytes = await this.storage.read('conversation-protocol', this.roomId!);
             const sessionBytes = await this.storage.read('vodozemac-session', this.roomId!);
             if (!modeBytes || !sessionBytes) return false;
+            const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, this.roomId!);
+            const archive = appendSessionArchive(archiveBytes, toBase64Url(new Uint8Array(sessionBytes)), now);
             const mode = JSON.parse(decoder.decode(modeBytes)) as Record<string, unknown>;
             if (typeof mode.sessionId !== 'string' || mode.sessionId !== this.runtime.activeSessionId) return false;
             const nextMode = { ...mode };
@@ -2092,6 +2122,9 @@ export class ModernConversation {
                 { recordType: SESSION_AUDIT_RECORD, recordId: this.roomId!, expected: auditBytes,
                     next: asBytes({ version: 1, classification: 'retired-for-repair', direction: 'outbound', origin: 'join' } satisfies SessionAudit) },
                 { recordType: SESSION_REPAIR_RECORD, recordId: this.roomId!, expected: stateBytes, next: encodeRepairState(afterRepair(state, now)) },
+                // Absent before (CAS): a used nonce can never be honoured twice, even by two tabs at once.
+                { recordType: SESSION_REPAIR_REPLAY_RECORD, recordId: verdict.nonce, expected: undefined, next: asBytes(verdict.expiresAt) },
+                { recordType: SESSION_ARCHIVE_RECORD, recordId: this.roomId!, expected: archiveBytes, next: asBytes(archive) },
             ]);
             if (!changed) return false;
             this.runtime.retireActiveSession();
@@ -2530,7 +2563,7 @@ export const readContactRemovalRequest = async (storage: SecureStorage, roomId: 
 };
 
 const ROOM_KEYED_RECORDS = [OUTBOX_RECORD, SEEN_RECORD, M1_SEEN_RECORD, ROOM_MESSAGE_SEEN_RECORD, SESSION_AUDIT_RECORD, SESSION_RENEWAL_RECORD,
-    JOIN_INTRODUCTION_RECORD, JOIN_INTRODUCTION_SEEN_RECORD, 'vodozemac-session', 'conversation-protocol'] as const;
+    JOIN_INTRODUCTION_RECORD, JOIN_INTRODUCTION_SEEN_RECORD, 'vodozemac-session', 'conversation-protocol', SESSION_ARCHIVE_RECORD] as const;
 
 /** Deletes this device's session, keys and pinned identity for a removed contact. The account identity is untouched. */
 export const purgeRemovedConversation = async (storage: SecureStorage, roomId: string, remoteAddress?: string): Promise<void> => {
