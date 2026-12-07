@@ -64,7 +64,7 @@ const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
 const SESSION_RENEWAL_RECORD = 'conversation-session-renewal';
 import { REPAIR_NONCE_GRACE_MS, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterRepair, appendSessionArchive, decideRepair, readSessionArchive, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout } from './sessionRepair';
-import { parseRepairRequest, verifyRepairRequest } from './sessionRepairRequest';
+import { canonicalRepairRequest, parseRepairRequest, REPAIR_REQUEST_MAX_LIFETIME_MS, verifyRepairRequest } from './sessionRepairRequest';
 const JOIN_INTRODUCTION_RECORD = 'conversation-join-introduction';
 const JOIN_INTRODUCTION_SEEN_RECORD = 'conversation-join-introduction-seen';
 const JOIN_INTRODUCTION_MAGIC = new Uint8Array([0x00, 0x4b, 0x33, 0x4e, 0x43, 0x49, 0x01]);
@@ -761,6 +761,11 @@ export class ModernConversation {
             browserWindow.addEventListener('pagehide', this.unloadHandler);
         }
         void this.retryPending();
+        if (testDiagnosticsEnabled()) {
+            // Test builds only (owner rows 2-6): the test page asks the opened chat to send a signed repair request.
+            (globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> })
+                .__k3ncryptRequestSignedSessionRepair = () => this.testOnlyRequestSignedSessionRepair();
+        }
         const details: ModernConnectionDetails = { ownFingerprint: own.identityId, ownAddress: localAddress,
             contact: this.remoteAddress ? await this.registry.get(this.remoteAddress) : undefined };
         if (options?.createInvitation) details.signedInvitation = await this.createSignedInvitation(roomId, capability, own.identityId, localAddress);
@@ -2128,6 +2133,22 @@ export class ModernConversation {
                 if (!Number.isSafeInteger(expiresAt) || now > expiresAt + REPAIR_NONCE_GRACE_MS) await this.storage.delete(SESSION_REPAIR_REPLAY_RECORD, id);
             }
         } catch { /* retried at the next connect */ }
+    }
+
+    /**
+     * Test builds only (owner rows 2-6, K3-308): send a signed request for a fresh session to the contact, as an N+1
+     * sender will. Always false in production builds or without the test diagnostics flag; sending stays off in N.
+     */
+    public async testOnlyRequestSignedSessionRepair(): Promise<boolean> {
+        if (!testDiagnosticsEnabled() || !this.roomId || !this.localAddress || !this.remoteAddress || !this.localIdentityId) return false;
+        const now = Date.now();
+        let canonicalUnsignedJson: string;
+        try { canonicalUnsignedJson = canonicalRepairRequest({ roomId: this.roomId, requesterRoutingId: this.localAddress,
+            targetRoutingId: this.remoteAddress, requesterIdentityReference: this.localIdentityId,
+            nonce: toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))), createdAt: now, expiresAt: now + REPAIR_REQUEST_MAX_LIFETIME_MS }); }
+        catch { return false; }
+        const signature = canonicalSignatureEncoding(await this.runtime.signControlEvent(encoder.encode(canonicalUnsignedJson)));
+        return await this.transport.activeTransport()?.requestSessionRepair?.(undefined, { canonicalUnsignedJson, signature }) ?? false;
     }
 
     public async honourSessionRepairRequest(authenticatedRequest?: unknown): Promise<boolean> {

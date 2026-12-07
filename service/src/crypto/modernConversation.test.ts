@@ -1,10 +1,10 @@
 import { DeviceProofClient } from '../devices/deviceProofClient';
-import { generateKeyPairSync, sign as ed25519Sign, webcrypto } from 'crypto';
+import { generateKeyPairSync, sign as ed25519Sign, verify as cryptoVerify, webcrypto } from 'crypto';
 import type { SecureStorage, TransportManager, EncryptedEnvelope } from '../core/contracts';
 import type { VodozemacAccountHandle } from '../identity/vodozemacIdentity';
 import type { VodozemacSessionHandle } from '../core/vodozemacCryptoSession';
 import { sessionRepairRollout, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_REPLAY_RECORD } from './sessionRepair';
-import { canonicalRepairRequest, type RepairRequestFields } from './sessionRepairRequest';
+import { canonicalRepairRequest, parseRepairRequest, type RepairRequestFields } from './sessionRepairRequest';
 import { ModernConversation, UNDECRYPTABLE_ATTEMPTS, UNDECRYPTABLE_NOTICE, purgeRemovedConversation, staleTabLease, type SignedModernInvitation } from './modernConversation';
 
 it('treats a tab lease that is not refreshed as a closed tab, and a refreshed one as a live tab', () => {
@@ -2567,6 +2567,26 @@ describe('K3-307 automatic session repair (receiver)', () => {
         conversation.onSessionRepaired((note) => notes.push(note));
         return { storage, conversation, received, notes, requestSessionRepair };
     };
+
+    it('K3-308 test builds only: the test hook sends a request signed with this device key; without the flag nothing is sent', async () => {
+        const { conversation, requestSessionRepair } = await establishedChecked();
+        const diagnostics = globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_DIAGNOSTICS__?: boolean; __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> };
+        try {
+            await expect(conversation.testOnlyRequestSignedSessionRepair()).resolves.toBe(false);
+            expect(requestSessionRepair).not.toHaveBeenCalled();
+            diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__ = true;
+            await expect(conversation.testOnlyRequestSignedSessionRepair()).resolves.toBe(true);
+            const [, request] = requestSessionRepair.mock.calls[0] as unknown as [unknown, { canonicalUnsignedJson: string; signature: string }];
+            expect(Object.keys(request).sort()).toEqual(['canonicalUnsignedJson', 'signature']);
+            const fields = parseRepairRequest(request.canonicalUnsignedJson)!;
+            expect(fields).toMatchObject({ roomId: room, targetRoutingId: remoteAddress });
+            expect(fields.expiresAt - fields.createdAt).toBe(5 * 60_000);
+            expect(cryptoVerify(null, Buffer.from(request.canonicalUnsignedJson), localSigningPair.publicKey, Buffer.from(request.signature, 'base64url'))).toBe(true);
+        } finally {
+            delete diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__; delete diagnostics.__k3ncryptRequestSignedSessionRepair;
+            await conversation.close();
+        }
+    });
 
     it('a dropped first message asks for repair, the fresh session from the same checked key is accepted, and later messages decrypt', async () => {
         const { conversation, received, notes, requestSessionRepair } = await establishedChecked();

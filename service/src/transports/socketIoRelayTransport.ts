@@ -162,7 +162,7 @@ export class SocketIoRelayTransport implements Transport {
     }
 
     /** K3-307: content-free request for a fresh session from the other participant of this room. Never throws. */
-    public async requestSessionRepair(timeoutMs = 4_000): Promise<boolean> {
+    public async requestSessionRepair(timeoutMs = 4_000, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean> {
         const desired = this.desiredConversation;
         if (!desired || !this.proofProvider || !this.socket.connected) return false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -170,7 +170,7 @@ export class SocketIoRelayTransport implements Transport {
             const carrier = await this.proofProvider.acquire('relay:signal', { conversationId: desired.conversationId });
             if (!carrier) return false;
             const response = await Promise.race([
-                this.emitWithAck<{ status?: string; forwarded?: boolean }>('session-repair-request', { version: 1, ...carrier, proofOperation: 'relay:signal' }),
+                this.emitWithAck<{ status?: string; forwarded?: boolean }>('session-repair-request', { version: 1, ...carrier, proofOperation: 'relay:signal', ...(authenticatedRequest ? { authenticatedRequest } : {}) }),
                 new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
             ]);
             return response?.status === 'ok' && response.forwarded === true;

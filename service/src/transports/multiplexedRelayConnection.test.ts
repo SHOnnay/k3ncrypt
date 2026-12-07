@@ -174,6 +174,21 @@ describe('multiplexed relay connection Stage 1A', () => {
     await connection.close();
   });
 
+  it('K3-308: a request for a fresh session carries the signed request only when one is given', async () => {
+    const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
+    const roomId = room('a'), peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const manager = connection.forRoom(roomId, peer); manager.setDeviceProofProvider(proofs); manager.setProtocolFeatures(['room-message-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'routing-proof');
+    const signed = { canonicalUnsignedJson: '{}', signature: 'c2ln' };
+    await manager.requestSessionRepair(50);
+    await manager.requestSessionRepair(50, signed);
+    const sent = socket.events.filter(({ event }) => event === 'mux-session-repair-request').map(({ payload }) => payload);
+    expect(sent).toHaveLength(2);
+    expect('authenticatedRequest' in sent[0]).toBe(false);
+    expect(sent[1].authenticatedRequest).toEqual(signed);
+    await connection.close();
+  });
+
   it('uses only an explicitly supplied authenticated message floor for offline sends, never for calls or another room', async () => {
     const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
     const roomId = room('8'), peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', local = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
