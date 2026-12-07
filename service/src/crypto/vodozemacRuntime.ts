@@ -275,6 +275,50 @@ export class VodozemacRuntime {
         }
     }
 
+    /**
+     * K3-308 (ADR 0010 "old session kept for inbound"): open an established-session message with an ARCHIVED session (one
+     * retired by an honoured repair request) and commit the advanced archive plus the acceptance records in one
+     * compare-and-swap. The active session is never read or changed. Returns false when this session cannot open it
+     * (nothing written); acceptance and commit errors propagate as on the normal path.
+     */
+    public async decryptArchivedAndCommit(
+        channel: 'message',
+        envelope: Parameters<VodozemacCryptoSession['decrypt']>[1],
+        archived: Uint8Array,
+        buildUpdates: InboundAcceptanceUpdateBuilder,
+        archiveUpdate: (nextSession: ArrayBuffer) => SecureRecordUpdate,
+    ): Promise<boolean> {
+        return this.sessionMutex.runExclusive(async () => {
+            const factory = this.bindings?.sessionFactory;
+            if (!factory || !this.storage.compareAndSwapRecords) return false;
+            let session: VodozemacCryptoSession | undefined;
+            let plaintext: ArrayBuffer | undefined;
+            let next: ArrayBuffer | undefined;
+            try {
+                let handle: VodozemacSessionHandle | undefined;
+                try {
+                    handle = factory.loadSession(archived);
+                    session = new VodozemacCryptoSession(handle);
+                    await session.initialize(handle.sessionId());
+                } catch { if (!session) handle?.free?.(); return false; }
+                try { plaintext = await session.decrypt(channel, envelope); } catch { return false; }
+                const acceptance = await buildUpdates(plaintext);
+                const serialized = session.saveSession();
+                next = serialized.buffer.slice(serialized.byteOffset, serialized.byteOffset + serialized.byteLength) as ArrayBuffer;
+                serialized.fill(0);
+                const updates = [archiveUpdate(next), ...acceptance];
+                this.assertUniqueUpdates(updates);
+                if (!await this.storage.compareAndSwapRecords(updates)) throw new Error('Inbound acceptance transaction conflicted.');
+                return true;
+            } finally {
+                if (plaintext) new Uint8Array(plaintext).fill(0);
+                if (next) new Uint8Array(next).fill(0);
+                archived.fill(0);
+                session?.destroy();
+            }
+        });
+    }
+
     /** Decrypt an established-session message and atomically commit its ratchet plus acceptance records. */
     public async decryptAndCommitInbound(
         channel: 'message',

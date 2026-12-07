@@ -24,15 +24,18 @@ export const SESSION_ARCHIVE_KEEP = 2;
 export const SESSION_ARCHIVE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 export interface ArchivedSession { readonly archivedAt: number; readonly session: string }
 
-/** The archive after adding `session` (base64url of the stored session record): newest first, bounded. Corrupt input starts empty. */
-export const appendSessionArchive = (existing: ArrayBuffer | undefined, session: string, now: number): ArchivedSession[] => {
-    let entries: ArchivedSession[] = [];
+/** The stored archive entries, newest first; corrupt input reads as empty. */
+export const readSessionArchive = (existing: ArrayBuffer | undefined): ArchivedSession[] => {
     try {
         const parsed: unknown = existing ? JSON.parse(new TextDecoder().decode(existing)) : [];
-        if (Array.isArray(parsed)) entries = parsed.filter((item): item is ArchivedSession =>
-            Boolean(item) && Number.isSafeInteger(item.archivedAt) && typeof item.session === 'string');
-    } catch { entries = []; }
-    return [{ archivedAt: now, session }, ...entries]
+        return Array.isArray(parsed) ? parsed.filter((item): item is ArchivedSession =>
+            Boolean(item) && Number.isSafeInteger(item.archivedAt) && typeof item.session === 'string') : [];
+    } catch { return []; }
+};
+
+/** The archive after adding `session` (base64url of the stored session record): newest first, bounded. Corrupt input starts empty. */
+export const appendSessionArchive = (existing: ArrayBuffer | undefined, session: string, now: number): ArchivedSession[] => {
+    return [{ archivedAt: now, session }, ...readSessionArchive(existing)]
         .filter((item) => item.archivedAt <= now && now - item.archivedAt <= SESSION_ARCHIVE_MAX_AGE_MS)
         .slice(0, SESSION_ARCHIVE_KEEP);
 };

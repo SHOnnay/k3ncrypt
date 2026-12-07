@@ -102,10 +102,13 @@ let sessionDecryptions = 0;
 let decryptedBytes: Uint8Array | undefined;
 let poisonedCiphertext: string | undefined;
 let encryptedPlaintexts: Uint8Array[] = [];
-const session = (): VodozemacSessionHandle => ({
+/** K3-308: ciphertext -> the only session tag that opens it (tag = first stored byte; sessions made here have tag 0). */
+const archiveOnly = new Map<string, number>();
+const session = (tag = 0): VodozemacSessionHandle => ({
     sessionId: () => 'session-test',
     encrypt: (plaintext) => { encryptions++; encryptedPlaintexts.push(plaintext.slice()); return JSON.stringify({ version: 1, message_type: 0, ciphertext: `opaque-${encryptions}` }); },
-    decrypt: (wire: string) => { sessionDecryptions++; if (poisonedCiphertext && wire.includes(poisonedCiphertext)) throw new Error('simulated Olm decrypt failure'); // A real decrypt returns fresh bytes; production wipes them after use, so never hand out the shared array.
+    decrypt: (wire: string) => { sessionDecryptions++; if (poisonedCiphertext && wire.includes(poisonedCiphertext)) throw new Error('simulated Olm decrypt failure');
+        for (const [ciphertext, only] of archiveOnly) if (wire.includes(ciphertext) && tag !== only) throw new Error('simulated Olm decrypt failure (other session)'); // A real decrypt returns fresh bytes; production wipes them after use, so never hand out the shared array.
         return decryptedBytes?.slice() ?? new Uint8Array([1, 1, ...new TextEncoder().encode('restored established message')]); }, saveSession: () => new Uint8Array([1, 2]),
 });
 const account = (): VodozemacAccountHandle => ({
@@ -123,7 +126,7 @@ const account = (): VodozemacAccountHandle => ({
 });
 const loader = async () => ({ protocolVersion: 1 as const,
     accountFactory: { createAccount: account, loadAccount: account },
-    sessionFactory: { loadSession: session } });
+    sessionFactory: { loadSession: (bytes: Uint8Array) => session(bytes[0]) } });
 
 const fakeTransport = (supportsJoinIntroduction = false, failSends = 0, supportsRoomMessage = false, requiresRoomMessageV1 = false, terminalRejects = 0) => {
     const sent: EncryptedEnvelope[] = [];
@@ -2610,13 +2613,14 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
         jest.mocked(claimVodozemacOneTimeKey).mockResolvedValue(bundle.oneTimeKeys[0]);
         const storage = new Storage();
         const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
-        await conversation.connect(room, key(9), remoteAddress, await remoteCommitment());
+        const received: string[] = [];
+        await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage, received));
         await conversation.send('establish the existing session');
         await conversation.acceptDelivery('relay-1');
         if (checked) await conversation.verifyContact(true);
         const notes: string[] = [];
         conversation.onSessionRepaired((note) => notes.push(note));
-        return { storage, conversation, notes };
+        return { storage, conversation, notes, received };
     };
     const archived = async (storage: Storage) => JSON.parse(new TextDecoder().decode((await storage.read(SESSION_ARCHIVE_RECORD, room))!)) as Array<{ archivedAt: number; session: string }>;
 
@@ -2706,6 +2710,48 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
         await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(false);
         expect(conversation.hasEstablishedSession()).toBe(true);
         await conversation.close();
+    });
+
+    const normal = (ciphertext: string): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
+        olmMessage: JSON.stringify({ version: 1, message_type: 1, ciphertext }) } });
+
+    it('after honouring, a message the contact sent on the old session opens from the archive; it never becomes active', async () => {
+        const { storage, conversation, received } = await established();
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
+        const archiveBefore = await archived(storage);
+        archiveOnly.set('sent-before-the-request', 1); // the archived session (stored bytes start with 1)
+        try {
+            await expect(receiveDecision(conversation, normal('sent-before-the-request'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+            expect(received).toEqual(['restored established message']);
+            expect(conversation.hasEstablishedSession()).toBe(false);
+            const archiveAfter = await archived(storage);
+            expect(archiveAfter.map((item) => item.archivedAt)).toEqual(archiveBefore.map((item) => item.archivedAt));
+        } finally { archiveOnly.clear(); await conversation.close(); }
+    });
+
+    it('with an active session that cannot open it, the archive opens it before any repair request or marker', async () => {
+        const { conversation, received } = await established();
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
+        await conversation.send('first message on the fresh session'); // a new active session (tag 0)
+        archiveOnly.set('late-on-the-old-session', 1);
+        try {
+            await expect(receiveDecision(conversation, normal('late-on-the-old-session'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+            expect(received).toEqual(['restored established message']);
+            expect(conversation.hasEstablishedSession()).toBe(true);
+        } finally { archiveOnly.clear(); await conversation.close(); }
+    });
+
+    it('when no archived session opens it either, the usual path runs and the archive is untouched', async () => {
+        const { storage, conversation, received } = await established();
+        await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
+        await conversation.send('fresh');
+        const archiveBefore = await storage.read(SESSION_ARCHIVE_RECORD, room);
+        archiveOnly.set('nobody-opens-this', 7);
+        try {
+            await expect(receiveDecision(conversation, normal('nobody-opens-this'), remoteAddress)).resolves.toEqual({ outcome: 'retryable' });
+            expect(received).toEqual([]);
+            expect(Buffer.from((await storage.read(SESSION_ARCHIVE_RECORD, room))!)).toEqual(Buffer.from(archiveBefore!));
+        } finally { archiveOnly.clear(); await conversation.close(); }
     });
 
     it('used nonces are pruned on connect once their window has passed', async () => {
