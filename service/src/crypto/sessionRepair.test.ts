@@ -44,6 +44,6 @@ describe('K3-307 session repair rules', () => {
     });
 });
 
-it('this release honours no request and sends none (both switch on together next release)', () => {
-    expect(sessionRepairRollout).toEqual({ sendRequests: false, honourRequests: false });
+it('this release honours signed requests and sends none (sending turns on in N+1)', () => {
+    expect(sessionRepairRollout).toEqual({ sendRequests: false, honourRequests: true });
 });

@@ -44,10 +44,11 @@ export const appendSessionArchive = (existing: ArrayBuffer | undefined, session:
  * Reader-first rollout (owner rule): this release understands and honours repair requests and accepts verified
  * fresh sessions, but does not SEND requests. The next release turns this on once both clients understand it.
  */
-export const sessionRepairRollout = { sendRequests: false, honourRequests: false };
-// Independent check (2026-12-01), finding 4: a request cannot be authenticated, so in this release only a relay could
-// trigger it. Honouring ships switched off with sending and turns on together with it (next release), with the old
-// session kept for inbound messages. Accepting a verified fresh session inside an open window stays on.
+export const sessionRepairRollout = { sendRequests: false, honourRequests: true };
+// K3-308 release N (ADR 0010): only a signed request (checked contact, pinned key, nonce, hourly limit) is honoured; an
+// unsigned one is always ignored, and the old session is kept for inbound. While honouring is on, join and subscribe
+// advertise `session-repair-auth-v1`, which a relay from before K3-308 rejects: the relay reader deploys first.
+// Sending stays off until N+1. Accepting a verified fresh session inside an open window stays on.
 const HOUR_MS = 60 * 60_000;
 
 export interface SessionRepairState {
