@@ -8,6 +8,7 @@ import * as durableTrust from '../security/durableDeviceTrust';
 import { hashControlCapability } from '../security/controlCapability';
 import { initSocket, type CustomSocket } from './index';
 import getClients from './clients';
+import { mayWriteSessionStart } from '../../service/src/crypto/sessionStartGuard';
 import { muxRoomOwner, notifyRoomPeerFeatures, registerMultiplexedRelay, revokeMuxDeviceSubscriptions, testOnlyResetMuxDeviceRegistry, withRoomOwnershipLock } from './multiplexed';
 
 const events = ['mux-authenticate', 'mux-subscribe', 'mux-unsubscribe', 'mux-send-message', 'mux-send-signal', 'mux-mailbox-replay'] as const;
@@ -822,6 +823,44 @@ describe('K3-308 relay reader', () => {
     const subscribed = await subscribeWith(newMux, m, 1, [...base, FEATURE]);
     expect(await toOldMux).toMatchObject({ peerFeatures: base });
     expect(JSON.stringify(subscribed)).not.toContain(FEATURE);
+  });
+
+  // Owner 2026-12-07 (ADR 0010 Amendment A, guard 2 = option a): no relay guard. A stale reader (any client from before
+  // N, including a web tab open across the deploy) never advertises the hint, so an N+1 writer is never shown it and
+  // its writer guard refuses kind 4. Real relay, both paths and both join orders; the writer advertises the hint.
+  it('a stale reader (no hint advertised) gets no kind 4 from an N+1 writer; a release N reader does', async () => {
+    const base = ['room-message-v1', 'room-call-signal-v2'];
+    const writerFeatures = [...base, FEATURE];
+    const features = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+    const guard = (peerFeatures: string[]) => mayWriteSessionStart((feature) => peerFeatures.includes(feature));
+    for (const readerFeatures of [base, writerFeatures]) {
+      const expected = readerFeatures.includes(FEATURE);
+      // Legacy, reader first: the writer reads the reader's hints from its join answer.
+      const r1 = await room(); const reader1 = await peer(); const writer1 = await peer();
+      expect(await legacyJoinWith(reader1, r1, 0, readerFeatures)).toMatchObject({ status: 'accepted' });
+      const joined = await legacyJoinWith(writer1, r1, 1, writerFeatures);
+      expect(guard(features(joined.peerFeatures))).toBe(expected);
+      // Legacy, writer first: the writer reads them from the join notice.
+      const r2 = await room(); const writer2 = await peer(); const reader2 = await peer();
+      expect(await legacyJoinWith(writer2, r2, 0, writerFeatures)).toMatchObject({ status: 'accepted' });
+      const notice = new Promise<RecordResponse>(resolve => writer2.socket.once('on-alice-join', resolve));
+      expect(await legacyJoinWith(reader2, r2, 1, readerFeatures)).toMatchObject({ status: 'accepted' });
+      expect(guard(features((await notice).protocolFeatures))).toBe(expected);
+      // Mux, reader first: the subscribe answer; writer first: the peer-subscription event.
+      const m1 = await room(); const reader3 = await peer(); const writer3 = await peer();
+      expect(await authenticate(reader3)).toMatchObject({ status: 'authenticated' });
+      expect(await authenticate(writer3)).toMatchObject({ status: 'authenticated' });
+      expect(await subscribeWith(reader3, m1, 0, readerFeatures)).toMatchObject({ status: 'subscribed' });
+      const subscribed = await subscribeWith(writer3, m1, 1, writerFeatures);
+      expect(guard(features(subscribed.peerFeatures))).toBe(expected);
+      const m2 = await room(); const writer4 = await peer(); const reader4 = await peer();
+      expect(await authenticate(writer4)).toMatchObject({ status: 'authenticated' });
+      expect(await authenticate(reader4)).toMatchObject({ status: 'authenticated' });
+      expect(await subscribeWith(writer4, m2, 0, writerFeatures)).toMatchObject({ status: 'subscribed' });
+      const event = new Promise<RecordResponse>(resolve => writer4.socket.once('mux-peer-subscription', resolve));
+      expect(await subscribeWith(reader4, m2, 1, readerFeatures)).toMatchObject({ status: 'subscribed' });
+      expect(guard(features((await event).peerFeatures))).toBe(expected);
+    }
   });
 
   it('forwards a Mux sender\'s signed request to a legacy recipient', async () => {
