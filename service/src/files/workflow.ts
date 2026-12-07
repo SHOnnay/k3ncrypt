@@ -13,6 +13,7 @@ export interface FileGateway {
     complete(id: string, signal: AbortSignal): Promise<FileStatus>;
     /** onBytes reports response bytes received so far, so a slow chunk can show progress (UX A3). */
     chunk(id: string, index: number, signal: AbortSignal, onBytes?: (received: number) => void): Promise<WireObject>;
+    /** Sender: cancel. Recipient (K3-209): release the relay copy after a verified download; same DELETE request. */
     cancel(id: string): Promise<void>;
 }
 interface Pending { source: FileSource; reference: FileReference; key: Uint8Array; cache: SealedFileCache; produced: Set<string>; }
@@ -137,7 +138,11 @@ export class FileTransferWorkflow {
                 }
                 if (total !== manifest.fileSize) throw new Error('File size mismatch.');
                 this.failureStage = 'FILE_SAVE_FAILED';
-                this.fence(g); const result = await output.finish(manifest); this.fence(g); this.state.move(g, 'Complete', total); return result;
+                this.fence(g); const result = await output.finish(manifest); this.fence(g); this.state.move(g, 'Complete', total);
+                // K3-209 option A: the verified file is saved, so release the relay copy (frees the sender's quota).
+                // Best effort and not awaited: an old relay refuses it and the file then expires after 24 h as before.
+                void this.gateway.cancel(r.context.transferId).catch(() => undefined);
+                return result;
             } finally { key.fill(0); }
         } catch (e) { await output?.discard(); this.failed(g, e); return undefined; } finally { this.running = false; }
     }

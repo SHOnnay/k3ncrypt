@@ -106,7 +106,8 @@ export class FileLedgerService {
             const f = ledger.transfers.find(t => t.context.transferId === id);
             if (permission === 'attachment:write' && f) this.live(f);
         };
-        const result = await this.atomic(ledger._id, current => { const f = current.transfers.find(t => t.context.transferId === id); if (!f) deny(); this.authorize(auth, f, true); return action(f, ledger._id); }, object, async () => { await this.revalidate(auth); checkWriteExpiry(); });
+        // K3-209: a delete may also come from the bound recipient (release after download); cancel() narrows it by role.
+        const result = await this.atomic(ledger._id, current => { const f = current.transfers.find(t => t.context.transferId === id); if (!f) deny(); this.authorize(auth, f, permission !== 'attachment:delete'); return action(f, ledger._id); }, object, async () => { await this.revalidate(auth); checkWriteExpiry(); });
         await this.revalidate(auth);
         checkWriteExpiry();
         return result;
@@ -130,7 +131,23 @@ export class FileLedgerService {
     }
     complete(auth: AuthenticatedContext, id: string): Promise<FileStatus> { return this.access(auth, id, 'attachment:write', f => { this.live(f); if (!f.manifest || Object.keys(f.chunks).length !== f.context.chunkCount || Array.from({ length: f.context.chunkCount }, (_, i) => f.chunks[String(i)]).some(v => !v)) throw new FileError('incomplete'); f.state = 'available'; return view(f); }); }
     chunk(auth: AuthenticatedContext, id: string, index: number): Promise<WireObject> { return this.access(auth, id, 'attachment:read', async (f, account) => { this.live(f); if (auth.participantId !== f.context.recipientParticipantId) deny(); if (f.state !== 'available') throw new FileError('incomplete'); if (!Number.isInteger(index) || index < 0 || index >= f.context.chunkCount || !f.chunks[String(index)]) throw new FileError('limits'); const object = await this.persistence.object(account, id, index); if (!object) throw new FileError('storage'); return object; }); }
-    cancel(auth: AuthenticatedContext, id: string): Promise<FileStatus> { return this.access(auth, id, 'attachment:delete', f => { if (f.state !== 'expired') f.state = 'canceled'; f.reserved = 0; f.chunks = {}; delete f.manifest; return view(f); }); }
+    /**
+     * Sender: cancel (any state). K3-209 option A: the bound recipient (same conversation, participant and identity,
+     * already authorized to read this file) releases a fully uploaded file after its verified download. The relay copy
+     * ends as if expired and the sender's reservation and stored bytes are freed in the same commit. The recipient can
+     * never touch an incomplete upload; after a cancel or expiry its release changes nothing.
+     */
+    cancel(auth: AuthenticatedContext, id: string): Promise<FileStatus> {
+        return this.access(auth, id, 'attachment:delete', f => {
+            const sender = auth.participantId === f.context.senderParticipantId && auth.identityReference === f.context.senderIdentityReference;
+            if (!sender) {
+                if (f.state === 'incomplete') deny();
+                if (f.state !== 'available') return view(f);
+                f.state = 'expired';
+            } else if (f.state !== 'expired') f.state = 'canceled';
+            f.reserved = 0; f.chunks = {}; delete f.manifest; return view(f);
+        });
+    }
     async cleanup(): Promise<void> { for await (const account of this.persistence.accounts()) await this.atomic(account, () => undefined); }
 }
 interface MongoLedger extends FileLedger { objects?: Record<string, Record<string, WireObject>>; purgeAt?: Date; }

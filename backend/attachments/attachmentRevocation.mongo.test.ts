@@ -254,4 +254,31 @@ suite('request-scoped attachment revocation using real signed devices and Mongo'
     } finally { client.off('commandStarted', observed); }
   }, 20000);
 
+  // K3-209 option A: the recipient's signed DELETE after its download releases the file; only that recipient may.
+  test('K3-209: signed recipient release after download frees quota and ciphertext; third party and early release denied', async () => {
+    const f = await fixture();
+    const file = await f.service.create(await f.admitted(f.sender, 'attachment:create'), f.input);
+    const id = file.context.transferId;
+    const early = await request(f.app).delete('/files/' + id).set(await f.headers(f.recipient, 'attachment:delete'));
+    expect(early.status).toBe(403); expect(early.body).toEqual({ failure: 'authorization' });
+    await f.service.put(await f.admitted(f.sender, 'attachment:write'), id, 'manifest', await f.sealed(64));
+    const chunk = await f.sealed(1);
+    await f.service.put(await f.admitted(f.sender, 'attachment:write'), id, 0, chunk);
+    await f.service.complete(await f.admitted(f.sender, 'attachment:write'), id);
+    const stranger = await device();
+    const foreign = await f.headers(f.recipient, 'attachment:delete'); foreign['X-K3ncrypt-Participant'] = stranger.id;
+    expect((await request(f.app).delete('/files/' + id).set(foreign)).status).toBe(403);
+    expect((await request(f.app).delete('/files/' + id).set(await f.headers(f.recipient, 'attachment:read'))).status).toBe(403);
+    const download = await request(f.app).get('/files/' + id + '/chunks/0').set(await f.headers(f.recipient, 'attachment:read'));
+    expect(download.status).toBe(200); expect(download.body).toEqual(chunk);
+    expect(await f.persistence.object(f.sender.account, id, 0)).toEqual(chunk);
+    const released = await request(f.app).delete('/files/' + id).set(await f.headers(f.recipient, 'attachment:delete'));
+    expect(released.status).toBe(200); expect(released.body.state).toBe('expired');
+    const ledger = await database.collection<FileLedger>('file_ledgers_v2').findOne({ _id: f.sender.account });
+    expect(ledger!.transfers[0]).toMatchObject({ state: 'expired', reserved: 0, chunks: {} });
+    expect(await f.persistence.object(f.sender.account, id, 0)).toBeUndefined();
+    expect((await request(f.app).get('/files/' + id + '/chunks/0').set(await f.headers(f.recipient, 'attachment:read'))).status).toBe(410);
+    expect((await request(f.app).delete('/files/' + id).set(await f.headers(f.recipient, 'attachment:delete'))).status).toBe(200);
+  }, 20000);
+
 });

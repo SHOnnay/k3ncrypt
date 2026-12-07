@@ -163,3 +163,23 @@ test('upload progress advances while a chunk is being sent, not only after it is
     expect(midway.map(e => e.bytes)).toEqual([...midway.map(e => e.bytes)].sort((a, b) => a - b));
     expect(Math.max(...events.filter(e => e.phase === 'Uploading').map(e => e.bytes))).toBeLessThanOrEqual(size);
 });
+// K3-209 option A: after a verified, finished download the recipient releases the file on the relay (frees sender quota).
+test('a finished, verified download releases the relay copy once; a failed or tampered download never does', async () => {
+    const gateway = new Gateway(); let reference = ''; const s = new FileTransferWorkflow(gateway, async () => binding, async () => cache(), async r => { reference = r; }); await s.send(source());
+    const sentCancels = gateway.cancelCount;
+    gateway.tamper = true; const recv = new FileTransferWorkflow(gateway, async () => recipient, async () => cache(), async () => {});
+    expect(await recv.receive(reference, async () => output().out)).toBeUndefined(); expect(gateway.cancelCount).toBe(sentCancels);
+    const failing = output(); failing.out.finish = async () => { throw new Error('Not enough local storage space.'); };
+    gateway.tamper = false; expect(await recv.receive(reference, async () => failing.out)).toBeUndefined(); expect(gateway.cancelCount).toBe(sentCancels);
+    await expect(recv.receive(reference, async () => output().out)).resolves.toMatchObject({ bytes: L.MAX_CHUNK_SIZE + 7 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(gateway.cancelCount).toBe(sentCancels + 1); expect(recv.state.value.phase).toBe('Complete');
+});
+test('a relay that refuses the release (old relay) does not fail a finished download', async () => {
+    const gateway = new Gateway(); let reference = ''; const s = new FileTransferWorkflow(gateway, async () => binding, async () => cache(), async r => { reference = r; }); await s.send(source(1));
+    gateway.cancel = async () => { throw new Error('File authorization rejected.'); };
+    const recv = new FileTransferWorkflow(gateway, async () => recipient, async () => cache(), async () => {});
+    await expect(recv.receive(reference, async () => output().out)).resolves.toMatchObject({ bytes: 1 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(recv.state.value.phase).toBe('Complete');
+});
