@@ -115,6 +115,24 @@ describe('multiplexed relay connection Stage 1A', () => {
     await connection.close();
   });
 
+  it('K3-308: advertises session-repair-auth-v1 on subscribe and keeps a peer subscription that holds it', async () => {
+    const socket = new FakeSocket();
+    const connection = new MultiplexedRelayConnection(socket as unknown as Socket);
+    const roomId = room('8');
+    const peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const manager = connection.forRoom(roomId, peer);
+    manager.setDeviceProofProvider(proofProvider());
+    manager.setProtocolFeatures(['room-message-v1', 'session-repair-auth-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'route-proof');
+    const subscription = socket.events.find(({ event }) => event === 'mux-subscribe')!.payload;
+    expect(subscription.protocolFeatures).toEqual(['room-message-v1', 'session-repair-auth-v1']);
+    socket.trigger('mux-peer-subscription', { version: 1, roomId, connectionGeneration: socket.id, subscriptionNonce: subscription.proofNonce,
+      peerRoutingAddress: peer, peerFeatures: ['room-message-v1', 'room-call-signal-v2', 'session-repair-auth-v1'] });
+    expect(manager.peerSupportsFeature('session-repair-auth-v1')).toBe(true);
+    expect(manager.peerSupportsFeature('room-message-v1')).toBe(true);
+    await connection.close();
+  });
+
   it('updates an existing room when the peer subscribes after initial negotiation', async () => {
     const socket = new FakeSocket();
     const connection = new MultiplexedRelayConnection(socket as unknown as Socket);

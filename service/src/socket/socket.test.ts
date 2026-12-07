@@ -153,6 +153,22 @@ describe('SocketInstance', () => {
             expect(instance.peerSupportsFeature('unrecognized-feature')).toBe(false);
         });
 
+        it('K3-308: advertises session-repair-auth-v1 on join and keeps a peer list that holds it', async () => {
+            const instance = createInstance();
+            instance.setProtocolFeatures(['room-message-v1', 'session-repair-auth-v1']);
+            mockSocket.emit.mockImplementation((event: string, _payload: unknown, ack?: (result: unknown) => void) => {
+                if (event === 'chat-join') ack?.({ status: 'accepted', peerFeatures: ['room-message-v1', 'room-call-signal-v2', 'session-repair-auth-v1'] });
+            });
+
+            await instance.join('room', 'route', 'capability');
+
+            expect(mockSocket.emit).toHaveBeenCalledWith('chat-join', expect.objectContaining({
+                protocolFeatures: ['room-message-v1', 'session-repair-auth-v1'],
+            }), expect.any(Function));
+            expect(instance.peerSupportsFeature('session-repair-auth-v1')).toBe(true);
+            expect(instance.peerSupportsFeature('room-message-v1')).toBe(true);
+        });
+
         it('keeps peers without introduction capability on the legacy first-message path', async () => {
             const instance = createInstance();
             mockSocket.emit.mockImplementation((event: string, _payload: unknown, ack?: (result: unknown) => void) => {

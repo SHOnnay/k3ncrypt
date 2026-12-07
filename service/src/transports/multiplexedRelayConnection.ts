@@ -8,6 +8,7 @@ import type { DeviceProofOperation } from '../devices/deviceProofClient';
 import { testDiagnosticsEnabled } from '../utils/testDiagnostics';
 import { ROOM_CALL_SIGNAL_V2_FEATURE } from '../calls/callSecurityPolicy';
 import type { ApiError } from '../api/client';
+import { SESSION_REPAIR_AUTH_FEATURE } from '../crypto/sessionStartGuard';
 
 export const MUX_RELAY_PROTOCOL_VERSION = 1;
 export const MUX_RELAY_MAX_ROOMS = 128;
@@ -18,7 +19,8 @@ type RoomState = RoomConfig & { manager: MultiplexedRoomTransportManager; handle
 type Ack = Record<string, unknown> & { error?: string };
 type TestAckInterceptor = (response: Record<string, unknown>, acknowledge?: (response: Record<string, unknown>) => void) => boolean;
 
-const ALLOWED_FEATURES = new Set(['join-introduction-v1', 'room-message-v1', ROOM_CALL_SIGNAL_V2_FEATURE]);
+// K3-308 (ADR 0010): `session-repair-auth-v1` is known, so a peer subscription holding it is not dropped.
+const ALLOWED_FEATURES = new Set(['join-introduction-v1', 'room-message-v1', ROOM_CALL_SIGNAL_V2_FEATURE, SESSION_REPAIR_AUTH_FEATURE]);
 const strictFeatures = (features: readonly string[]): string[] => {
   if (features.some((item) => !ALLOWED_FEATURES.has(item)) || new Set(features).size !== features.length) throw new Error('Unsupported mux protocol feature.');
   return [...features];

@@ -14,6 +14,7 @@ import { RoomTransportChannel } from '../transports/roomTransportChannel';
 import { DeliveryCoordinator } from '../delivery/deliveryCoordinator';
 import { RelayPathAdapter } from '../transports/relayPathAdapter';
 import { JOIN_INTRODUCTION_FEATURE, SocketIoRelayTransport, type SubscriptionType } from '../transports/socketIoRelayTransport';
+import { advertisedRelayFeatures } from './sessionStartGuard';
 import { Logger } from '../utils/logger';
 import { AsyncMutex } from '../utils/asyncMutex';
 import { ConversationModeStore } from './conversationMode';
@@ -746,7 +747,7 @@ export class ModernConversation {
         this.prepareDeviceControl();
 
         if (!routingProof) throw new Error('Modern routing ownership proof is unavailable.');
-        this.transport.activeTransport()?.setProtocolFeatures?.([JOIN_INTRODUCTION_FEATURE, ROOM_MESSAGE_V1_FEATURE, ROOM_CALL_SIGNAL_V2_FEATURE]);
+        this.transport.activeTransport()?.setProtocolFeatures?.(advertisedRelayFeatures([JOIN_INTRODUCTION_FEATURE, ROOM_MESSAGE_V1_FEATURE, ROOM_CALL_SIGNAL_V2_FEATURE], sessionRepairRollout.honourRequests));
         await this.roomTransport!.connect(localAddress, capability, routingProof);
         if (this.joinIntroductionPending) await this.sendJoinIntroductionUnlocked();
         if (trustSnapshot.list.devices.filter((entry) => entry.state === 'active').length > 1) {

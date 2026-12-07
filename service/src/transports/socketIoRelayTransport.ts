@@ -17,6 +17,7 @@ import type { DeviceProofOperation } from '../devices/deviceProofClient';
 import { Logger } from '../utils/logger';
 import { testDiagnosticsEnabled } from '../utils/testDiagnostics';
 import { ROOM_MESSAGE_V1_FEATURE } from '../crypto/roomMessageV1';
+import { SESSION_REPAIR_AUTH_FEATURE } from '../crypto/sessionStartGuard';
 import { ROOM_CALL_SIGNAL_V2_FEATURE } from '../calls/callSecurityPolicy';
 
 export type SocketListenerType = 'limit-reached' | 'delivered' | 'not-accepted' | 'on-alice-join' | 'on-alice-disconnect' | 'chat-message';
@@ -35,7 +36,8 @@ export type RawSignalMessage = { envelope: EncryptedEnvelope };
 export const RELAY_SOCKET_OPTIONS: Partial<ManagerOptions & SocketOptions> = { transports: ['websocket', 'polling'], tryAllTransports: true };
 
 export const JOIN_INTRODUCTION_FEATURE = 'join-introduction-v1';
-const SUPPORTED_PROTOCOL_FEATURES = [JOIN_INTRODUCTION_FEATURE, ROOM_MESSAGE_V1_FEATURE, ROOM_CALL_SIGNAL_V2_FEATURE] as const;
+// K3-308 (ADR 0010): a reader of release N knows `session-repair-auth-v1`, so a peer list holding it is not dropped.
+const SUPPORTED_PROTOCOL_FEATURES = [JOIN_INTRODUCTION_FEATURE, ROOM_MESSAGE_V1_FEATURE, ROOM_CALL_SIGNAL_V2_FEATURE, SESSION_REPAIR_AUTH_FEATURE] as const;
 
 const testOnlyTraceRecipientAck = (conversationId: string, relayId: string, mailboxClaimed: boolean): void => {
     const diagnostic = globalThis as typeof globalThis & {
