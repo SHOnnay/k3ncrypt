@@ -121,6 +121,9 @@ type UnsignedModernInvitation = Omit<SignedModernInvitation, 'signature'>;
 const INVITATION_DOMAIN = 'K3NCRYPT_FIRST_CONTACT_INVITATION_V2\0';
 const canonicalInvitation = (event: UnsignedModernInvitation): Uint8Array => encoder.encode(`${INVITATION_DOMAIN}${JSON.stringify(event)}`);
 /** A normal (not pre-key) message arrived while there is no session and no archived session opens it. */
+/** K3-308 test builds only: the request shapes the test page can send (owner rows 2-6). */
+export type TestOnlyRepairMode = 'valid' | 'bad-signature' | 'unsigned' | 'repeat-last';
+const TEST_ONLY_REPAIR_MODES: readonly string[] = ['valid', 'bad-signature', 'unsigned', 'repeat-last'];
 class NoSessionForMessage extends Error { constructor() { super('No session for a normal message.'); } }
 const canonicalSignatureEncoding = (signature: string): string => signature.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 const parseSessionRenewal = (bytes: ArrayBuffer | undefined): SessionRenewal | undefined => {
@@ -462,7 +465,8 @@ export class ModernConversation {
     /** Pinned-key reads triggered by repair requests in the last hour (memory only; check LOW). */
     private repairKeyReads: number[] = [];
     /** Test builds only: the global hook this conversation installed, removed again on close. */
-    private testOnlyRepairHook?: () => Promise<boolean>;
+    private testOnlyRepairHook?: (options?: { mode?: TestOnlyRepairMode }) => Promise<boolean>;
+    private testOnlyLastRepairRequest?: { canonicalUnsignedJson: string; signature: string };
     private userScope?: string;
     private localDeviceId?: string;
     private callComposition?: AuthenticatedCallComposition;
@@ -771,9 +775,9 @@ export class ModernConversation {
         void this.retryPending();
         if (testDiagnosticsEnabled()) {
             // Test builds only (owner rows 2-6): the test page asks the opened chat to send a signed repair request.
-            const hook = () => this.testOnlyRequestSignedSessionRepair();
+            const hook = (options?: { mode?: TestOnlyRepairMode }) => this.testOnlyRequestSignedSessionRepair(options);
             this.testOnlyRepairHook = hook;
-            (globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> }).__k3ncryptRequestSignedSessionRepair = hook;
+            (globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: (options?: { mode?: TestOnlyRepairMode }) => Promise<boolean> }).__k3ncryptRequestSignedSessionRepair = hook;
         }
         const details: ModernConnectionDetails = { ownFingerprint: own.identityId, ownAddress: localAddress,
             contact: this.remoteAddress ? await this.registry.get(this.remoteAddress) : undefined };
@@ -1646,7 +1650,7 @@ export class ModernConversation {
     }
 
     public async close(lockStorage = true): Promise<void> {
-        const diagnostics = globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> };
+        const diagnostics = globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: (options?: { mode?: TestOnlyRepairMode }) => Promise<boolean> };
         if (this.testOnlyRepairHook && diagnostics.__k3ncryptRequestSignedSessionRepair === this.testOnlyRepairHook) delete diagnostics.__k3ncryptRequestSignedSessionRepair;
         this.testOnlyRepairHook = undefined;
         this.syncRelay?.close();
@@ -2154,10 +2158,27 @@ export class ModernConversation {
     /**
      * Test builds only (owner rows 2-6, K3-308): send a signed request for a fresh session to the contact, as an N+1
      * sender will. Always false in production builds or without the test diagnostics flag; sending stays off in N.
+     * Modes for rows 3 and 4: `bad-signature` (a real request whose signature is changed in one byte), `unsigned` (no
+     * signed request at all) and `repeat-last` (the last valid request again, byte for byte). Only `valid` opens the
+     * requester's window.
      */
-    public async testOnlyRequestSignedSessionRepair(): Promise<boolean> {
+    public async testOnlyRequestSignedSessionRepair(options?: { mode?: TestOnlyRepairMode }): Promise<boolean> {
         if (!testDiagnosticsEnabled() || !this.roomId || !this.localAddress || !this.remoteAddress || !this.localIdentityId || !this.storage.compareAndSwapRecords) return false;
+        const mode = options?.mode ?? 'valid';
+        if (!TEST_ONLY_REPAIR_MODES.includes(mode)) return false;
+        const send = async (request?: { canonicalUnsignedJson: string; signature: string }) =>
+            await this.transport.activeTransport()?.requestSessionRepair?.(undefined, request) ?? false;
+        if (mode === 'unsigned') return send(undefined);
+        if (mode === 'repeat-last') return this.testOnlyLastRepairRequest ? send({ ...this.testOnlyLastRepairRequest }) : false;
         const now = Date.now();
+        if (mode === 'bad-signature') {
+            const text = canonicalRepairRequest({ roomId: this.roomId, requesterRoutingId: this.localAddress, targetRoutingId: this.remoteAddress,
+                requesterIdentityReference: this.localIdentityId, nonce: toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))),
+                createdAt: now, expiresAt: now + REPAIR_REQUEST_MAX_LIFETIME_MS });
+            const signature = Uint8Array.from(fromBase64Url(canonicalSignatureEncoding(await this.runtime.signControlEvent(encoder.encode(text)))));
+            signature[0] ^= 0x01; // still 64 bytes, never a valid signature of this text
+            return send({ canonicalUnsignedJson: text, signature: toBase64Url(signature) });
+        }
         // Requester side (ADR 0010): open the repair window first, so the contact's fresh pre-key session is accepted.
         const expected = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
         const { next } = onUndecryptable(parseRepairState(expected), await this.getContact(), now);
@@ -2168,7 +2189,8 @@ export class ModernConversation {
             nonce: toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))), createdAt: now, expiresAt: now + REPAIR_REQUEST_MAX_LIFETIME_MS }); }
         catch { return false; }
         const signature = canonicalSignatureEncoding(await this.runtime.signControlEvent(encoder.encode(canonicalUnsignedJson)));
-        return await this.transport.activeTransport()?.requestSessionRepair?.(undefined, { canonicalUnsignedJson, signature }) ?? false;
+        this.testOnlyLastRepairRequest = { canonicalUnsignedJson, signature };
+        return send({ canonicalUnsignedJson, signature });
     }
 
     public async honourSessionRepairRequest(authenticatedRequest?: unknown): Promise<boolean> {

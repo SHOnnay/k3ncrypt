@@ -2588,6 +2588,58 @@ describe('K3-307 automatic session repair (receiver)', () => {
         }
     });
 
+    it('K3-308 test builds only (rows 3, 4): bad-signature, unsigned and repeat-last modes send exactly those requests', async () => {
+        const { conversation, requestSessionRepair } = await establishedChecked();
+        const diagnostics = globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_DIAGNOSTICS__?: boolean; __k3ncryptRequestSignedSessionRepair?: unknown };
+        type Sent = { canonicalUnsignedJson: string; signature: string } | undefined;
+        const sent = (n: number) => (requestSessionRepair.mock.calls[n] as unknown as [unknown, Sent])[1];
+        const verifies = (request: { canonicalUnsignedJson: string; signature: string }) =>
+            cryptoVerify(null, Buffer.from(request.canonicalUnsignedJson), localSigningPair.publicKey, Buffer.from(request.signature, 'base64url'));
+        diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__ = true;
+        try {
+            // Nothing sent yet: repeat-last has nothing to repeat.
+            await expect(conversation.testOnlyRequestSignedSessionRepair({ mode: 'repeat-last' })).resolves.toBe(false);
+            expect(requestSessionRepair).not.toHaveBeenCalled();
+            await expect(conversation.testOnlyRequestSignedSessionRepair({ mode: 'bad-signature' })).resolves.toBe(true);
+            const bad = sent(0)!;
+            expect(parseRepairRequest(bad.canonicalUnsignedJson)).toMatchObject({ roomId: room, targetRoutingId: remoteAddress });
+            expect(Buffer.from(bad.signature, 'base64url')).toHaveLength(64);
+            expect(verifies(bad)).toBe(false);
+            await expect(conversation.testOnlyRequestSignedSessionRepair({ mode: 'unsigned' })).resolves.toBe(true);
+            expect(sent(1)).toBeUndefined();
+            await expect(conversation.testOnlyRequestSignedSessionRepair({ mode: 'valid' })).resolves.toBe(true);
+            const valid = sent(2)!;
+            expect(verifies(valid)).toBe(true);
+            await expect(conversation.testOnlyRequestSignedSessionRepair({ mode: 'repeat-last' })).resolves.toBe(true);
+            expect(sent(3)).toEqual(valid); // the very same bytes: same nonce, same signature
+            await expect(conversation.testOnlyRequestSignedSessionRepair({ mode: 'nonsense' as never })).resolves.toBe(false);
+            expect(requestSessionRepair).toHaveBeenCalledTimes(4);
+        } finally {
+            delete diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__; delete diagnostics.__k3ncryptRequestSignedSessionRepair;
+            await conversation.close();
+        }
+    });
+
+    it('K3-308 test builds only: in a production build every mode is off, even with the flag set', async () => {
+        const diagnostics = globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_DIAGNOSTICS__?: boolean; __k3ncryptRequestSignedSessionRepair?: unknown };
+        const before = process.env.NODE_ENV;
+        const { conversation, requestSessionRepair } = await establishedChecked();
+        diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__ = true;
+        // The hook and every mode go through testDiagnosticsEnabled(), which is false whenever NODE_ENV is production
+        // (the production web bundle replaces NODE_ENV with "production" at build time).
+        process.env.NODE_ENV = 'production';
+        try {
+            for (const mode of ['valid', 'bad-signature', 'unsigned', 'repeat-last'] as const) {
+                await expect(conversation.testOnlyRequestSignedSessionRepair({ mode })).resolves.toBe(false);
+            }
+            expect(requestSessionRepair).not.toHaveBeenCalled();
+        } finally {
+            process.env.NODE_ENV = before;
+            delete diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__; delete diagnostics.__k3ncryptRequestSignedSessionRepair;
+            await conversation.close();
+        }
+    });
+
     it('K3-308 test builds only: after the signed request the contact\'s fresh pre-key session is accepted (rows 2, 4, 6); the hook goes on close', async () => {
         const diagnostics = globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_DIAGNOSTICS__?: boolean; __k3ncryptRequestSignedSessionRepair?: () => Promise<boolean> };
         diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__ = true;
