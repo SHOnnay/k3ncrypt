@@ -18,7 +18,7 @@
     "migrate": "node scripts/production.cjs migrate",
     "test": "cross-env NODE_ENV=test jest",
     "build-service-sdk": "npm run build --workspace=service",
-    "build:backend": "tsc -p tsconfig.backend.json"
+    "build:backend": "tsc -p tsconfig.backend.json && node scripts/build-id.cjs dist/build-id.json"
   },
   "author": "",
   "license": "Apache-2.0",

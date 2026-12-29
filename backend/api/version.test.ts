@@ -1,5 +1,5 @@
 import express from 'express';
-import versionRouter, { androidReleaseInfo } from './version';
+import versionRouter, { androidReleaseInfo, createVersionRouter } from './version';
 import release from '../config/androidRelease.json';
 const request = require('supertest');
 
@@ -20,5 +20,21 @@ describe('Android update channel', () => {
     expect(() => androidReleaseInfo({ ...good, minimum: { versionCode: 38 } })).toThrow();
     expect(() => androidReleaseInfo({ ...good, downloadUrl: 'https://evil.example/apk' })).toThrow();
     expect(() => androidReleaseInfo({ ...good, sha256: 'xyz' })).toThrow();
+  });
+
+  // K3-109: the web build id is added after the Android fields, which stay the same bytes in the same order.
+  it('adds the build id last and leaves every old byte alone; without an id the answer is the old one', async () => {
+    const old = `{"latest":{"versionCode":${release.latest.versionCode},"versionName":"${release.latest.versionName}"},"minimum":{"versionCode":${release.minimum.versionCode}},"downloadUrl":"${release.downloadUrl}","sha256":"${release.sha256}"}`;
+    const body = async (id?: string) => {
+      const app = express(); app.use('/api/version', createVersionRouter(id));
+      const response = await request(app).get('/api/version').expect(200);
+      expect(response.headers['cache-control']).toBe('public, max-age=300');
+      expect(response.headers['content-type']).toBe('application/json; charset=utf-8');
+      return response.text as string;
+    };
+    expect(await body()).toBe(old);
+    expect(await body('a1b2c3d4e5f6')).toBe(`${old.slice(0, -1)},"buildId":"a1b2c3d4e5f6"}`);
+    // Android reads at most 4,096 characters of the answer.
+    expect((await body('a1b2c3d4e5f6')).length).toBeLessThan(4_096);
   });
 });

@@ -18,6 +18,7 @@ import { classifySafeDiagnostic, logSafeFailure, safeFailureCopy, type SafeDiagn
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
 import { MAX_USER_MESSAGE_UTF8_BYTES, FILE_LIMITS, LARGE_FILE_LIMITS, type FileRetentionDays } from '@chat-e2ee/service';
 import { KeepChoice } from './KeepChoice';
+import { useReloadHold } from '../../hooks/useReloadHold';
 import { ComposerDrafts } from '../../product/composerDrafts';
 import { NOT_SENT_STILL_OPENING, QUEUED_SEND_FULL } from '../../product/queuedSends';
 
@@ -87,6 +88,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordingStartedAt = useRef<number>(0);
   const [isRecording, setIsRecording] = useState(false);
+  useReloadHold(drafts.waiting() || localSending || Boolean(attachmentDraft) || isRecording);
   const discardRecording = useRef(false);
   const capture = useRef(new BrowserCaptureController());
   useEffect(() => {

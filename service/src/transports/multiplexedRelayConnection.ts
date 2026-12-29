@@ -1,4 +1,5 @@
 import socketIOClient, { type Socket } from 'socket.io-client';
+import { relayConnected } from './relayConnected';
 import { configContext } from '../configContext';
 import { RELAY_SOCKET_OPTIONS } from './socketIoRelayTransport';
 import { callRelayServersFrom, type CallRelayIceServer } from '../core/contracts';
@@ -54,7 +55,7 @@ export class MultiplexedRelayConnection {
         room.peerFeatures.clear();
       }
     });
-    this.socket.on('connect', () => { void this.restoreRooms(); });
+    this.socket.on('connect', () => { relayConnected(); void this.restoreRooms(); });
     this.socket.on('mux-envelope', (frame: unknown, ack?: (response: Record<string, unknown>) => void) => { void this.acceptEnvelope(frame, ack); });
     this.socket.on('mux-call-signal', (frame: unknown) => { void this.acceptCallSignal(frame); });
     this.socket.on('mux-peer-subscription', (payload: unknown) => this.acceptPeerSubscription(payload));

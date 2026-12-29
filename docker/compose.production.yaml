@@ -17,6 +17,8 @@ services:
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
+      args:
+        K3NCRYPT_BUILD_COMMIT: ${K3NCRYPT_BUILD_COMMIT:-}
     restart: unless-stopped
     env_file: ../.env.production
     depends_on:
@@ -30,6 +32,7 @@ services:
       context: ..
       dockerfile: docker/frontend.Dockerfile
       args:
+        K3NCRYPT_BUILD_COMMIT: ${K3NCRYPT_BUILD_COMMIT:-}
         CHATE2EE_API_URL: ${CHATE2EE_API_URL:?required}
         CHATE2EE_ICE_SERVERS: ${CHATE2EE_ICE_SERVERS:-[]}
         CHATE2EE_ICE_TRANSPORT_POLICY: ${CHATE2EE_ICE_TRANSPORT_POLICY:-all}

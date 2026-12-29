@@ -4,6 +4,7 @@ import { classifySafeDiagnostic, logSafeFailure } from '../product/safeDiagnosti
 import { PreviewResources, FileOperationGate } from '../product/previewResources';
 import { useChat } from './ChatContext';
 import { holdIdleLock, transferKeepsAppInUse } from '../product/idleLock';
+import { useReloadHold } from '../hooks/useReloadHold';
 import { getRuntimeConfig } from '../config/runtimeConfig';
 import { HttpFileGateway } from '../media/HttpFileGateway';
 import { clearFileDisk, createFileOutput, createSealedCache, type SavedFile } from '../media/fileDisk';
@@ -59,6 +60,7 @@ export const FileProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     // No idle lock while a file is moving; the idle count restarts when it stops.
     const moving = transferKeepsAppInUse(transfer.phase) || transferKeepsAppInUse(download?.transfer.phase);
     useEffect(() => moving ? holdIdleLock() : undefined, [moving]);
+    useReloadHold(moving || sendWaiting || queued.length > 0);
     useEffect(() => {
         if (transfer.phase !== 'WaitingForRecipient' || !published.current) return;
         if (messages.some(message => message.type === 'sent' && message.media?.reference === published.current)) { published.current = undefined; changed({ phase: 'Idle', bytes: 0, total: 0 }); }

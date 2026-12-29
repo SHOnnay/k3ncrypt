@@ -1,4 +1,5 @@
 import socketIOClient, { Socket, type ManagerOptions, type SocketOptions } from 'socket.io-client';
+import { relayConnected } from './relayConnected';
 import { configContext } from '../configContext';
 import type {
     CryptoChannel,
@@ -94,6 +95,7 @@ export class SocketIoRelayTransport implements Transport {
             this.connectionGeneration += 1;
             this.joinedGeneration = -1;
             this.joinedConversationId = undefined;
+            relayConnected();
             void this.restoreChannelPresence();
         });
         this.socket.on('disconnect', () => {

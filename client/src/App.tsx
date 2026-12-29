@@ -25,6 +25,7 @@ import { SafeDiagnosticDetails } from './components/common/SafeDiagnosticDetails
 import { ChatListScreen } from './components/ChatList/ChatListScreen';
 import { useIsPhone } from './hooks/useIsPhone';
 import { useBackLayer } from './hooks/useBackLayer';
+import { UpdateNotice } from './components/common/UpdateNotice';
 
 const AppContent: React.FC = () => {
   const { initializeChat, openConversation, attachmentRequestHeaders, privacyPreferences, accountState, conversations, channelHash, plaintextSession } = useChat();
@@ -153,6 +154,7 @@ const AppContent: React.FC = () => {
       </section>
       <SettingsPanel isOpen={showSettings} initialView={showVerification ? 'verification' : 'settings'} onClose={() => { setShowSettings(false); setShowVerification(false); }} />
       <CallOverlay />
+      {!initializationError && !error && <UpdateNotice />}
       {(initializationError || error) && (
         <div className="app-error" role="alert">
           {initializationError || error}

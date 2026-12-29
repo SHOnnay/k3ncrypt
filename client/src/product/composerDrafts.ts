@@ -49,6 +49,9 @@ export class ComposerDrafts {
     this.changed();
   }
 
+  /** Some room has unsent text, or a text being sent. */
+  waiting(): boolean { return this.drafts.size > 0 || this.pending.size > 0; }
+
   /** Clears a draft only if it is still the text that was sent, so edits made mid-send survive. */
   clearIfUnchanged(roomId: string | undefined, sentText: string): boolean {
     if (!roomId || this.drafts.get(roomId) !== sentText) return false;
