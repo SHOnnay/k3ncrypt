@@ -1,7 +1,13 @@
 import type { Db } from 'mongodb';
-import { LINK_COLLECTION, PREKEY_COLLECTION } from '../db/const';
+import { LINK_COLLECTION, OFFLINE_MESSAGE_COLLECTION, PREKEY_COLLECTION } from '../db/const';
+import { DAY_MS } from '../db/retention';
+import { operationalLog } from '../operations/logger';
+import { maintenanceModeEnabled } from '../operations/maintenanceGate';
 import { withdrawWakeRoute } from '../push/authenticatedWakeRoutes';
 
+const CLEANUP_BATCH = 200;
+const CLEANUP_FIRST_RUN_MS = 10 * 60_000;
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60_000;
 type Room = { hash: string; deleted?: boolean; expired?: boolean; routingOwners?: { address: string }[] };
 
 /**
@@ -22,4 +28,69 @@ export const clearClosedRoom = async (database: Db, channel: string): Promise<bo
   for (const address of new Set([...(room.routingOwners ?? []), ...publications].map((entry) => entry.address))) await withdrawWakeRoute(database, channel, address);
   await rooms.updateOne(closed, { $unset: { routingOwners: '' } });
   return true;
+};
+
+/** How long an invitation that nobody accepted is kept after its 24 hours are over. Server time only. */
+export const EXPIRED_INVITATION_GRACE_MS = 7 * DAY_MS;
+
+/**
+ * An invitation that can never become a chat: its 24 hours ended more than a week ago (from then on the relay refuses to
+ * let anybody join) and at most its creator ever published an address. Rooms from before invitations had an end date do
+ * not match. Any sign of a second person keeps the room: a second publication, a second owner, or a message.
+ */
+const expiredInvitation = (now: number) => ({
+  deleted: { $ne: true }, expired: { $ne: true }, invitationExpiresAt: { $type: 'date' as const, $lt: new Date(now - EXPIRED_INVITATION_GRACE_MS) },
+  invitationPublications: { $in: [0, 1] }, 'routingOwners.1': { $exists: false },
+});
+const shared = async (database: Db, channel: string): Promise<boolean> =>
+  await database.collection(PREKEY_COLLECTION).countDocuments({ channel }, { limit: 2 }) > 1 ||
+  !!await database.collection(OFFLINE_MESSAGE_COLLECTION).findOne({ channel }, { projection: { _id: 1 } });
+
+async function* expiredInvitations(database: Db, now: number): AsyncGenerator<string> {
+  for await (const room of database.collection<Room>(LINK_COLLECTION).find(expiredInvitation(now), { projection: { hash: 1 } }).batchSize(100)) {
+    if (!await shared(database, room.hash)) yield room.hash;
+  }
+}
+
+/** Marks each such invitation expired (clients show "this invitation has expired") and drops who made it. */
+export const clearExpiredInvitations = async (database: Db, now = Date.now(), limit = CLEANUP_BATCH): Promise<number> => {
+  let cleared = 0;
+  for await (const channel of expiredInvitations(database, now)) {
+    if (cleared >= limit) break;
+    // The full condition again, in the write itself: a room that changed meanwhile is left alone.
+    const { modifiedCount } = await database.collection(LINK_COLLECTION).updateOne({ hash: channel, ...expiredInvitation(now) }, { $set: { expired: true } });
+    if (modifiedCount === 1 && await clearClosedRoom(database, channel)) cleared += 1;
+  }
+  return cleared;
+};
+
+export type RoomCleanupCount = { expiredInvitations: number };
+/** Dry run: how many rows `runRoomCleanup` would change now. Reads only, and returns numbers only. */
+export const countRoomCleanup = async (database: Db, now = Date.now()): Promise<RoomCleanupCount> => {
+  let invitations = 0;
+  for await (const _channel of expiredInvitations(database, now)) invitations += 1;
+  return { expiredInvitations: invitations };
+};
+export const runRoomCleanup = async (database: Db, now = Date.now()): Promise<RoomCleanupCount> =>
+  ({ expiredInvitations: await clearExpiredInvitations(database, now) });
+
+export const roomCleanupEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env.K3NCRYPT_ROOM_CLEANUP === 'on' && !maintenanceModeEnabled();
+
+/**
+ * Off unless K3NCRYPT_ROOM_CLEANUP is exactly "on", because it changes rows that already exist: look at the numbers from
+ * scripts/roomCleanupCount.ts first. Runs 10 minutes after start, then every 6 hours. Logs totals only, never ids.
+ */
+export const startRoomCleanup = (database: Db, env: NodeJS.ProcessEnv = process.env): (() => void) => {
+  if (env.K3NCRYPT_ROOM_CLEANUP !== 'on') return () => undefined;
+  let stopped = false; let timer: ReturnType<typeof setTimeout>;
+  const schedule = (delay: number): void => {
+    timer = setTimeout(() => {
+      void (async () => {
+        if (roomCleanupEnabled(env)) operationalLog('info', 'room_cleanup', await runRoomCleanup(database));
+      })().catch(() => operationalLog('error', 'room_cleanup_failed')).finally(() => { if (!stopped) schedule(CLEANUP_INTERVAL_MS); });
+    }, delay);
+    timer.unref();
+  };
+  schedule(CLEANUP_FIRST_RUN_MS);
+  return () => { stopped = true; clearTimeout(timer); };
 };
