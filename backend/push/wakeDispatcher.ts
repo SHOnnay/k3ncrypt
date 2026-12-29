@@ -11,7 +11,7 @@ export type WakeResult = 'disabled' | 'busy' | 'coalesced' | 'throttled' | 'acce
 export type WakeCounters = Record<'attempted' | 'accepted' | 'rejected' | 'expired' | 'failed' | 'timedOut' | 'retired' | 'coalesced' | 'throttled' | 'busy', number>;
 export const emptyWakeCounters = (): WakeCounters => ({ attempted: 0, accepted: 0, rejected: 0, expired: 0, failed: 0, timedOut: 0, retired: 0, coalesced: 0, throttled: 0, busy: 0 });
 
-/** Only the two token-specific SDK failures justify retiring a registration. Invalid payload/auth errors do not. */
+/** Only the two token-specific provider failures justify retiring a registration. Invalid payload/auth errors do not. */
 export const classifyWakeFailure = (error: unknown): 'invalid-token' | 'transient' | 'rate-limited' | 'permanent' => {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') return 'invalid-token';
@@ -55,7 +55,7 @@ export class WakeDispatcher {
     catch { this.count('failed'); return 'failed'; }
     finally {
       job.finished = true;
-      // SDK sends cannot be aborted. A timed-out operation keeps its slot until it really settles.
+      // A send is not aborted at our deadline. A timed-out operation keeps its slot until it really settles.
       if (!job.providerRunning && this.jobs.get(row._id) === job) this.jobs.delete(row._id);
     }
   }
