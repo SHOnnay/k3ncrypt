@@ -26,4 +26,4 @@ A change to the push route validator (`device_push_routes_v1`) counts as a migra
 - Kind: **no migration.** B11 reads existing owner records instead of pre-key publications for wake routes and call wakes; it writes nothing new. Every live publication already has an owner (`ownership-count.ps1`: 6 live, 0 not yet owned).
 - Backup taken 2026-12-01T18:10Z: 15 collections, 1,406 documents, sha256 `7d6dd34bfd6a…`.
 - Rollback: the commit live before B11 (`198c1e2`).
-- After deploy: run the queued ring tests (5 killed + locked, 5 background), then read `call_wake_dropped` / `push_route_capture_rejected` lines with `render-logs.ps1`.
+- After deploy: run the queued ring tests (5 killed + locked, 5 background), then read `call_wake_dropped` / `push_route_capture_rejected` lines with `render-logs.ps1`. Since K3-802 each `call_wake_dropped`, `call_wake_result` and `push_route_capture_skipped` outcome logs only its first 5 lines per relay start; the totals are in `GET /api/metrics` (needs `K3NCRYPT_METRICS_TOKEN`).

@@ -210,4 +210,91 @@ describe('production WebRTC negotiation boundary', () => {
     await expect(denied.acceptIncoming(base.current())).rejects.toThrow('permission was denied');
     expect(base.connection.close).toHaveBeenCalled();
   });
+
+  // K3-108: with "Always relay calls" on, TURN refuses the phone's private host candidate and the browser reports
+  // `failed` within milliseconds, before the phone's relay candidate arrives. The same connection then recovers.
+  describe('K3-108: ICE failure before the call ever connected', () => {
+    const relayCandidate = { candidate: 'candidate:3 1 udp 41885695 203.0.113.9 50000 typ relay raddr 0.0.0.0 rport 0', sdpMid: '0', sdpMLineIndex: 0 };
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+    const negotiating = async () => {
+      const test = setup(); const states: unknown[] = [];
+      test.negotiator.onMediaUpdate((update) => { if (update.state) states.push(update.state); });
+      await test.negotiator.prepareOutgoing(test.current());
+      await test.negotiator.beginOffer('call-1');
+      await test.receiver()(test.current(), signal('answer', { type: 'answer', sdp: 'v=0' }));
+      return { ...test, states };
+    };
+    const settle = () => jest.advanceTimersByTimeAsync(0);
+
+    it('keeps the call when a relay candidate arrives after the first failure, on the same relay-only connection', async () => {
+      const test = await negotiating();
+      test.connection.state('failed'); await settle();
+      expect(test.calls.terminateLocally).not.toHaveBeenCalled();
+      expect(test.states).not.toContain('failed');
+
+      await jest.advanceTimersByTimeAsync(3_000);
+      await test.receiver()(test.current(), signal('ice-candidate', relayCandidate));
+      expect(test.connection.addIceCandidate).toHaveBeenCalledWith(relayCandidate);
+      test.connection.state('connecting'); test.connection.state('connected');
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(test.current().state).toBe('connected');
+      expect(test.calls.terminateLocally).not.toHaveBeenCalled();
+      expect(test.connection.close).not.toHaveBeenCalled();
+      expect(test.transport.connect).toHaveBeenCalledTimes(1);
+      expect(test.transport.connect).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ iceTransportPolicy: 'relay' }));
+      expect(test.connection.createOffer).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails for real once the window has passed, and repeated failures do not extend it', async () => {
+      const test = await negotiating();
+      test.connection.state('failed');
+      await jest.advanceTimersByTimeAsync(6_000);
+      test.connection.state('connecting'); test.connection.state('failed');
+      await jest.advanceTimersByTimeAsync(3_999);
+      expect(test.calls.terminateLocally).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(test.calls.terminateLocally).toHaveBeenCalledTimes(1);
+      expect(test.states.filter((state) => state === 'failed')).toHaveLength(1);
+      expect(test.connection.close).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('lets a check that is running at the end of the window finish, then fails at once if it fails', async () => {
+      const test = await negotiating();
+      test.connection.state('failed');
+      await jest.advanceTimersByTimeAsync(9_900);
+      test.connection.state('connecting');
+      await jest.advanceTimersByTimeAsync(500);
+      expect(test.calls.terminateLocally).not.toHaveBeenCalled();
+      test.connection.state('failed'); await settle();
+      expect(test.calls.terminateLocally).toHaveBeenCalledTimes(1);
+    });
+
+    it('ends a call that was connected and then failed at once, as before', async () => {
+      const test = await negotiating();
+      test.connection.state('failed'); await settle();
+      test.connection.state('connected'); await settle();
+      test.connection.state('failed'); await settle();
+      expect(test.states.at(-1)).toBe('failed');
+      expect(test.calls.terminateLocally).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each([
+      ['hang-up', (test: Awaited<ReturnType<typeof negotiating>>) => test.negotiator.end('call-1')],
+      ['a local termination', (test: Awaited<ReturnType<typeof negotiating>>) => test.negotiator.terminateLocally('call-1')],
+      ['dispose', async (test: Awaited<ReturnType<typeof negotiating>>) => test.negotiator.dispose()],
+    ])('leaves no timer behind after %s during the window', async (_name, stop) => {
+      const test = await negotiating();
+      test.connection.state('failed'); await settle();
+      expect(jest.getTimerCount()).toBe(1);
+      await stop(test); await settle();
+      expect(jest.getTimerCount()).toBe(0);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(test.calls.terminateLocally).not.toHaveBeenCalled();
+      expect(test.connection.close).toHaveBeenCalledTimes(1);
+    });
+  });
 });
