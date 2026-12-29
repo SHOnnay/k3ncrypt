@@ -1,6 +1,6 @@
 import { MongoClient } from 'mongodb';
 import { randomUUID } from 'crypto';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
 import { connectedPair, create, invite } from './usabilityHelpers';
 
 type Route = { roomId: string; localRoutingAddress: string; peerRoutingAddress: string };
@@ -9,26 +9,44 @@ const passphrase = 'alpha-family-existing-account-2026';
 
 const bindings = async (page: Page): Promise<Route[]> => page.evaluate(() =>
   (globalThis as typeof globalThis & { __K3NCRYPT_MUX_ROOM_BINDINGS__?: () => Route[] }).__K3NCRYPT_MUX_ROOM_BINDINGS__?.() ?? []);
+const muxSnapshot = async (page: Page) => page.evaluate(() =>
+  (globalThis as typeof globalThis & { __K3NCRYPT_MUX_SNAPSHOT__?: () => { authenticated: boolean; roomSubscriptionCount: number } }).__K3NCRYPT_MUX_SNAPSHOT__?.());
 const activeTransport = async (page: Page): Promise<string | undefined> => page.evaluate(() =>
   (globalThis as typeof globalThis & { __K3NCRYPT_ACTIVE_ROOM_TRANSPORT__?: () => string | undefined }).__K3NCRYPT_ACTIVE_ROOM_TRANSPORT__?.());
 const replay = async (page: Page, roomId: string): Promise<void> => page.evaluate(async id => {
   await (globalThis as typeof globalThis & { __K3NCRYPT_MUX_REPLAY_ROOM__?: (roomId: string) => Promise<void> }).__K3NCRYPT_MUX_REPLAY_ROOM__?.(id);
 }, roomId);
+// 'Sent': the relay stored the message. 'Delivered': the relay took the recipient's ACK. A forged ACK must leave it at 'Sent'.
 const sendQueued = async (sender: Page, text: string): Promise<void> => {
   await sender.locator('.chat-footer input[type=text], .chat-footer textarea').fill(text);
   await sender.locator('.chat-footer').getByRole('button', { name: 'Send message' }).click();
-  await expect(sender.locator('.message.sent').filter({ hasText: text }).locator('.message-delivery-details summary')).toHaveText('Sending…', { timeout: 30_000 });
-};
-const sendWithoutWaitingForDelivery = async (sender: Page, text: string): Promise<void> => {
-  await sender.locator('.chat-footer input[type=text], .chat-footer textarea').fill(text);
-  await sender.locator('.chat-footer').getByRole('button', { name: 'Send message' }).click();
+  await expect(delivery(sender, text)).toHaveText('Sent', { timeout: 30_000 });
 };
 const delivery = (sender: Page, text: string) => sender.locator('.message.sent').filter({ hasText: text }).locator('.message-delivery-details summary');
 const sendAndConfirm = async (sender: Page, text: string): Promise<void> => {
   await sender.locator('.chat-footer input[type=text], .chat-footer textarea').fill(text);
   await sender.locator('.chat-footer').getByRole('button', { name: 'Send message' }).click();
-  await expect(delivery(sender, text)).toHaveText('Sent', { timeout: 30_000 });
+  await expect(delivery(sender, text)).toHaveText('Delivered', { timeout: 30_000 });
 };
+
+/** What this page really puts on the wire: its Socket.IO ACK packets, and a way to put raw packets there. */
+type Wire = { acks: { raw: string; body: Record<string, unknown> }[]; inject: (raw: string) => void };
+const tapWire = async (page: Page): Promise<Wire> => {
+  let server: WebSocketRoute | undefined;
+  const wire: Wire = { acks: [], inject: (raw) => { if (!server) throw new Error('No live connection to write to.'); server.send(raw); } };
+  await page.routeWebSocket(/\/socket\.io\//, (ws) => {
+    const live = ws.connectToServer(); server = live;
+    ws.onMessage((message) => {
+      const ack = typeof message === 'string' ? /^43\d+(\[.*\])$/s.exec(message) : null;
+      if (ack) { const [body] = JSON.parse(ack[1]) as [Record<string, unknown>?]; if (body) wire.acks.push({ raw: message as string, body }); }
+      live.send(message);
+    });
+    live.onMessage((message) => ws.send(message));
+  });
+  return wire;
+};
+/** Long enough for the relay to act on a packet it already has. */
+const relaySettles = () => new Promise(resolve => setTimeout(resolve, 1_000));
 
 const installAckPolicy = async (page: Page, mode: string): Promise<void> => page.evaluate(nextMode => {
   type Held = { response: Record<string, unknown>; acknowledge?: (response: Record<string, unknown>) => void };
@@ -50,7 +68,6 @@ const installAckPolicy = async (page: Page, mode: string): Promise<void> => page
     if (mode === 'wrong-generation') invalid.connectionGeneration = 'old-socket-generation';
     if (mode === 'wrong-nonce') invalid.subscriptionNonce = 'replayed-subscription-context';
     if (mode === 'wrong-terminal-room') { invalid.outcome = 'permanent-rejection'; invalid.reasonClass = 'unsupported-message'; }
-    if (mode === 'duplicate') { acknowledge?.(response); acknowledge?.(response); return true; }
     acknowledge?.(invalid);
     return true;
   };
@@ -58,16 +75,21 @@ const installAckPolicy = async (page: Page, mode: string): Promise<void> => page
 
 const heldClaims = async (page: Page): Promise<string[]> => page.evaluate(() =>
   (globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__?: { held: Array<{ response: Record<string, unknown> }> } }).__K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__?.held.map(item => String(item.response.claimId)) ?? []);
+const heldResponse = async (page: Page, claimId: string): Promise<Record<string, unknown>> => page.evaluate((id) =>
+  (globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__?: { held: Array<{ response: Record<string, unknown> }> } }).__K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__!.held.find(item => item.response.claimId === id)!.response, claimId);
 const ackHits = async (page: Page): Promise<number> => page.evaluate(() =>
   (globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__?: { hits: number } }).__K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__?.hits ?? 0);
-const releaseHeldClaim = async (page: Page, claimId: string, count = 1): Promise<void> => page.evaluate(({ id, attempts }) => {
+const releaseHeldClaim = async (page: Page, claimId: string): Promise<void> => page.evaluate((id) => {
   const state = (globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__?: { held: Array<{ response: Record<string, unknown>; acknowledge?: (response: Record<string, unknown>) => void }> } }).__K3NCRYPT_TEST_ONLY_MUX_ACK_STATE__;
   const held = state?.held.find(item => item.response.claimId === id);
-  for (let attempt = 0; attempt < attempts; attempt += 1) held?.acknowledge?.(held.response);
-}, { id: claimId, attempts: count });
+  if (!held?.acknowledge) throw new Error('This claim is not held.');
+  held.acknowledge(held.response);
+}, claimId);
 
+test.use({ actionTimeout: 30_000 });
 test('real Socket.IO/Mongo Mux ACK and claim attacks cannot mutate unrelated delivery state', async ({ browser }) => {
   test.skip(process.env.PLAYWRIGHT_MUX_ACK_GATE !== 'true', 'Requires the isolated real-Mongo Stage 1B ACK gate.');
+  if (process.env.PLAYWRIGHT_DURABLE_ROUTING !== 'true') throw new Error('Requires the production routing mode (PLAYWRIGHT_DURABLE_ROUTING=true).');
   test.setTimeout(360_000);
   const mongoUri = process.env.PLAYWRIGHT_MONGO_URI;
   const mongoDbName = process.env.PLAYWRIGHT_MONGO_DB_NAME;
@@ -83,7 +105,7 @@ test('real Socket.IO/Mongo Mux ACK and claim attacks cannot mutate unrelated del
   try {
     await sendAndConfirm(bob, 'Warm Bob to Alice for ACK gate');
     await expect(alice.locator('.message-text').filter({ hasText: 'Warm Bob to Alice for ACK gate' })).toBeVisible();
-    await expect(delivery(bob, 'Warm Bob to Alice for ACK gate')).toHaveText('Sent', { timeout: 30_000 });
+    await expect(delivery(bob, 'Warm Bob to Alice for ACK gate')).toHaveText('Delivered', { timeout: 30_000 });
     const invitation = await invite(alice);
     await create(carol, 'Carol');
     await carol.locator('.new-conversation').click();
@@ -101,10 +123,11 @@ test('real Socket.IO/Mongo Mux ACK and claim attacks cannot mutate unrelated del
     }
     await alice.locator('.chat-footer input[type=text], .chat-footer textarea').fill('Warm Alice to Carol for ACK gate');
     await alice.locator('.chat-footer').getByRole('button', { name: 'Send message' }).click();
-    await expect(delivery(alice, 'Warm Alice to Carol for ACK gate')).toHaveText('Sent', { timeout: 30_000 });
+    await expect(delivery(alice, 'Warm Alice to Carol for ACK gate')).toHaveText('Delivered', { timeout: 30_000 });
     await carol.locator('.chat-footer input[type=text], .chat-footer textarea').fill('Warm Carol to Alice for ACK gate');
     await carol.locator('.chat-footer').getByRole('button', { name: 'Send message' }).click();
-    await expect(delivery(carol, 'Warm Carol to Alice for ACK gate')).toHaveText('Sent', { timeout: 30_000 });
+    await expect(delivery(carol, 'Warm Carol to Alice for ACK gate')).toHaveText('Delivered', { timeout: 30_000 });
+    const aliceWire = await tapWire(alice); const carolWire = await tapWire(carol);
     await bob.reload();
     await bob.getByRole('button', { name: 'Unlock this device', exact: true }).click();
     await bob.locator('input[type=password]').fill(passphrase);
@@ -124,140 +147,197 @@ test('real Socket.IO/Mongo Mux ACK and claim attacks cannot mutate unrelated del
     await expect.poll(() => activeTransport(alice), { timeout: 30_000 }).toBe('multiplexed');
     await expect.poll(() => activeTransport(bob), { timeout: 30_000 }).toBe('multiplexed');
     await expect.poll(() => activeTransport(carol), { timeout: 30_000 }).toBe('multiplexed');
+    // A room is listed before it has joined; its own address is known only then.
+    for (const [page, rooms] of [[alice, 2], [bob, 1], [carol, 1]] as const) await expect.poll(() => muxSnapshot(page), { timeout: 30_000 }).toMatchObject({ authenticated: true, roomSubscriptionCount: rooms });
     const aRoutes = await bindings(alice); const bRoutes = await bindings(bob);
     const bobRoom = bRoutes.find(route => aRoutes.some(peer => peer.roomId === route.roomId && peer.localRoutingAddress === route.peerRoutingAddress && peer.peerRoutingAddress === route.localRoutingAddress));
     expect(bobRoom).toBeDefined();
     const aliceRoom = aRoutes.find(route => route.roomId === bobRoom!.roomId)!;
     const mailbox = { channel: aliceRoom.roomId, mailbox: aliceRoom.localRoutingAddress, sender: bobRoom!.localRoutingAddress, state: 'active' };
-    const rowForSend = (startedAt: number) => offline.findOne({ ...mailbox, timestamp: { $gte: startedAt } }, { sort: { timestamp: -1 } });
-    const expireClaim = async (id: string, claimId: string): Promise<void> => {
-      await offline.updateOne({ id, claimId, state: 'active' }, { $set: { claimedUntil: new Date(Date.now() - 1) } });
+    const claimedRow = async (startedAt: number): Promise<MailboxRow & { claimId: string }> => {
+      let row: MailboxRow | null = null;
+      await expect.poll(async () => {
+        row = await offline.findOne({ ...mailbox, timestamp: { $gte: startedAt } }, { sort: { timestamp: -1 } });
+        return row?.claimId;
+      }, { timeout: 30_000 }).toBeTruthy();
+      return row as unknown as MailboxRow & { claimId: string };
     };
+    /** Messages the apps send by themselves (names after a reload) would take the forged answer instead of the probe. */
+    const mailboxEmpty = async (): Promise<void> => {
+      let emptySince = 0;
+      await expect.poll(async () => {
+        if (await offline.countDocuments({ channel: mailbox.channel, mailbox: mailbox.mailbox }) > 0) emptySince = 0; else emptySince ||= Date.now();
+        return emptySince > 0 && Date.now() - emptySince >= 1_500;
+      }, { timeout: 45_000 }).toBe(true);
+    };
+    const currentClaim = async (id: string): Promise<string | undefined> => (await offline.findOne({ id }))?.claimId;
+    const expireClaim = async (id: string, claimId: string): Promise<void> => {
+      expect((await offline.updateOne({ id, claimId, state: 'active' }, { $set: { claimedUntil: new Date(Date.now() - 1) } })).matchedCount).toBe(1);
+    };
+    const expectHeld = (claimId: string) => expect.poll(async () => (await heldClaims(alice)).includes(claimId), { timeout: 30_000 }).toBe(true);
+    /** The relay had time to act on the attack: the message is still waiting under the same claim, and Bob is told nothing. */
+    const expectRefused = async (id: string, claimId: string, text: string): Promise<void> => {
+      await relaySettles();
+      expect(await offline.findOne({ id })).toMatchObject({ state: 'active', claimId });
+      await expect(delivery(bob, text)).toHaveText('Sent');
+    };
+    const expectDelivered = async (id: string, text: string): Promise<void> => {
+      await expect(delivery(bob, text)).toHaveText('Delivered', { timeout: 30_000 });
+      await expect.poll(() => offline.findOne({ id }), { timeout: 10_000 }).toBeNull();
+    };
+    const holdNext = async (label: string): Promise<{ text: string; id: string; claimId: string }> => {
+      const text = `${label} ${randomUUID()}`;
+      await mailboxEmpty();
+      await installAckPolicy(alice, 'hold');
+      const startedAt = Date.now(); await sendQueued(bob, text);
+      const { id, claimId } = await claimedRow(startedAt);
+      await expectHeld(claimId);
+      return { text, id, claimId };
+    };
+    const onWire = (match: Record<string, unknown>) => aliceWire.acks.filter(({ body }) => Object.entries(match).every(([key, value]) => body[key] === value));
     await installAckPolicy(alice, 'pass');
 
-    const expectInvalidAckRetained = async (label: string, mode: string): Promise<void> => {
+    // A1–A3, A10 and the two stale contexts: one field of the real ACK is wrong, everything else is right.
+    for (const [label, mode, forged] of [
+      ['A1', 'wrong-room', { roomId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }], ['A2', 'wrong-id', { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }],
+      ['A3', 'wrong-claim', { claimId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }],
+      ['A10', 'wrong-terminal-room', { roomId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', outcome: 'permanent-rejection' }],
+      ['generation', 'wrong-generation', { connectionGeneration: 'old-socket-generation' }], ['nonce', 'wrong-nonce', { subscriptionNonce: 'replayed-subscription-context' }],
+    ] as const) {
       const text = `${label} room-bound ACK probe ${randomUUID()}`;
+      await mailboxEmpty();
       await installAckPolicy(alice, mode);
-      const startedAt = Date.now();
-      await sendWithoutWaitingForDelivery(bob, text);
+      const startedAt = Date.now(); const seen = aliceWire.acks.length;
+      await sendQueued(bob, text);
+      const { id, claimId } = await claimedRow(startedAt);
       await expect.poll(() => ackHits(alice), { timeout: 30_000 }).toBeGreaterThan(0);
-      await expect(delivery(bob, text)).toHaveText('Sending…');
-      await expect.poll(() => rowForSend(startedAt), { timeout: 30_000 }).toBeDefined();
-      const found = await rowForSend(startedAt);
-      expect(found?.state).toBe('active'); expect(found?.claimId).toBeTruthy();
-      await expect(delivery(bob, text)).toHaveText('Sending…');
+      // The forged ACK for this very message left Alice's browser.
+      const target = { ...(mode === 'wrong-id' ? {} : { id }), ...(mode === 'wrong-claim' ? {} : { claimId }), ...forged };
+      await expect.poll(() => onWire(target).filter((ack) => aliceWire.acks.indexOf(ack) >= seen).length, { timeout: 10_000 }).toBeGreaterThan(0);
+      await expectRefused(id, claimId, text);
       await installAckPolicy(alice, 'pass');
-      await expireClaim(found!.id, found!.claimId!);
+      await expireClaim(id, claimId);
       await replay(alice, aliceRoom.roomId);
-      await expect(delivery(bob, text)).toHaveText('Sent', { timeout: 30_000 });
-      await expect.poll(() => offline.findOne({ id: found!.id }), { timeout: 10_000 }).toBeNull();
-    };
-
-    // A1–A3 and A10: exact Socket.IO ACK callback fields are corrupted while
-    // the live backend and durable mailbox claim path remain in use.
-    for (const [label, mode] of [['A1', 'wrong-room'], ['A2', 'wrong-id'], ['A3', 'wrong-claim'], ['A10', 'wrong-terminal-room']] as const) {
-      await expectInvalidAckRetained(label, mode);
+      await expectDelivered(id, text);
+      console.log('ACK_ATTACK', label, 'refused');
     }
 
-    // A4: claim A's late valid callback cannot remove claim B's active row.
-    const staleClaimText = `A4 replaced-claim ${randomUUID()}`;
-    await installAckPolicy(alice, 'hold'); const claimStartedAt = Date.now(); await sendQueued(bob, staleClaimText);
-    const claimA = await rowForSend(claimStartedAt);
-    expect(claimA?.claimId).toBeTruthy();
-    await expect.poll(async () => (await heldClaims(alice)).includes(claimA!.claimId!), { timeout: 30_000 }).toBe(true);
-    // Expire claim A in the isolated disposable Mongo fixture so server-side
-    // claim B acquisition is deterministic even if another legitimate replay
-    // races the lease deadline.
-    await offline.updateOne({ id: claimA!.id, claimId: claimA!.claimId }, { $set: { claimedUntil: new Date(Date.now() - 1) } });
+    // A4: another relay worker takes the message over while the relay still waits for claim A's answer. The answer is
+    // valid in every field the socket knows; only the stored claim can refuse it.
+    const takenOver = await holdNext('A4 taken-over claim');
+    const claimOfOther = randomUUID();
+    expect((await offline.updateOne({ id: takenOver.id, claimId: takenOver.claimId }, { $set: { claimId: claimOfOther, claimedUntil: new Date(Date.now() + 30_000) } })).modifiedCount).toBe(1);
+    await releaseHeldClaim(alice, takenOver.claimId);
+    await expect.poll(() => onWire({ id: takenOver.id, claimId: takenOver.claimId, outcome: 'accepted' }).length).toBe(1);
+    await expectRefused(takenOver.id, claimOfOther, takenOver.text);
+    await installAckPolicy(alice, 'pass');
+    await expireClaim(takenOver.id, claimOfOther);
     await replay(alice, aliceRoom.roomId);
-    await expect.poll(async () => (await offline.findOne({ id: claimA!.id }))?.claimId, { timeout: 15_000 }).not.toBe(claimA?.claimId);
-    const claimB = await offline.findOne({ id: claimA!.id });
-    expect(claimB?.claimId).toBeTruthy(); expect(claimB?.claimId).not.toBe(claimA?.claimId);
-    await expect.poll(async () => (await heldClaims(alice)).includes(claimB!.claimId!), { timeout: 15_000 }).toBe(true);
-    await releaseHeldClaim(alice, claimA!.claimId!);
-    await expect.poll(async () => (await offline.findOne({ id: claimA!.id }))?.claimId, { timeout: 5_000 }).toBe(claimB?.claimId);
-    await releaseHeldClaim(alice, claimB!.claimId!);
-    await expect(delivery(bob, staleClaimText)).toHaveText('Sent', { timeout: 30_000 });
-    await expect.poll(() => offline.findOne({ id: claimA!.id }), { timeout: 10_000 }).toBeNull();
+    await expectDelivered(takenOver.id, takenOver.text);
+    console.log('ACK_ATTACK', 'A4 taken-over claim', 'refused');
 
-    // A5: an old generation's held callback is delivered only after Alice's
-    // authenticated Mux socket reconnects and a new claim is accepted.
-    const generationText = `A5 old-generation ${randomUUID()}`;
-    await installAckPolicy(alice, 'hold'); const generationStartedAt = Date.now(); await sendQueued(bob, generationText);
-    const generationClaim = await rowForSend(generationStartedAt);
-    expect(generationClaim?.claimId).toBeTruthy();
-    await expect.poll(async () => (await heldClaims(alice)).includes(generationClaim!.claimId!), { timeout: 30_000 }).toBe(true);
-    await alice.evaluate(async () => await (globalThis as typeof globalThis & { __K3NCRYPT_MUX_RECONNECT__?: () => Promise<void> }).__K3NCRYPT_MUX_RECONNECT__?.());
-    await expect.poll(() => alice.evaluate(() => (globalThis as typeof globalThis & { __K3NCRYPT_MUX_SNAPSHOT__?: () => { authenticated: boolean; roomSubscriptionCount: number } }).__K3NCRYPT_MUX_SNAPSHOT__?.()), { timeout: 30_000 }).toMatchObject({ authenticated: true, roomSubscriptionCount: 2 });
-    await installAckPolicy(alice, 'hold');
-    const expiredGenerationClaim = await offline.findOne({ id: generationClaim!.id });
-    await expireClaim(generationClaim!.id, expiredGenerationClaim!.claimId!);
+    // A4, late: the relay gave up on claim A and sent the message again as claim B. A's answer comes after that.
+    const late = await holdNext('A4 replaced-claim');
+    await expireClaim(late.id, late.claimId);
     await replay(alice, aliceRoom.roomId);
-    await expect.poll(async () => (await offline.findOne({ id: generationClaim!.id }))?.claimId, { timeout: 15_000 }).not.toBe(generationClaim?.claimId);
-    const newGenerationClaim = await offline.findOne({ id: generationClaim!.id });
-    expect(newGenerationClaim?.claimId).toBeTruthy();
-    await expect.poll(async () => (await heldClaims(alice)).includes(newGenerationClaim!.claimId!), { timeout: 15_000 }).toBe(true);
-    await releaseHeldClaim(alice, generationClaim!.claimId!);
-    await expect.poll(async () => (await offline.findOne({ id: generationClaim!.id }))?.claimId, { timeout: 5_000 }).toBe(newGenerationClaim?.claimId);
-    await expect(delivery(bob, generationText)).toHaveText('Sending…');
-    await releaseHeldClaim(alice, newGenerationClaim!.claimId!);
-    await expect(delivery(bob, generationText)).toHaveText('Sent', { timeout: 30_000 });
-    await expect.poll(() => offline.findOne({ id: generationClaim!.id }), { timeout: 10_000 }).toBeNull();
+    await expect.poll(() => currentClaim(late.id), { timeout: 25_000 }).not.toBe(late.claimId);
+    const claimB = (await currentClaim(late.id))!;
+    expect(claimB).toBeTruthy();
+    await expectHeld(claimB);
+    await releaseHeldClaim(alice, late.claimId);
+    await expect.poll(() => onWire({ id: late.id, claimId: late.claimId, outcome: 'accepted' }).length).toBe(1);
+    await expectRefused(late.id, claimB, late.text);
+    await releaseHeldClaim(alice, claimB);
+    await expectDelivered(late.id, late.text);
+    console.log('ACK_ATTACK', 'A4 replaced claim', 'refused');
+
+    // A5: the answer of a lost connection goes out on the next one. The relay frees the claim at the drop and sends the
+    // message again by itself, so a new claim is waiting by then.
+    const generation = await holdNext('A5 old-generation');
+    await alice.evaluate(async () => await (globalThis as typeof globalThis & { __K3NCRYPT_MUX_RECONNECT__?: () => Promise<void> }).__K3NCRYPT_MUX_RECONNECT__?.());
+    await expect.poll(() => muxSnapshot(alice), { timeout: 30_000 }).toMatchObject({ authenticated: true, roomSubscriptionCount: 2 });
+    await expect.poll(() => currentClaim(generation.id), { timeout: 25_000 }).not.toBe(generation.claimId);
+    const newClaim = (await currentClaim(generation.id))!;
+    expect(newClaim).toBeTruthy();
+    await expectHeld(newClaim);
+    const oldAnswer = await heldResponse(alice, generation.claimId); const newAnswer = await heldResponse(alice, newClaim);
+    expect(oldAnswer.connectionGeneration).not.toBe(newAnswer.connectionGeneration);
+    await releaseHeldClaim(alice, generation.claimId);
+    await expect.poll(() => onWire({ id: generation.id, claimId: generation.claimId }).length).toBe(1);
+    await expectRefused(generation.id, newClaim, generation.text);
+    await releaseHeldClaim(alice, newClaim);
+    await expectDelivered(generation.id, generation.text);
+    console.log('ACK_ATTACK', 'A5 old generation', 'refused');
 
     // A7: unsubscribe invalidates the room authority before the held callback.
-    const unsubscribeText = `A7 post-unsubscribe ${randomUUID()}`;
-    await installAckPolicy(alice, 'hold'); const unsubscribeStartedAt = Date.now(); await sendQueued(bob, unsubscribeText);
-    const unsubscribeClaim = await rowForSend(unsubscribeStartedAt);
-    expect(unsubscribeClaim?.claimId).toBeTruthy();
-    await expect.poll(async () => (await heldClaims(alice)).includes(unsubscribeClaim!.claimId!), { timeout: 30_000 }).toBe(true);
+    const unsubscribed = await holdNext('A7 post-unsubscribe');
     await alice.evaluate(async id => await (globalThis as typeof globalThis & { __K3NCRYPT_MUX_UNSUBSCRIBE_ROOM__?: (roomId: string) => Promise<void> }).__K3NCRYPT_MUX_UNSUBSCRIBE_ROOM__?.(id), aliceRoom.roomId);
-    await releaseHeldClaim(alice, unsubscribeClaim!.claimId!);
-    await expect.poll(() => offline.findOne({ id: unsubscribeClaim!.id }), { timeout: 5_000 }).toMatchObject({ state: 'active', claimId: unsubscribeClaim!.claimId });
-    await expect(delivery(bob, unsubscribeText)).toHaveText('Sending…');
-    await alice.evaluate(async id => await (globalThis as typeof globalThis & { __K3NCRYPT_MUX_RESUBSCRIBE_ROOM__?: (roomId: string) => Promise<void> }).__K3NCRYPT_MUX_RESUBSCRIBE_ROOM__?.(id), aliceRoom.roomId);
+    await releaseHeldClaim(alice, unsubscribed.claimId);
+    await expect.poll(() => onWire({ id: unsubscribed.id, claimId: unsubscribed.claimId, outcome: 'accepted' }).length).toBe(1);
+    await expectRefused(unsubscribed.id, unsubscribed.claimId, unsubscribed.text);
     await installAckPolicy(alice, 'pass');
-    const expiredUnsubscribeClaim = await offline.findOne({ id: unsubscribeClaim!.id });
-    await expireClaim(unsubscribeClaim!.id, expiredUnsubscribeClaim!.claimId!);
-    await replay(alice, aliceRoom.roomId);
-    await expect(delivery(bob, unsubscribeText)).toHaveText('Sent', { timeout: 30_000 });
+    await expireClaim(unsubscribed.id, unsubscribed.claimId);
+    await alice.evaluate(async id => await (globalThis as typeof globalThis & { __K3NCRYPT_MUX_RESUBSCRIBE_ROOM__?: (roomId: string) => Promise<void> }).__K3NCRYPT_MUX_RESUBSCRIBE_ROOM__?.(id), aliceRoom.roomId);
+    await expectDelivered(unsubscribed.id, unsubscribed.text);
+    console.log('ACK_ATTACK', 'A7 after unsubscribe', 'refused');
 
-    // A6: a separately authenticated Carol socket has no application ACK event
-    // and cannot mutate Alice's mailbox by asserting its room/claim fields.
-    const unauthorizedText = `A6 unauthorized-device ${randomUUID()}`;
-    await installAckPolicy(alice, 'hold'); const unauthorizedStartedAt = Date.now(); await sendQueued(bob, unauthorizedText);
-    const unauthorizedClaim = await rowForSend(unauthorizedStartedAt);
-    expect(unauthorizedClaim?.claimId).toBeTruthy();
-    await expect.poll(async () => (await heldClaims(alice)).includes(unauthorizedClaim!.claimId!), { timeout: 30_000 }).toBe(true);
+    // A6: Carol knows every field of Alice's answer and tries each way in: an application event, the one-chat relay's
+    // own events, and raw ACK packets for any number the relay could be waiting for.
+    const unauthorized = await holdNext('A6 unauthorized-device');
+    const stolen = await heldResponse(alice, unauthorized.claimId);
+    expect(stolen).toMatchObject({ outcome: 'accepted', id: unauthorized.id, claimId: unauthorized.claimId });
     await carol.evaluate(payload => {
       (globalThis as typeof globalThis & { __K3NCRYPT_MUX_FORGED_ACK__?: (payload: Record<string, unknown>) => void }).__K3NCRYPT_MUX_FORGED_ACK__?.(payload);
-    }, { roomId: aliceRoom.roomId, id: unauthorizedClaim!.id, claimId: unauthorizedClaim!.claimId });
-    await new Promise(resolve => setTimeout(resolve, 300));
-    await expect.poll(() => offline.findOne({ id: unauthorizedClaim!.id }), { timeout: 5_000 }).toMatchObject({ state: 'active', claimId: unauthorizedClaim!.claimId });
-    await releaseHeldClaim(alice, unauthorizedClaim!.claimId!);
-    await expect.poll(() => offline.findOne({ id: unauthorizedClaim!.id }), { timeout: 5_000 }).toBeNull();
+    }, stolen);
+    carolWire.inject(`42${JSON.stringify(['received', { id: unauthorized.id, claimId: unauthorized.claimId }])}`);
+    carolWire.inject(`42${JSON.stringify(['recipient-rejected', { id: unauthorized.id, roomId: aliceRoom.roomId, claimId: unauthorized.claimId, reasonClass: 'unsupported-message' }])}`);
+    for (let packet = 0; packet < 200; packet += 1) carolWire.inject(`43${packet}${JSON.stringify([stolen])}`);
+    await expectRefused(unauthorized.id, unauthorized.claimId, unauthorized.text);
+    await releaseHeldClaim(alice, unauthorized.claimId);
+    await expectDelivered(unauthorized.id, unauthorized.text);
+    console.log('ACK_ATTACK', 'A6 other device', 'refused');
 
-    // A9/A12: return the real valid Socket.IO ACK twice after the recipient's
-    // durable commit; only that committed event becomes Sent.
-    const validText = `A9 A12 duplicate-valid ${randomUUID()}`;
-    await installAckPolicy(alice, 'duplicate'); await sendWithoutWaitingForDelivery(bob, validText);
-    await expect(delivery(bob, validText)).toHaveText('Sent', { timeout: 30_000 });
+    // A9/A12: the valid ACK counts once. The Socket.IO client drops a second callback, so the copy is put on the wire
+    // itself, while the next message waits: it must not be taken for that one.
+    const valid = await holdNext('A9 valid');
+    await releaseHeldClaim(alice, valid.claimId);
+    await expectDelivered(valid.id, valid.text);
+    const [first] = onWire({ id: valid.id, claimId: valid.claimId, outcome: 'accepted' });
+    expect(first).toBeDefined();
+    const next = await holdNext('A12 after a duplicate');
+    aliceWire.inject(first.raw); aliceWire.inject(first.raw);
+    await expectRefused(next.id, next.claimId, next.text);
+    await expect(delivery(bob, valid.text)).toHaveText('Delivered');
+    await releaseHeldClaim(alice, next.claimId);
+    await expectDelivered(next.id, next.text);
+    console.log('ACK_ATTACK', 'A12 duplicate', 'refused');
+
+    // A used message proof is refused on the same connection, and nothing is stored a second time.
     await installAckPolicy(alice, 'pass');
+    const proofText = `A12 used proof ${randomUUID()}`;
+    await alice.locator('.conversation-row').filter({ hasText: 'Bob' }).click();
+    await expect.poll(() => alice.locator('html').getAttribute('data-k3ncrypt-conversation-open'), { timeout: 30_000 }).toMatch(/^(connected|same-room)$/);
+    await expect(alice.locator('.chat-header')).toContainText('Bob', { timeout: 30_000 });
+    await sendAndConfirm(alice, proofText);
+    const toBob = { channel: aliceRoom.roomId, mailbox: aliceRoom.peerRoutingAddress };
+    await expect.poll(() => offline.countDocuments(toBob), { timeout: 10_000 }).toBe(0);
     await expect(alice.evaluate(async () => await (globalThis as typeof globalThis & { __K3NCRYPT_MUX_REPLAY_LAST_PROOF__?: () => Promise<boolean> }).__K3NCRYPT_MUX_REPLAY_LAST_PROOF__?.())).resolves.toBe(true);
-    await expect(delivery(bob, validText)).toHaveText('Sent');
+    await relaySettles();
+    expect(await offline.countDocuments(toBob)).toBe(0);
+    await expect(bob.locator('.message-text').filter({ hasText: proofText })).toHaveCount(1);
+    console.log('ACK_ATTACK', 'A12 used proof', 'refused');
 
     // A8: revoking the device in the isolated durable trust store while a
     // callback is pending prevents the live relay from deleting the mailbox row.
-    const revokedText = `A8 revoked-device ${randomUUID()}`;
-    await installAckPolicy(alice, 'hold'); const revokedStartedAt = Date.now(); await sendQueued(bob, revokedText);
-    const revokedClaim = await rowForSend(revokedStartedAt);
-    expect(revokedClaim?.claimId).toBeTruthy();
-    await expect.poll(async () => (await heldClaims(alice)).includes(revokedClaim!.claimId!), { timeout: 30_000 }).toBe(true);
-    const device = await database.collection<{ accountIdentityReference: string; deviceId: string; trustEpoch: number; state: string }>('device_lifecycle').findOne({ state: 'active' }, { sort: { createdAt: 1 } });
-    expect(device).toBeDefined();
-    await database.collection('device_lifecycle').updateOne({ accountIdentityReference: device!.accountIdentityReference, deviceId: device!.deviceId, trustEpoch: device!.trustEpoch }, { $set: { state: 'revoked', trustEpoch: device!.trustEpoch + 1, revokedAt: new Date() } });
-    await releaseHeldClaim(alice, revokedClaim!.claimId!);
-    await expect.poll(() => offline.findOne({ id: revokedClaim!.id }), { timeout: 5_000 }).toMatchObject({ state: 'active', claimId: revokedClaim!.claimId });
-    await expect(delivery(bob, revokedText)).toHaveText('Sending…');
+    const revoked = await holdNext('A8 revoked-device');
+    const owners = (await database.collection<{ hash: string; routingOwners?: { address: string; state: string; accountIdentityReference: string; deviceId: string }[] }>('links').findOne({ hash: aliceRoom.roomId }))?.routingOwners;
+    const owner = owners?.find((item) => item.address === aliceRoom.localRoutingAddress && item.state === 'active');
+    expect(owner).toBeDefined();
+    expect((await database.collection('device_lifecycle').updateOne({ accountIdentityReference: owner!.accountIdentityReference, deviceId: owner!.deviceId, state: 'active' }, { $set: { state: 'revoked', revokedAt: new Date() }, $inc: { trustEpoch: 1 } })).modifiedCount).toBe(1);
+    await releaseHeldClaim(alice, revoked.claimId);
+    await expect.poll(() => onWire({ id: revoked.id, claimId: revoked.claimId, outcome: 'accepted' }).length).toBe(1);
+    await expectRefused(revoked.id, revoked.claimId, revoked.text);
+    console.log('ACK_ATTACK', 'A8 revoked device', 'refused');
   } finally {
     await a.close(); await b.close(); await c.close();
     await database.dropDatabase(); await mongo.close();
