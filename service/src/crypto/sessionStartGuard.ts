@@ -13,3 +13,10 @@ export const mayWriteSessionStart = (peerSupportsFeature: ((feature: string) => 
     if (!peerSupportsFeature) return false;
     try { return peerSupportsFeature(SESSION_REPAIR_AUTH_FEATURE) === true; } catch { return false; }
 };
+
+/**
+ * The hints this client advertises on join (legacy) and subscribe (Mux). `session-repair-auth-v1` only while honouring
+ * is on: the hint promises it, and a relay from before K3-308 rejects a join holding a hint it does not know.
+ */
+export const advertisedRelayFeatures = (base: readonly string[], honourRequests: boolean): string[] =>
+    honourRequests ? [...base, SESSION_REPAIR_AUTH_FEATURE] : [...base];

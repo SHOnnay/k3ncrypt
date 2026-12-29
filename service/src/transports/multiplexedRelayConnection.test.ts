@@ -115,6 +115,24 @@ describe('multiplexed relay connection Stage 1A', () => {
     await connection.close();
   });
 
+  it('K3-308: advertises session-repair-auth-v1 on subscribe and keeps a peer subscription that holds it', async () => {
+    const socket = new FakeSocket();
+    const connection = new MultiplexedRelayConnection(socket as unknown as Socket);
+    const roomId = room('8');
+    const peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const manager = connection.forRoom(roomId, peer);
+    manager.setDeviceProofProvider(proofProvider());
+    manager.setProtocolFeatures(['room-message-v1', 'session-repair-auth-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'route-proof');
+    const subscription = socket.events.find(({ event }) => event === 'mux-subscribe')!.payload;
+    expect(subscription.protocolFeatures).toEqual(['room-message-v1', 'session-repair-auth-v1']);
+    socket.trigger('mux-peer-subscription', { version: 1, roomId, connectionGeneration: socket.id, subscriptionNonce: subscription.proofNonce,
+      peerRoutingAddress: peer, peerFeatures: ['room-message-v1', 'room-call-signal-v2', 'session-repair-auth-v1'] });
+    expect(manager.peerSupportsFeature('session-repair-auth-v1')).toBe(true);
+    expect(manager.peerSupportsFeature('room-message-v1')).toBe(true);
+    await connection.close();
+  });
+
   it('updates an existing room when the peer subscribes after initial negotiation', async () => {
     const socket = new FakeSocket();
     const connection = new MultiplexedRelayConnection(socket as unknown as Socket);
@@ -135,6 +153,39 @@ describe('multiplexed relay connection Stage 1A', () => {
     expect(manager.peerSupportsFeature('room-message-v1')).toBe(false);
     socket.trigger('mux-peer-subscription', { ...peerJoined, peerFeatures: ['room-message-v1'] });
     expect(manager.peerSupportsFeature('room-message-v1')).toBe(true);
+    await connection.close();
+  });
+
+  it('K3-308: passes the signed repair request (if any) to the room handler; other extra keys still drop the frame', async () => {
+    const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
+    const roomId = room('9'), peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const manager = connection.forRoom(roomId, peer); manager.setDeviceProofProvider(proofs); manager.setProtocolFeatures(['room-message-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'routing-proof');
+    const sub = socket.events.find(({ event }) => event === 'mux-subscribe')!.payload;
+    const received: unknown[] = [];
+    manager.onSessionRepairRequested((request) => { received.push(request); });
+    const frame = { version: 1, roomId, connectionGeneration: socket.id, subscriptionNonce: sub.proofNonce };
+    const signed = { canonicalUnsignedJson: '{}', signature: 'c2ln' };
+    socket.trigger('mux-session-repair-requested', frame);
+    socket.trigger('mux-session-repair-requested', { ...frame, authenticatedRequest: signed });
+    socket.trigger('mux-session-repair-requested', { ...frame, extra: 'x' });
+    socket.trigger('mux-session-repair-requested', { ...frame, subscriptionNonce: 'stale', authenticatedRequest: signed });
+    expect(received).toEqual([undefined, signed]);
+    await connection.close();
+  });
+
+  it('K3-308: a request for a fresh session carries the signed request only when one is given', async () => {
+    const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
+    const roomId = room('a'), peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const manager = connection.forRoom(roomId, peer); manager.setDeviceProofProvider(proofs); manager.setProtocolFeatures(['room-message-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'routing-proof');
+    const signed = { canonicalUnsignedJson: '{}', signature: 'c2ln' };
+    await manager.requestSessionRepair(50);
+    await manager.requestSessionRepair(50, signed);
+    const sent = socket.events.filter(({ event }) => event === 'mux-session-repair-request').map(({ payload }) => payload);
+    expect(sent).toHaveLength(2);
+    expect('authenticatedRequest' in sent[0]).toBe(false);
+    expect(sent[1].authenticatedRequest).toEqual(signed);
     await connection.close();
   });
 

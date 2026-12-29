@@ -39,6 +39,21 @@ describe('ROOM_MESSAGE_V1 canonical authenticated wrapper', () => {
             payload: new TextEncoder().encode('k3ncrypt-file-invalid') })).toThrow('kind');
     });
 
+    it('K3-308 N (ADR 0010 A2): reads kind 4 session-start with an empty body only, and never writes it', () => {
+        const kindOffset = 'K3NCRYPT/ROOM-MESSAGE\0'.length + 1;
+        const empty = encodeRoomMessageV1({ roomId: roomA, senderIdentityReference: identityA,
+            recipientIdentityReference: identityB, eventId: eventA, kind: 'text', payload: new Uint8Array() });
+        empty[kindOffset] = 4;
+        expect(decodeRoomMessage(empty, expected)).toEqual({ version: 'room-message-v1', roomId: roomA,
+            senderIdentityReference: identityA, recipientIdentityReference: identityB, eventId: eventA, kind: 'session-start', payload: new Uint8Array() });
+        const withBody = bound(); withBody[kindOffset] = 4;
+        expect(() => decodeRoomMessage(withBody, expected)).toThrow(expect.objectContaining({ failure: 'authenticated-invalid' }));
+        const future = bound(); future[kindOffset] = 5;
+        expect(() => decodeRoomMessage(future, expected)).toThrow(expect.objectContaining({ failure: 'unsupported-kind' }));
+        expect(() => encodeRoomMessageV1({ roomId: roomA, senderIdentityReference: identityA, recipientIdentityReference: identityB,
+            eventId: eventA, kind: 'session-start', payload: new Uint8Array() })).toThrow(expect.objectContaining({ failure: 'unsupported-kind' }));
+    });
+
     it('rejects every truncation and one-byte mutations of each encoded length field', () => {
         const frame = bound();
         for (let end = 0; end < frame.byteLength; end++) {

@@ -17,6 +17,7 @@ import type { DeviceProofOperation } from '../devices/deviceProofClient';
 import { Logger } from '../utils/logger';
 import { testDiagnosticsEnabled } from '../utils/testDiagnostics';
 import { ROOM_MESSAGE_V1_FEATURE } from '../crypto/roomMessageV1';
+import { SESSION_REPAIR_AUTH_FEATURE } from '../crypto/sessionStartGuard';
 import { ROOM_CALL_SIGNAL_V2_FEATURE } from '../calls/callSecurityPolicy';
 
 export type SocketListenerType = 'limit-reached' | 'delivered' | 'not-accepted' | 'on-alice-join' | 'on-alice-disconnect' | 'chat-message';
@@ -35,7 +36,8 @@ export type RawSignalMessage = { envelope: EncryptedEnvelope };
 export const RELAY_SOCKET_OPTIONS: Partial<ManagerOptions & SocketOptions> = { transports: ['websocket', 'polling'], tryAllTransports: true };
 
 export const JOIN_INTRODUCTION_FEATURE = 'join-introduction-v1';
-const SUPPORTED_PROTOCOL_FEATURES = [JOIN_INTRODUCTION_FEATURE, ROOM_MESSAGE_V1_FEATURE, ROOM_CALL_SIGNAL_V2_FEATURE] as const;
+// K3-308 (ADR 0010): a reader of release N knows `session-repair-auth-v1`, so a peer list holding it is not dropped.
+const SUPPORTED_PROTOCOL_FEATURES = [JOIN_INTRODUCTION_FEATURE, ROOM_MESSAGE_V1_FEATURE, ROOM_CALL_SIGNAL_V2_FEATURE, SESSION_REPAIR_AUTH_FEATURE] as const;
 
 const testOnlyTraceRecipientAck = (conversationId: string, relayId: string, mailboxClaimed: boolean): void => {
     const diagnostic = globalThis as typeof globalThis & {
@@ -160,7 +162,7 @@ export class SocketIoRelayTransport implements Transport {
     }
 
     /** K3-307: content-free request for a fresh session from the other participant of this room. Never throws. */
-    public async requestSessionRepair(timeoutMs = 4_000): Promise<boolean> {
+    public async requestSessionRepair(timeoutMs = 4_000, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean> {
         const desired = this.desiredConversation;
         if (!desired || !this.proofProvider || !this.socket.connected) return false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -168,19 +170,19 @@ export class SocketIoRelayTransport implements Transport {
             const carrier = await this.proofProvider.acquire('relay:signal', { conversationId: desired.conversationId });
             if (!carrier) return false;
             const response = await Promise.race([
-                this.emitWithAck<{ status?: string; forwarded?: boolean }>('session-repair-request', { version: 1, ...carrier, proofOperation: 'relay:signal' }),
+                this.emitWithAck<{ status?: string; forwarded?: boolean }>('session-repair-request', { version: 1, ...carrier, proofOperation: 'relay:signal', ...(authenticatedRequest ? { authenticatedRequest } : {}) }),
                 new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
             ]);
             return response?.status === 'ok' && response.forwarded === true;
         } catch { return false; } finally { if (timer !== undefined) clearTimeout(timer); }
     }
 
-    private sessionRepairHandler?: () => void;
-    /** K3-307: the relay forwards the peer's request as an empty event; the conversation decides what to do. */
-    public onSessionRepairRequested(handler: () => void): void {
-        if (!this.sessionRepairHandler) this.socket.on('session-repair-requested', (payload?: { roomId?: unknown }) => {
+    private sessionRepairHandler?: (authenticatedRequest?: unknown) => void;
+    /** K3-307/K3-308: the relay forwards the peer's request, with the signed request if any; the conversation decides. */
+    public onSessionRepairRequested(handler: (authenticatedRequest?: unknown) => void): void {
+        if (!this.sessionRepairHandler) this.socket.on('session-repair-requested', (payload?: { roomId?: unknown; authenticatedRequest?: unknown }) => {
             if (payload?.roomId !== undefined && payload.roomId !== this.desiredConversation?.conversationId) return; // finding 9
-            try { this.sessionRepairHandler?.(); } catch { /* best effort */ }
+            try { this.sessionRepairHandler?.(payload?.authenticatedRequest); } catch { /* best effort */ }
         });
         this.sessionRepairHandler = handler;
     }
