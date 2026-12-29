@@ -77,5 +77,7 @@ export class CallWakeCoordinator {
 
   /** The call connected or ended by other means: there is no ring left to cancel, and nothing to re-send. */
   settle(): void { if (this.attempt?.phase === 'invited') { this.attempt.waiter?.cancel(); this.attempt = undefined; } }
+  /** False once the person hung up: an invite that has not gone out yet must not be sent. */
+  get invited(): boolean { return this.attempt?.phase === 'invited'; }
   get waiting(): boolean { return this.attempt?.phase === 'asking' || this.attempt?.phase === 'waiting'; }
 }

@@ -81,7 +81,7 @@ const callSetupFailure = (error: unknown): { kind: 'verification-required' | 'me
   return { kind: 'signaling-failed', message: 'Call negotiation could not start. Check your connection and retry.' };
 };
 
-const callStartDiagnostic = (stage: 'conversation' | 'support' | 'composition' | 'invite', error?: unknown): void => {
+const callStartDiagnostic = (stage: 'conversation' | 'support' | 'invite', error?: unknown): void => {
   const diagnostics = globalThis as typeof globalThis & { __K3NCRYPT_TEST_ONLY_DIAGNOSTICS__?: boolean };
   if (process.env.NODE_ENV !== 'production' && diagnostics.__K3NCRYPT_TEST_ONLY_DIAGNOSTICS__ === true) {
     const message = error instanceof Error ? error.message.toLowerCase() : '';
@@ -155,6 +155,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const selectedConnection = useRef<{ roomId: string; capability: string; conversation: ModernConversation; details: ModernConnectionDetails }>();
   const callConversationRooms = useRef(new WeakMap<ModernConversation, string>());
   const callReceivers = useRef(new Map<ModernConversation, ModernCallReceiver>());
+  /** The conversation whose invite is being placed: its receiver must not be replaced until the call exists. */
+  const placingCall = useRef<ModernConversation | null>(null);
   const callReceiverInstallations = useRef(new Map<ModernConversation, Promise<ModernCallReceiver>>());
   const callReceiverEpochs = useRef(new WeakMap<ModernConversation, number>());
   const muxConnection = useRef<MultiplexedRelayConnection>();
@@ -405,7 +407,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const contact = await conversation.getContact();
     if (!contact || contact.verification !== 'verified' || contact.changeStatus !== 'unchanged') return undefined;
     const existing = callReceivers.current.get(conversation);
-    if (existing && !refreshSessionBinding) return existing;
+    if (existing && (!refreshSessionBinding || placingCall.current === conversation)) return existing;
     const pending = callReceiverInstallations.current.get(conversation);
     if (pending) return pending;
     const epoch = callReceiverEpochs.current.get(conversation) ?? 0;
@@ -1700,7 +1702,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // Calls to a phone that may be closed: ask the relay for a content-free wake-up, and if the contact is not in the room yet,
   // wait (up to 60 s) for their phone to wake and unlock before placing the invite. Never delays a call to someone who is present.
   const callWake = useRef(new CallWakeCoordinator());
-  const placeInvite = useCallback(async (conversation: ModernConversation, composition: AuthenticatedCallComposition, mediaMode?: 'video'): Promise<void> => {
+  const placeInvite = useCallback(async (conversation: ModernConversation, mediaMode?: 'video'): Promise<void> => {
     // "Always relay calls" with no relay: stop before the contact's phone rings. The connection itself checks again.
     if (privacyPreferencesRef.current.alwaysRelayCalls) await callConnectionConfig(conversation, getRuntimeConfig().webrtc, privacyPreferencesRef.current, setTurnConfigured);
     const decision = await callWake.current.prepare(conversation, () => {
@@ -1709,7 +1711,19 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
     if (decision === 'cancelled') return;
     if (decision === 'no-answer') { setCallActive(false); setCallLifecycleState('timeout'); setCallStatus('No answer'); return; }
-    const call = await composition.invite(mediaMode ?? 'audio', { keepRingingIfUndelivered: true });
+    // A message sent or received during the wait replaces the call receiver. Invite on the current one, or the contact's
+    // answer reaches a receiver that does not know this call.
+    placingCall.current = conversation;
+    let composition: AuthenticatedCallComposition; let call: Awaited<ReturnType<AuthenticatedCallComposition['invite']>>;
+    try {
+      await callReceiverInstallations.current.get(conversation)?.catch(() => undefined);
+      await installModernCallSupport(conversation);
+      const receiver = callReceivers.current.get(conversation);
+      if (!receiver) throw new Error('Call support is not ready.');
+      if (!callWake.current.invited) return;
+      composition = receiver.composition;
+      call = await composition.invite(mediaMode ?? 'audio', { keepRingingIfUndelivered: true });
+    } finally { if (placingCall.current === conversation) placingCall.current = null; }
     // The relay keeps no call signals: if the contact was not really reachable when the invite went out (asleep, locked,
     // or the wake answer was slow), send the same invitation again each time they join while the call is unanswered.
     void callWake.current.reinviteOnJoin(conversation, () => composition.reinvite?.(call.callId) ?? Promise.resolve(false), Math.max(0, call.expiresAt - Date.now()));
@@ -1727,11 +1741,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (selectedConversation.current !== conversation || callSupportConversation.current !== conversation || !callNegotiator.current) {
         callStartDiagnostic('support'); throw Object.assign(new Error('Calls need a checked contact. Check this contact, then try again.'), { safeDiagnosticCode: 'VERIFICATION_REQUIRED' });
       }
-      let composition;
-      try { composition = await conversation.createAuthenticatedCallComposition(); }
-      catch (error) { callStartDiagnostic('composition', error); throw error; }
-      setModernCallComposition(composition);
-      try { await placeInvite(conversation, composition); }
+      try { await placeInvite(conversation); }
       catch (error) { callStartDiagnostic('invite', error); throw error; }
       return;
     }
@@ -1749,11 +1759,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (selectedConversation.current !== conversation || callSupportConversation.current !== conversation || !callNegotiator.current) {
         callStartDiagnostic('support'); throw Object.assign(new Error('Calls need a checked contact. Check this contact, then try again.'), { safeDiagnosticCode: 'VERIFICATION_REQUIRED' });
       }
-      let composition;
-      try { composition = await conversation.createAuthenticatedCallComposition(); }
-      catch (error) { callStartDiagnostic('composition', error); throw error; }
-      setModernCallComposition(composition);
-      try { await placeInvite(conversation, composition, 'video'); }
+      try { await placeInvite(conversation, 'video'); }
       catch (error) { callStartDiagnostic('invite', error); throw error; }
       return;
     }
