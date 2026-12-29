@@ -37,7 +37,7 @@ const tapWire = async (page: Page): Promise<Wire> => {
   await page.routeWebSocket(/\/socket\.io\//, (ws) => {
     const live = ws.connectToServer(); server = live;
     ws.onMessage((message) => {
-      const ack = typeof message === 'string' ? /^43\d+(\[.*\])$/s.exec(message) : null;
+      const ack = typeof message === 'string' ? /^43\d+(\[.*\])$/.exec(message) : null;
       if (ack) { const [body] = JSON.parse(ack[1]) as [Record<string, unknown>?]; if (body) wire.acks.push({ raw: message as string, body }); }
       live.send(message);
     });
