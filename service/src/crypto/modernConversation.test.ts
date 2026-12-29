@@ -2530,9 +2530,7 @@ it('rejects a changed durable peer identity instead of replacing the existing pi
 });
 
 describe('K3-307 automatic session repair (receiver)', () => {
-    beforeAll(() => { sessionRepairRollout.sendRequests = true; });
-    afterAll(() => { sessionRepairRollout.sendRequests = false; });
-    it('reader-first: this release sends no request while the rollout switch is off', async () => {
+    it('sends no request while the off switch is used', async () => {
         sessionRepairRollout.sendRequests = false;
         try {
             const { conversation, requestSessionRepair } = await establishedChecked();
@@ -2561,7 +2559,8 @@ describe('K3-307 automatic session repair (receiver)', () => {
         const notes: string[] = [];
         const fake = fakeTransport();
         const requestSessionRepair = jest.fn(async () => true);
-        Object.assign(fake.transport, { requestSessionRepair, onSessionRepairRequested: () => undefined });
+        Object.assign(fake.transport, { requestSessionRepair, onSessionRepairRequested: () => undefined,
+            peerSupportsFeature: (feature: string) => feature === 'session-repair-auth-v1' });
         const conversation = new ModernConversation(storage, loader, fake.transport);
         await conversation.connect(room, key(9), remoteAddress, await remoteCommitment(), messageAcceptance(storage, received));
         conversation.onSessionRepaired((note) => notes.push(note));
@@ -2665,8 +2664,10 @@ describe('K3-307 automatic session repair (receiver)', () => {
         poisonedCiphertext = 'poisoned';
         try {
             await expect(receiveDecision(conversation, envelope('poisoned-lost', 1), remoteAddress)).resolves.toEqual({ outcome: 'retryable' });
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            for (let n = 0; n < 200 && requestSessionRepair.mock.calls.length === 0; n += 1) await new Promise((resolve) => setTimeout(resolve, 5));
             expect(requestSessionRepair).toHaveBeenCalledTimes(1);
+            const [, request] = requestSessionRepair.mock.calls[0] as unknown as [unknown, { canonicalUnsignedJson: string; signature: string }];
+            expect(cryptoVerify(null, Buffer.from(request.canonicalUnsignedJson), localSigningPair.publicKey, Buffer.from(request.signature, 'base64url'))).toBe(true);
             const before = inboundSessionCreations;
             await expect(receiveDecision(conversation, envelope('poisoned-fresh-prekey', 0), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
             expect(inboundSessionCreations).toBe(before + 1);
@@ -2719,7 +2720,9 @@ describe('K3-307 automatic session repair (receiver)', () => {
     });
 });
 
-describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transaction)', () => {
+describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transaction); sending switched off = release N', () => {
+    beforeAll(() => { sessionRepairRollout.sendRequests = false; });
+    afterAll(() => { sessionRepairRollout.sendRequests = true; });
     let nonceCounter = 0;
     const signedRequest = async (overrides: Partial<RepairRequestFields> = {}, signer = remoteSigningPair) => {
         const createdAt = Date.now();

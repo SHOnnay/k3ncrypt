@@ -8,7 +8,8 @@ import { LocalCallHistory, buildCallHistory, type CallHistoryEntry } from '../pr
 import { recordCallFailure } from '../calls/callFailureCode';
 import { callIceConfig, callRelayForCall } from '../calls/connectionHelper';
 import { CallWakeCoordinator } from '../calls/callWake';
-import { contactDisplayName, type UnlockPhase } from '../content/copy';
+import { contactDisplayName, sessionNoteText, type SessionNote, type UnlockPhase } from '../content/copy';
+import { readResendableMessages } from '../product/resendHistory';
 import { readFileDetails, rememberFileDetails, type FileDetails } from '../product/fileDetails';
 import { parseFileReference } from '@chat-e2ee/service';
 /**
@@ -172,7 +173,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [profileDisplayName, setProfileDisplayNameState] = useState('You');
   const [accountState, setAccountState] = useState<'checking' | 'new' | 'locked' | 'ready'>('checking');
   const [sessionError, setSessionError] = useState<string>();
-  const [sessionNote, setSessionNote] = useState<string>();
+  const [sessionNotes, setSessionNotes] = useState<Record<string, SessionNote | undefined>>({});
   const [turnConfigured, setTurnConfigured] = useState(false);
   const [sessionHealth, setSessionHealth] = useState<'healthy' | 'unhealthy' | 'renewal-pending'>('healthy');
   const [syncStatus, setSyncStatus] = useState<'unavailable' | 'recovering' | 'ready' | 'blocked'>('unavailable');
@@ -219,6 +220,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       item.relationship === 'accepted' && item.bootstrapState === 'ESTABLISHED' && Boolean(item.remoteAddress) && Boolean(item.remoteIdentityCommitment) && !item.locallyArchived) : undefined;
   const openingRoomId = openingDescriptor?.roomId;
   const displayedRoomId = openingRoomId || channelHash || '';
+  const displayedContact = conversations.find((item) => item.roomId === displayedRoomId);
+  const displayedSessionNote = sessionNoteText(sessionNotes[displayedRoomId], contactDisplayName(displayedContact?.label, displayedRoomId, displayedContact?.remoteDisplayName, displayedContact?.localNickname));
   /** What the chat on screen shows (may be a chat still opening). Only the message list and composer read it. */
   const displayedMessages = (displayedRoomId ? roomStates[displayedRoomId]?.messages : undefined) ?? [];
   /** The joined room's own history: the only list that is persisted, diagnosed or retried under channelHash. */
@@ -726,7 +729,23 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     let receivedPeerProfile = false;
     const scheduleProfile = () => { window.setTimeout(() => { void shareProfile(conversation, secureVault, profileFingerprint).catch(() => undefined); }, 0); };
     // K3-307: the automatic repair shows one quiet note in this chat; checked status is untouched.
-    conversation.onSessionRepaired((note) => { if (selectedConversation.current === conversation) setSessionNote(note); });
+    conversation.onSessionRepaired(() => {
+      setSessionNotes((current) => ({ ...current, [descriptor.roomId]: 'renewed' }));
+      // A call set up on the replaced session can no longer open signals: bind it to the fresh one.
+      void (async () => {
+        const contact = await conversation.getContact();
+        if (callActiveRef.current || !conversation.hasEstablishedSession() || contact?.verification !== 'verified' || contact.changeStatus !== 'unchanged') return;
+        if (selectedConversation.current === conversation) await installModernCallSupport(conversation, true);
+        else await ensureModernCallReceiver(conversation, true);
+      })().catch(() => undefined);
+    });
+    // K3-308: a repair is wanted but the contact's app cannot answer one.
+    conversation.onSessionRepairNotice((notice) => setSessionNotes((current) => notice === undefined && current[descriptor.roomId] !== 'peer-needs-update'
+      ? current : { ...current, [descriptor.roomId]: notice }));
+    conversation.setResendSource({
+      history: () => readResendableMessages(secureVault, descriptor.roomId),
+      onDropped: () => { sentProfiles.current.delete(conversation); scheduleProfile(); },
+    });
     conversation.onSessionHealthUpdate((health) => {
       if (selectedConversation.current !== conversation) return;
       setSessionHealth(health);
@@ -2323,7 +2342,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     profileDisplayName,
     accountState,
     sessionError,
-    sessionNote,
+    sessionNote: displayedSessionNote,
     turnConfigured,
     backup,
     sessionHealth,

@@ -31,7 +31,7 @@ export type { VodozemacSessionFactory } from './identity/vodozemacSessionStore';
 export { VodozemacSessionRepository } from './identity/vodozemacSessionRepository';
 export { VodozemacRuntime } from './crypto/vodozemacRuntime';
 export { ModernConversation, readContactRemovalRequest, purgeRemovedConversation } from './crypto/modernConversation';
-export type { ContactRemovalRequest } from './crypto/modernConversation';
+export type { ContactRemovalRequest, ResendableMessage, ResendSource, SessionRepairNotice } from './crypto/modernConversation';
 export { revokeContactRoute } from './crypto/contactRemoval';
 export { MultiplexedRelayConnection, MultiplexedRoomTransportManager } from './transports/multiplexedRelayConnection';
 export type { ModernConnectionDetails, DeviceControlEvent, SignedModernInvitation } from './crypto/modernConversation';

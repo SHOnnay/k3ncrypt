@@ -1,4 +1,4 @@
-import { sessionRepairRollout, REPAIR_MAX_PER_HOUR, REPAIR_WINDOW_MS, afterRepair, decideRepair, emptyRepairState, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState } from './sessionRepair';
+import { afterHonour, beginRepairRequest, renewedJustNow, withoutPendingRequest, sessionRepairRollout, REPAIR_MAX_PER_HOUR, REPAIR_WINDOW_MS, afterRepair, decideRepair, emptyRepairState, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState } from './sessionRepair';
 
 const checked = { verification: 'verified', changeStatus: 'unchanged', identityId: 'fp-a' };
 const t0 = 1_800_000_000_000;
@@ -44,6 +44,51 @@ describe('K3-307 session repair rules', () => {
     });
 });
 
-it('this release honours signed requests and sends none (sending turns on in N+1)', () => {
-    expect(sessionRepairRollout).toEqual({ sendRequests: false, honourRequests: true });
+it('release N+1 honours and sends signed requests; one switch turns all sending off', () => {
+    expect(sessionRepairRollout).toEqual({ sendRequests: true, honourRequests: true });
+});
+
+describe('K3-308 N+1 requester rules (ADR 0010, Amendment B (a))', () => {
+    const DAY = 24 * 60 * 60_000;
+    const wanted = () => onUndecryptable(emptyRepairState(), checked, t0).next;
+
+    it('a wanted request is counted and armed for 7 days only when it is sent, even days later', () => {
+        expect(wanted()).toMatchObject({ pendingSince: t0, requests: [] });
+        const sent = beginRepairRequest(wanted(), checked, t0 + 3 * DAY)!;
+        expect(sent).toMatchObject({ requests: [t0 + 3 * DAY], armedUntil: t0 + 10 * DAY });
+        expect(withoutPendingRequest(sent)).not.toHaveProperty('pendingSince');
+        expect(beginRepairRequest(withoutPendingRequest(sent), checked, t0 + 3 * DAY)).toBeUndefined();
+        expect(beginRepairRequest(wanted(), checked, t0 + 7 * DAY + 1)).toBeUndefined();
+        expect(beginRepairRequest(wanted(), { ...checked, verification: 'unverified' }, t0)).toBeUndefined();
+    });
+
+    it('the arm accepts the pinned key of a checked contact until the 7 days end, once', () => {
+        const armed = beginRepairRequest(wanted(), checked, t0)!;
+        expect(decideRepair(armed, checked, 'fp-a', t0 + 7 * DAY)).toBe('accept');
+        expect(decideRepair(armed, checked, 'fp-a', t0 + 7 * DAY + 1)).toBe('no-window');
+        expect(decideRepair(armed, checked, 'fp-a', t0 - 1)).toBe('no-window'); // clock set back
+        expect(decideRepair(armed, checked, 'fp-other', t0 + DAY)).toBe('different-key');
+        expect(decideRepair(armed, { ...checked, verification: 'unverified' }, 'fp-a', t0 + DAY)).toBe('not-eligible');
+        expect(decideRepair(afterRepair(armed, t0 + DAY), checked, 'fp-a', t0 + DAY + 1)).toBe('no-window');
+    });
+
+    it('sends at most 3 requests an hour', () => {
+        let state = wanted();
+        for (let i = 0; i < REPAIR_MAX_PER_HOUR; i += 1) state = beginRepairRequest(state, checked, t0 + i)!;
+        expect(beginRepairRequest(state, checked, t0 + 10)).toBeUndefined();
+        expect(beginRepairRequest(state, checked, t0 + 60 * 60_000 + 2)).toBeDefined();
+    });
+
+    it('honouring the contact keeps this device own arm (both sides asked at once)', () => {
+        const honoured = afterHonour(beginRepairRequest(wanted(), checked, t0)!, t0 + 1);
+        expect(honoured.repairs).toEqual([t0 + 1]);
+        expect(decideRepair(honoured, checked, 'fp-a', t0 + DAY)).toBe('accept');
+        expect(renewedJustNow(honoured, t0 + 2)).toBe(true);
+        expect(renewedJustNow(honoured, t0 + 2 + REPAIR_WINDOW_MS)).toBe(false);
+    });
+
+    it('round-trips the new fields', () => {
+        const state = beginRepairRequest(wanted(), checked, t0)!;
+        expect(parseRepairState(encodeRepairState(state))).toEqual(state);
+    });
 });

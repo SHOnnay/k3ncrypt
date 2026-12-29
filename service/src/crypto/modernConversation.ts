@@ -11,10 +11,10 @@ import { fingerprintVodozemacIdentity, type VodozemacPublicIdentity } from '../i
 import { validateVodozemacPublicBundle } from '../identity/vodozemacBundle';
 import { DefaultTransportManager } from '../transports/transportManager';
 import { RoomTransportChannel } from '../transports/roomTransportChannel';
-import { DeliveryCoordinator } from '../delivery/deliveryCoordinator';
+import { DeliveryCoordinator, STORED_RESEND_DELAYS_MS } from '../delivery/deliveryCoordinator';
 import { RelayPathAdapter } from '../transports/relayPathAdapter';
 import { JOIN_INTRODUCTION_FEATURE, SocketIoRelayTransport, type SubscriptionType } from '../transports/socketIoRelayTransport';
-import { advertisedRelayFeatures } from './sessionStartGuard';
+import { advertisedRelayFeatures, mayWriteSessionStart } from './sessionStartGuard';
 import { Logger } from '../utils/logger';
 import { AsyncMutex } from '../utils/asyncMutex';
 import { ConversationModeStore } from './conversationMode';
@@ -63,10 +63,12 @@ const ROOM_MESSAGE_SEEN_RECORD = 'modern-seen-room-message-v1';
 const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
 const SESSION_RENEWAL_RECORD = 'conversation-session-renewal';
-import { REPAIR_NONCE_GRACE_MS, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterRepair, appendSessionArchive, decideRepair, readSessionArchive, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout } from './sessionRepair';
+import { REPAIR_ANSWER_WAIT_MS, REPAIR_NONCE_GRACE_MS, RESEND_MAX_AGE_MS, RESEND_MAX_MESSAGES, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterHonour, afterRepair, appendSessionArchive, beginRepairRequest, decideRepair, readSessionArchive, renewedJustNow, repairRequestWaiting, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout, withoutPendingRequest, type SessionRepairState } from './sessionRepair';
 import { canonicalRepairRequest, parseRepairRequest, REPAIR_REQUEST_CLOCK_SKEW_MS, REPAIR_REQUEST_MAX_LIFETIME_MS, verifyRepairRequest } from './sessionRepairRequest';
 /** Check LOW (K3-308): cap on pinned-key reads triggered by repair requests, per chat per hour (as Android). */
 const PINNED_KEY_READS_PER_HOUR = 6;
+const RESEND_RETRY_MS = 60_000;
+const EVENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const JOIN_INTRODUCTION_RECORD = 'conversation-join-introduction';
 const JOIN_INTRODUCTION_SEEN_RECORD = 'conversation-join-introduction-seen';
 const JOIN_INTRODUCTION_MAGIC = new Uint8Array([0x00, 0x4b, 0x33, 0x4e, 0x43, 0x49, 0x01]);
@@ -170,7 +172,21 @@ const startsWithBytes = (value: Uint8Array, prefix: Uint8Array): boolean =>
 interface SenderOriginMetadata { version: 1; basis: 'durable-commit'; }
 const SENDER_ORIGIN: SenderOriginMetadata = Object.freeze({ version: 1, basis: 'durable-commit' });
 /** `requiresVerifiedContact` is local outbox metadata only; it never leaves this device. */
-interface PendingEnvelope { envelope: EncryptedEnvelope; relayId?: string; sentAt?: number; clientId?: string; senderOrigin?: SenderOriginMetadata; roomMessageVersion?: 1; recipientIdentityReference?: string; terminallyRejected?: true; heldNotSentSecurely?: true; requiresVerifiedContact?: true; }
+interface PendingEnvelope { envelope: EncryptedEnvelope; relayId?: string; sentAt?: number; storedResends?: number; clientId?: string; senderOrigin?: SenderOriginMetadata; roomMessageVersion?: 1; recipientIdentityReference?: string; terminallyRejected?: true; heldNotSentSecurely?: true; requiresVerifiedContact?: true;
+    /** K3-308: the content-free first message of a renewed session (never shown); when it was queued. */
+    sessionStartedAt?: number;
+    /** K3-308 re-send set: `envelope` belongs to a retired session; encrypt again from local history before submitting. */
+    encryptAgain?: true; }
+/** K3-308: an outbound message of this chat as local history holds it: the exact text that was sent. */
+export interface ResendableMessage { readonly clientId: string; readonly text: string; readonly sentAt: number; }
+export interface ResendSource {
+    /** This chat's outbound messages, from local history. */
+    history(): Promise<readonly ResendableMessage[]>;
+    /** Undelivered items that are not in history (a shared profile) left the queue with the old session. */
+    onDropped?(): void;
+}
+/** K3-308: what the chat should tell the person while a repair cannot be asked for. */
+export type SessionRepairNotice = 'peer-needs-update';
 interface PublicationMarker { version: 1; roomId: string; address?: string; routingProof?: string; }
 export interface ModernConnectionDetails {
     ownFingerprint: string;
@@ -434,6 +450,15 @@ const parseJoinIntroductionRecord = (bytes: ArrayBuffer | undefined): JoinIntrod
     return item as JoinIntroductionRecord;
 };
 
+/** A verified repair request, with what is needed to honour it. */
+type HonouredRequest = { verdict: { readonly nonce: string; readonly expiresAt: number }; contact: { readonly identityId: string; readonly verification: string; readonly changeStatus: string }; resend?: ReadonlyMap<string, ResendableMessage> };
+
+/** An expired protected file can no longer be fetched, so its reference is not worth sending again. */
+const fileReferenceExpired = (text: string, now: number): boolean => {
+    if (!text.startsWith('k3ncrypt-file-')) return false;
+    try { return parseFileReference(text).expiresAt <= now; } catch { return true; }
+};
+
 /** Application-facing modern path; it uses the same relay transport and ACK callback as legacy chat. */
 export class ModernConversation {
     private readonly runtime: VodozemacRuntime;
@@ -466,6 +491,12 @@ export class ModernConversation {
     private repairKeyReads: number[] = [];
     /** Test builds only: the global hook this conversation installed, removed again on close. */
     private testOnlyRepairHook?: (options?: { mode?: TestOnlyRepairMode }) => Promise<boolean>;
+    private readonly repairRequestMutex = new AsyncMutex();
+    private repairPeerWait?: { cancel: () => void };
+    private repairNoticeObserver?: (notice: SessionRepairNotice | undefined) => void;
+    private resendSource?: ResendSource;
+    /** After a failed attempt (relay away, no free key) the re-send set waits a little instead of asking every 5 s. */
+    private resendBlockedUntil = 0;
     private testOnlyLastRepairRequest?: { canonicalUnsignedJson: string; signature: string };
     private userScope?: string;
     private localDeviceId?: string;
@@ -569,6 +600,8 @@ export class ModernConversation {
         const activeTransport = this.transport.activeTransport();
         activeTransport?.onSessionRepairRequested?.((authenticatedRequest) => { if (sessionRepairRollout.honourRequests) void this.honourSessionRepairRequest(authenticatedRequest).catch(() => false); });
         if (this.sessionHealth !== 'unhealthy' && activeTransport && 'requestMailboxReplay' in activeTransport && typeof activeTransport.requestMailboxReplay === 'function') await activeTransport.requestMailboxReplay();
+        // After the replay: a fresh session that was already waiting in the mailbox answers the request.
+        void this.sendPendingRepairRequest();
         return details;
     }
 
@@ -1174,6 +1207,11 @@ export class ModernConversation {
         catch (error) { this.lastConnectionFailureCategory = 'prekey-session-lookup-failure'; throw error; }
         try { await this.observe(this.remoteAddress, contact.identity, this.remoteIdentityCommitment); }
         catch (error) { this.lastConnectionFailureCategory = 'sender-identity-mismatch'; throw error; }
+        return this.claimOutboundKeys(contact);
+    }
+
+    private async claimOutboundKeys(contact: ReturnType<typeof validateVodozemacPublicBundle>): Promise<Omit<OutboundSessionInitialization, 'conversationId'>> {
+        if (!this.roomId || !this.capability || !this.remoteAddress) throw new Error('The private contact is not ready.');
         if (contact.oneTimeKeys.length === 0) {
             this.lastConnectionFailureCategory = 'prekey-session-lookup-failure';
             throw new Error('The contact has no available invitation keys.');
@@ -1292,7 +1330,12 @@ export class ModernConversation {
         if (this.sessionHealth === 'unhealthy') return;
         if (!this.roomId) return;
         await this.deliveryMutex.runExclusive(async () => {
-            const pending = await this.readPending();
+            let pending = await this.readPending();
+            if (pending.some((item) => item.encryptAgain) && Date.now() >= this.resendBlockedUntil) {
+                // Left over from an interrupted repair, or no key was free then. Anything still marked is skipped below.
+                try { await this.encryptResendSet(); } catch { this.resendBlockedUntil = Date.now() + RESEND_RETRY_MS; }
+                pending = await this.readPending();
+            }
             const contact = await this.getContact();
             const floor = this.roomId && contact?.identityId ? await readRoomMessageVersionFloor(this.storage, this.roomId, contact.identityId) : 0;
             const safePending = floor >= 1 ? await this.holdLegacyPending(pending) : pending;
@@ -1303,7 +1346,7 @@ export class ModernConversation {
                 await this.delivery.retry({
                     pending: safePending,
                     recipientRoutingId: this.remoteAddress,
-                    skip: (item) => Boolean(item.terminallyRejected || item.heldNotSentSecurely) || contact?.changeStatus !== 'unchanged' || !contact.identityId ||
+                    skip: (item) => Boolean(item.terminallyRejected || item.heldNotSentSecurely || item.encryptAgain) || contact?.changeStatus !== 'unchanged' || !contact.identityId ||
                         item.recipientIdentityReference !== contact.identityId ||
                         // P1-5: a queued file reference waits until the contact is verified again; text keeps flowing.
                         (item.requiresVerifiedContact === true && contact.verification !== 'verified') ||
@@ -1653,6 +1696,8 @@ export class ModernConversation {
         const diagnostics = globalThis as typeof globalThis & { __k3ncryptRequestSignedSessionRepair?: (options?: { mode?: TestOnlyRepairMode }) => Promise<boolean> };
         if (this.testOnlyRepairHook && diagnostics.__k3ncryptRequestSignedSessionRepair === this.testOnlyRepairHook) delete diagnostics.__k3ncryptRequestSignedSessionRepair;
         this.testOnlyRepairHook = undefined;
+        this.repairPeerWait?.cancel();
+        this.repairPeerWait = undefined;
         this.syncRelay?.close();
         if (this.retryTimer) clearInterval(this.retryTimer);
         await this.roomTransport?.close();
@@ -1805,7 +1850,7 @@ export class ModernConversation {
             }
             let firstSession = !this.runtime.activeSessionId;
             const priorSessionId = this.runtime.activeSessionId;
-            let repairUpdate: SecureRecordUpdate | undefined;
+            let repairUpdates: readonly SecureRecordUpdate[] = [];
             let bundle: ReturnType<typeof validateVodozemacPublicBundle> | undefined;
             if (firstSession) {
                 try { bundle = await this.fetchPinnedPeerBundle(senderAddress); }
@@ -1978,7 +2023,8 @@ export class ModernConversation {
 
                 // Legacy digests retain their existing count-bounded behavior. Authenticated
                 // replay evidence is exact and segmented; old markers are never evicted.
-                if (repairUpdate) updates.push(repairUpdate);
+                // Copies: the runtime wipes the buffers of an attempt, and an account conflict builds the updates again.
+                updates.push(...repairUpdates.map((item) => ({ ...item, expected: item.expected?.slice(0), next: item.next.slice(0) })));
                 const nextLegacySeen = [...seen.slice(-(MAX_SEEN - 1)), legacyDigest];
                 updates.push(
                     { recordType: SEEN_RECORD, recordId: this.roomId!, expected: seenBytes, next: asBytes(nextLegacySeen) },
@@ -2024,8 +2070,8 @@ export class ModernConversation {
                 // K3-307: a fresh pre-key session from this contact, inside an open repair window, signed by the same
                 // checked identity key, replaces the broken one. A different key goes to the identity-change check.
                 if (undecryptable && priorSessionId && isPreKeyWire(wireText)) {
-                    const repaired = await this.tryRepairInbound(senderAddress, wireText, priorSessionId, (identity, fingerprint, update) => {
-                        firstSession = true; bundle = { ...(bundle ?? {}), identity } as typeof bundle; senderFingerprint = fingerprint; repairUpdate = update;
+                    const repaired = await this.tryRepairInbound(senderAddress, wireText, priorSessionId, (identity, fingerprint, adopted) => {
+                        firstSession = true; bundle = { ...(bundle ?? {}), identity } as typeof bundle; senderFingerprint = fingerprint; repairUpdates = adopted;
                     }, buildAcceptanceUpdates);
                     if (repaired) {
                         await this.testOnlyRecordInboundStage('persisted', senderFingerprint);
@@ -2090,7 +2136,7 @@ export class ModernConversation {
 
     /** K3-307 receiver: decides and, when allowed, commits the fresh session in one CAS. Returns true when accepted. */
     private async tryRepairInbound(senderAddress: string, wireText: string, priorSessionId: string,
-        adopt: (identity: VodozemacPublicIdentity, fingerprint: string, update: SecureRecordUpdate) => void,
+        adopt: (identity: VodozemacPublicIdentity, fingerprint: string, updates: readonly SecureRecordUpdate[]) => void,
         buildUpdates: (plaintext: ArrayBuffer) => Promise<readonly SecureRecordUpdate[]>): Promise<boolean> {
         if (!this.roomId) return false;
         const contact = await this.getContact();
@@ -2106,7 +2152,15 @@ export class ModernConversation {
             throw new PermanentInboundRejection('identity-changed');
         }
         if (decision !== 'accept') return false;
-        adopt(peer.identity, fingerprint, { recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected: stateBytes, next: encodeRepairState(afterRepair(state, now)) });
+        // Archive, then replace (ADR 0010 "Requester side"): messages the contact still sends on the old session, for
+        // example when both sides asked at once, keep opening from the archive.
+        const sessionBytes = await this.storage.read('vodozemac-session', this.roomId);
+        const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, this.roomId);
+        adopt(peer.identity, fingerprint, [
+            { recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected: stateBytes, next: encodeRepairState(afterRepair(state, now)) },
+            ...(sessionBytes ? [{ recordType: SESSION_ARCHIVE_RECORD, recordId: this.roomId, expected: archiveBytes,
+                next: asBytes(appendSessionArchive(archiveBytes, toBase64Url(new Uint8Array(sessionBytes)), now)) }] : []),
+        ]);
         this.runtime.retireActiveSession();
         try {
             await this.runtime.establishInboundSessionAndCommit(this.roomId, peer.identity.curve25519, wireText, buildUpdates);
@@ -2120,26 +2174,98 @@ export class ModernConversation {
         }
     }
 
+    /** K3-308: tells the chat when a repair cannot be asked for (the contact's app is too old), and when that is over. */
+    public onSessionRepairNotice(observer: (notice: SessionRepairNotice | undefined) => void): void { this.repairNoticeObserver = observer; }
+
+    /** K3-308: local history for the re-send set. Without it nothing is re-sent. Set it before `connect`. */
+    public setResendSource(source: ResendSource): void { this.resendSource = source; }
+
+    /** Applies one change to the repair record, again on a conflict. Undefined from `change` stores nothing. */
+    private async changeRepairState(change: (state: SessionRepairState) => SessionRepairState | undefined): Promise<boolean> {
+        if (!this.roomId || !this.storage.compareAndSwapRecords) return false;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+            const expected = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
+            const next = change(parseRepairState(expected));
+            if (!next) return false;
+            if (await this.storage.compareAndSwapRecords([{ recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected, next: encodeRepairState(next) }])) return true;
+        }
+        return false;
+    }
+
     /** K3-307 receiver: opens the 5-minute window and asks the contact for a fresh session (content-free, rate-limited). */
     private async requestRepairAfterUndecryptable(): Promise<void> {
         try {
-            if (!this.roomId || !this.storage.compareAndSwapRecords) return;
             const contact = await this.getContact();
-            const expected = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
-            const { next, send } = onUndecryptable(parseRepairState(expected), contact, Date.now());
-            if (!await this.storage.compareAndSwapRecords([{ recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected, next: encodeRepairState(next) }])) return;
-            if (send && sessionRepairRollout.sendRequests) await this.transport.activeTransport()?.requestSessionRepair?.();
+            let wanted = false;
+            const stored = await this.changeRepairState((state) => {
+                const { next, send } = onUndecryptable(state, contact, Date.now());
+                wanted = send && sessionRepairRollout.sendRequests;
+                return sessionRepairRollout.sendRequests ? next : withoutPendingRequest(next);
+            });
+            if (stored && wanted) await this.sendPendingRepairRequest();
         } catch { /* best effort: the undecryptable marker still tells the person what happened */ }
     }
 
     /**
-     * K3-308 sender side (ADR 0010 receiver rules 1-5, release N): the contact asked for a fresh session with a request
+     * ADR 0010 sender states. `present`: the contact advertises signed repair requests. `absent`: it joined without the
+     * hint. `unknown`: it has not joined since this chat opened. The relay shows the hint only to a client that
+     * advertises it too, so without honouring nothing can be said.
+     */
+    private peerRepairFeature(): 'unknown' | 'absent' | 'present' {
+        const transport = this.transport.activeTransport();
+        if (!sessionRepairRollout.honourRequests || !transport?.peerSupportsFeature) return 'unknown';
+        if (mayWriteSessionStart((feature) => transport.peerSupportsFeature!(feature))) return 'present';
+        try { return transport.peerSupportsFeature(ROOM_MESSAGE_V1_FEATURE) ? 'absent' : 'unknown'; } catch { return 'unknown'; }
+    }
+
+    /**
+     * K3-308 requester (ADR 0010): sends the wanted request, signed with this device's identity key, once the contact is
+     * known to understand it. Counted and armed in one commit before it leaves. When the contact is away, or the relay did
+     * not pass it on, it stays wanted and is tried again when the contact next joins, inside the hourly limit.
+     */
+    private sendPendingRepairRequest(): Promise<void> {
+        return this.repairRequestMutex.runExclusive(async () => {
+            if (!sessionRepairRollout.sendRequests || !this.roomId || !this.localAddress || !this.remoteAddress || !this.localIdentityId) return;
+            const contact = await this.getContact();
+            const state = parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId));
+            if (!repairEligible(contact) || !repairRequestWaiting(state, Date.now())) { this.repairNoticeObserver?.(undefined); return; }
+            const feature = this.peerRepairFeature();
+            this.repairNoticeObserver?.(feature === 'absent' ? 'peer-needs-update' : undefined);
+            const transport = this.transport.activeTransport();
+            if (feature !== 'present' || !transport?.requestSessionRepair) { this.askAgainWhenPeerJoins(); return; }
+            await this.assertCurrentDeviceTrust();
+            const now = Date.now();
+            const request = await this.signedRepairRequest(now);
+            if (!await this.changeRepairState((current) => beginRepairRequest(current, contact, now))) { this.askAgainWhenPeerJoins(); return; } // hourly limit: a later join tries again
+            if (await transport.requestSessionRepair(undefined, request)) await this.changeRepairState(withoutPendingRequest);
+            else this.askAgainWhenPeerJoins();
+        }).catch(() => undefined);
+    }
+
+    private askAgainWhenPeerJoins(): void {
+        this.repairPeerWait?.cancel();
+        const wait = this.transport.activeTransport()?.waitForPeerJoin?.(REPAIR_ANSWER_WAIT_MS);
+        this.repairPeerWait = wait;
+        void wait?.promise.then((joined) => { if (joined && this.repairPeerWait === wait) void this.sendPendingRepairRequest(); });
+    }
+
+    private async signedRepairRequest(now: number): Promise<{ canonicalUnsignedJson: string; signature: string }> {
+        const canonicalUnsignedJson = canonicalRepairRequest({ roomId: this.roomId!, requesterRoutingId: this.localAddress!, targetRoutingId: this.remoteAddress!,
+            requesterIdentityReference: this.localIdentityId!, nonce: toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))),
+            createdAt: now, expiresAt: now + REPAIR_REQUEST_MAX_LIFETIME_MS });
+        return { canonicalUnsignedJson, signature: canonicalSignatureEncoding(await this.runtime.signControlEvent(encoder.encode(canonicalUnsignedJson))) };
+    }
+
+    /**
+     * K3-308 sender side (ADR 0010 receiver rules 1-5): the contact asked for a fresh session with a request
      * signed by its identity key. Honoured only when the request is well formed and the contact checked and unchanged
      * (both before any network read), the published key still matches the pinned one (a changed key is never repaired),
      * the signature, room, devices and time window verify against that key, the nonce is new and the hourly limit
-     * allows it. One compare-and-swap then retires the session, archives it for inbound, stores the nonce and counts
-     * the repair: all or nothing, and a repeat is a no-op. The next message starts a fresh pre-key session; the
-     * content-free first message and the re-send set come with the writers in N+1.
+     * allows it. One compare-and-swap then archives the session for inbound, stores the nonce, counts the repair, replaces
+     * the session with a fresh pre-key session and queues its content-free first message: all or nothing, and a repeat is
+     * a no-op. The same commit marks the re-send set, which is then encrypted on the fresh session. When the first
+     * message may not be written (sending off, peer hint missing, no free key) the session is only retired, as in
+     * release N, and the next message starts the fresh one.
      */
     /** ADR 0010 rule 4: used repair-request nonces go once `now > expiresAt + 5 min`. Best effort; retried at the next connect. */
     private async pruneSessionRepairNonces(): Promise<void> {
@@ -2156,8 +2282,8 @@ export class ModernConversation {
     }
 
     /**
-     * Test builds only (owner rows 2-6, K3-308): send a signed request for a fresh session to the contact, as an N+1
-     * sender will. Always false in production builds or without the test diagnostics flag; sending stays off in N.
+     * Test builds only (owner rows 2-6, K3-308): send a signed request for a fresh session to the contact without an
+     * undecryptable message. Always false in production builds or without the test diagnostics flag.
      * Modes for rows 3 and 4: `bad-signature` (a real request whose signature is changed in one byte), `unsigned` (no
      * signed request at all) and `repeat-last` (the last valid request again, byte for byte). Only `valid` opens the
      * requester's window.
@@ -2171,26 +2297,19 @@ export class ModernConversation {
         if (mode === 'unsigned') return send(undefined);
         if (mode === 'repeat-last') return this.testOnlyLastRepairRequest ? send({ ...this.testOnlyLastRepairRequest }) : false;
         const now = Date.now();
+        const request = await this.signedRepairRequest(now).catch(() => undefined);
+        if (!request) return false;
         if (mode === 'bad-signature') {
-            const text = canonicalRepairRequest({ roomId: this.roomId, requesterRoutingId: this.localAddress, targetRoutingId: this.remoteAddress,
-                requesterIdentityReference: this.localIdentityId, nonce: toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))),
-                createdAt: now, expiresAt: now + REPAIR_REQUEST_MAX_LIFETIME_MS });
-            const signature = Uint8Array.from(fromBase64Url(canonicalSignatureEncoding(await this.runtime.signControlEvent(encoder.encode(text)))));
+            const signature = Uint8Array.from(fromBase64Url(request.signature));
             signature[0] ^= 0x01; // still 64 bytes, never a valid signature of this text
-            return send({ canonicalUnsignedJson: text, signature: toBase64Url(signature) });
+            return send({ ...request, signature: toBase64Url(signature) });
         }
-        // Requester side (ADR 0010): open the repair window first, so the contact's fresh pre-key session is accepted.
-        const expected = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
-        const { next } = onUndecryptable(parseRepairState(expected), await this.getContact(), now);
-        if (!await this.storage.compareAndSwapRecords([{ recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected, next: encodeRepairState(next) }])) return false;
-        let canonicalUnsignedJson: string;
-        try { canonicalUnsignedJson = canonicalRepairRequest({ roomId: this.roomId, requesterRoutingId: this.localAddress,
-            targetRoutingId: this.remoteAddress, requesterIdentityReference: this.localIdentityId,
-            nonce: toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))), createdAt: now, expiresAt: now + REPAIR_REQUEST_MAX_LIFETIME_MS }); }
-        catch { return false; }
-        const signature = canonicalSignatureEncoding(await this.runtime.signControlEvent(encoder.encode(canonicalUnsignedJson)));
-        this.testOnlyLastRepairRequest = { canonicalUnsignedJson, signature };
-        return send({ canonicalUnsignedJson, signature });
+        // Requester side (ADR 0010): arm first, so the contact's fresh pre-key session is accepted. No hourly limit here, so
+        // owner row 5 can send a fourth request.
+        if (!repairEligible(await this.getContact())) return false;
+        if (!await this.changeRepairState((state) => ({ ...state, windowOpenedAt: now, armedUntil: now + REPAIR_ANSWER_WAIT_MS }))) return false;
+        this.testOnlyLastRepairRequest = request;
+        return send({ ...request });
     }
 
     public async honourSessionRepairRequest(authenticatedRequest?: unknown): Promise<boolean> {
@@ -2200,12 +2319,14 @@ export class ModernConversation {
         if (!parsed) return false;
         // Check LOW: under the receive lock too (receive -> delivery, the same order as every receive), so a message being
         // opened on the session never races its retirement; the compare-and-swap below stays the last line.
-        return this.receiveMutex.runExclusive(() => this.deliveryMutex.runExclusive(async () => {
+        const honoured = await this.receiveMutex.runExclusive(() => this.deliveryMutex.runExclusive(async () => {
             const contact = await this.getContact();
             if (!repairEligible(contact) || this.sessionHealth !== 'healthy' || !this.runtime.activeSessionId) return false;
             // Read-only refusals before any network read (the compare-and-swap below checks again): replay, hourly limit.
             if (await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, parsed.nonce)) return false;
-            if (!mayHonourRequest(parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!)), contact, Date.now())) return false;
+            const known = parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!));
+            if (!mayHonourRequest(known, contact, Date.now())) return false;
+            if (sessionRepairRollout.sendRequests && await this.freshSessionAnswers(known, Date.now())) return false;
             // Check LOW: what needs no key is refused before the network read (the verifier checks it all again), and the
             // pinned-key read itself is capped per chat, so a stream of forged requests cannot drive fetches.
             const early = Date.now(), lifetime = parsed.expiresAt - parsed.createdAt;
@@ -2223,37 +2344,199 @@ export class ModernConversation {
                 contactCheckedAndUnchanged: true }, Date.now());
             if (!verdict.accepted) return false;
             if (await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, verdict.nonce)) return false;
-            const stateBytes = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!);
-            const state = parseRepairState(stateBytes);
-            const now = Date.now();
-            if (!mayHonourRequest(state, contact, now)) return false;
-            const modeBytes = await this.storage.read('conversation-protocol', this.roomId!);
-            const sessionBytes = await this.storage.read('vodozemac-session', this.roomId!);
-            if (!modeBytes || !sessionBytes) return false;
-            const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, this.roomId!);
-            const archive = appendSessionArchive(archiveBytes, toBase64Url(new Uint8Array(sessionBytes)), now);
-            const mode = JSON.parse(decoder.decode(modeBytes)) as Record<string, unknown>;
-            if (typeof mode.sessionId !== 'string' || mode.sessionId !== this.runtime.activeSessionId) return false;
-            const nextMode = { ...mode };
-            delete nextMode.sessionId;
-            const auditBytes = await this.storage.read(SESSION_AUDIT_RECORD, this.roomId!);
-            const changed = await this.storage.compareAndSwapRecords!([
-                { recordType: 'conversation-protocol', recordId: this.roomId!, expected: modeBytes, next: asBytes(nextMode) },
-                { recordType: SESSION_AUDIT_RECORD, recordId: this.roomId!, expected: auditBytes,
-                    next: asBytes({ version: 1, classification: 'retired-for-repair', direction: 'outbound', origin: 'join' } satisfies SessionAudit) },
-                { recordType: SESSION_REPAIR_RECORD, recordId: this.roomId!, expected: stateBytes, next: encodeRepairState(afterRepair(state, now)) },
-                // Absent before (CAS): a used nonce can never be honoured twice, even by two tabs at once.
-                { recordType: SESSION_REPAIR_REPLAY_RECORD, recordId: verdict.nonce, expected: undefined, next: asBytes(verdict.expiresAt) },
-                { recordType: SESSION_ARCHIVE_RECORD, recordId: this.roomId!, expected: archiveBytes, next: asBytes(archive) },
-                // Unchanged, but covered: a receive that moved the ratchet meanwhile makes this fail, so the archive is never stale.
-                { recordType: 'vodozemac-session', recordId: this.roomId!, expected: sessionBytes, next: sessionBytes },
-            ]);
-            if (!changed) return false;
-            this.runtime.retireActiveSession();
-            await this.cleanupRetiredSession(this.roomId!);
+            const replaced = { verdict, contact, resend: await this.readResendHistory() };
+            const started = await this.startRenewedSession(replaced, bundle);
+            if (started === 'refused' || (started === 'not-written' && !await this.retireSessionForRepair(replaced))) return false;
+            try { await this.encryptResendSet(replaced.resend); } catch { /* marked in the outbox; the next retry goes on */ }
             this.sessionRepairObserver?.(SESSION_RENEWED_NOTE);
             return true;
         }));
+        if (honoured && sessionRepairRollout.sendRequests) void this.retryPending().catch(() => undefined);
+        return honoured;
+    }
+
+    /**
+     * ADR 0010 "both sides request at once": the current session was renewed inside the window, or its first message is
+     * still on its way to the contact. That session answers the new request; another one would only cross it.
+     */
+    private async freshSessionAnswers(state: SessionRepairState, now: number): Promise<boolean> {
+        return renewedJustNow(state, now) || (await this.readPending()).some((item) => item.sessionStartedAt !== undefined &&
+            !item.terminallyRejected && now >= item.sessionStartedAt && now - item.sessionStartedAt <= RESEND_MAX_AGE_MS);
+    }
+
+    /** The records every honoured request changes, whichever way the session is replaced. Undefined: no longer allowed. */
+    private async honourUpdates(honour: HonouredRequest, sessionBytes: ArrayBuffer, start?: PendingEnvelope): Promise<{ updates: SecureRecordUpdate[]; settled: () => void } | undefined> {
+        const roomId = this.roomId!, now = Date.now();
+        const stateBytes = await this.storage.read(SESSION_REPAIR_RECORD, roomId);
+        const state = parseRepairState(stateBytes);
+        if (!mayHonourRequest(state, honour.contact, now) || await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, honour.verdict.nonce)) return undefined;
+        const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, roomId);
+        const outbox = await this.prepareResendOutbox(honour, now, start);
+        return { settled: outbox.settled, updates: [
+            { recordType: SESSION_REPAIR_RECORD, recordId: roomId, expected: stateBytes, next: encodeRepairState(afterHonour(state, now)) },
+            // Absent before (CAS): a used nonce can never be honoured twice, even by two tabs at once.
+            { recordType: SESSION_REPAIR_REPLAY_RECORD, recordId: honour.verdict.nonce, expected: undefined, next: asBytes(honour.verdict.expiresAt) },
+            { recordType: SESSION_ARCHIVE_RECORD, recordId: roomId, expected: archiveBytes,
+                next: asBytes(appendSessionArchive(archiveBytes, toBase64Url(new Uint8Array(sessionBytes)), now)) },
+            ...outbox.updates,
+        ] };
+    }
+
+    /** N+1: the fresh session and its content-free first message, in the same commit as the honoured request. */
+    private async startRenewedSession(honour: HonouredRequest, bundle: ReturnType<typeof validateVodozemacPublicBundle>): Promise<'started' | 'not-written' | 'refused'> {
+        const transport = this.transport.activeTransport();
+        if (!sessionRepairRollout.sendRequests || !transport?.peerSupportsFeature || !mayWriteSessionStart((feature) => transport.peerSupportsFeature!(feature))) return 'not-written';
+        const roomId = this.roomId!;
+        if ((await this.readPending()).filter((item) => item.sessionStartedAt === undefined).length >= MAX_PENDING) return 'not-written';
+        let setup: Omit<OutboundSessionInitialization, 'conversationId'>;
+        try { setup = await this.claimOutboundKeys(bundle); } catch { return 'not-written'; }
+        const priorSessionId = this.runtime.activeSessionId;
+        const sessionBytes = await this.storage.read('vodozemac-session', roomId);
+        if (!priorSessionId || !sessionBytes) return 'refused';
+        const plaintext = encodeRoomMessageV1({ roomId, senderIdentityReference: this.localIdentityId!, recipientIdentityReference: honour.contact.identityId,
+            eventId: crypto.randomUUID(), kind: 'session-start', payload: new Uint8Array(0) });
+        let settled: (() => void) | undefined;
+        this.runtime.retireActiveSession();
+        try {
+            await this.runtime.encryptAndCommitOutbound('message', plaintext.slice().buffer as ArrayBuffer, async (envelope, sessionId) => {
+                const prepared = await this.honourUpdates(honour, sessionBytes, { envelope, senderOrigin: SENDER_ORIGIN, roomMessageVersion: 1,
+                    recipientIdentityReference: honour.contact.identityId, sessionStartedAt: Date.now() });
+                if (!prepared) throw new Error('The repair request can no longer be honoured.');
+                settled = prepared.settled;
+                const auditBytes = await this.storage.read(SESSION_AUDIT_RECORD, roomId);
+                return [...prepared.updates, await this.modes.prepareWrite(roomId, { sessionId, remoteAddress: this.remoteAddress }),
+                    { recordType: SESSION_AUDIT_RECORD, recordId: roomId, expected: auditBytes,
+                        next: asBytes({ version: 1, classification: 'active-established', direction: 'outbound', origin: 'first-message' } satisfies SessionAudit) }];
+            }, { conversationId: roomId, ...setup, replacesStoredSession: sessionBytes });
+        } catch {
+            try { await this.runtime.restoreSession(roomId, priorSessionId); } catch { /* the next open restores it */ }
+            return 'refused';
+        } finally { plaintext.fill(0); }
+        settled?.();
+        return 'started';
+    }
+
+    /** Release N behaviour: archive and retire the session; the next message starts the fresh one. */
+    private async retireSessionForRepair(honour: HonouredRequest): Promise<boolean> {
+        const roomId = this.roomId!;
+        const modeBytes = await this.storage.read('conversation-protocol', roomId);
+        const sessionBytes = await this.storage.read('vodozemac-session', roomId);
+        if (!modeBytes || !sessionBytes) return false;
+        const mode = JSON.parse(decoder.decode(modeBytes)) as Record<string, unknown>;
+        if (typeof mode.sessionId !== 'string' || mode.sessionId !== this.runtime.activeSessionId) return false;
+        const nextMode = { ...mode };
+        delete nextMode.sessionId;
+        const prepared = await this.honourUpdates(honour, sessionBytes);
+        if (!prepared) return false;
+        const auditBytes = await this.storage.read(SESSION_AUDIT_RECORD, roomId);
+        const changed = await this.storage.compareAndSwapRecords!([
+            { recordType: 'conversation-protocol', recordId: roomId, expected: modeBytes, next: asBytes(nextMode) },
+            { recordType: SESSION_AUDIT_RECORD, recordId: roomId, expected: auditBytes,
+                next: asBytes({ version: 1, classification: 'retired-for-repair', direction: 'outbound', origin: 'join' } satisfies SessionAudit) },
+            ...prepared.updates,
+            // Unchanged, but covered: a receive that moved the ratchet meanwhile makes this fail, so the archive is never stale.
+            { recordType: 'vodozemac-session', recordId: roomId, expected: sessionBytes, next: sessionBytes },
+        ]);
+        if (!changed) return false;
+        this.runtime.retireActiveSession();
+        await this.cleanupRetiredSession(roomId);
+        prepared.settled();
+        return true;
+    }
+
+    /** Local history by message id, or undefined when it cannot be read: then nothing is re-sent. */
+    private async readResendHistory(): Promise<ReadonlyMap<string, ResendableMessage> | undefined> {
+        try { return this.resendSource && new Map((await this.resendSource.history()).map((item) => [item.clientId, item])); } catch { return undefined; }
+    }
+
+    /**
+     * ADR 0010 re-send set: the outbox holds exactly the messages without a receipt (failed, waiting or sent). Those still
+     * in local history, newest 50 and at most 7 days old, are marked to be encrypted again. The retired session's
+     * ciphertext is never submitted again: an older one the relay already took stays "sent", one still waiting becomes
+     * "not delivered".
+     */
+    private async prepareResendOutbox(honour: HonouredRequest, now: number, start?: PendingEnvelope): Promise<{ updates: SecureRecordUpdate[]; settled: () => void }> {
+        const unchanged = { updates: [], settled: () => undefined };
+        if (!sessionRepairRollout.sendRequests) return unchanged;
+        const expected = await this.storage.read(OUTBOX_RECORD, this.roomId!);
+        const pending = parseList<PendingEnvelope>(expected).filter((item) => item.sessionStartedAt === undefined);
+        const expired: string[] = [];
+        let dropped = false;
+        let next = pending;
+        if (honour.resend) {
+            const history = honour.resend;
+            const belongs = (item: PendingEnvelope) => !item.heldNotSentSecurely && item.roomMessageVersion === 1 && (!item.clientId || EVENT_ID.test(item.clientId)) && item.recipientIdentityReference === honour.contact.identityId;
+            const newest = new Set(pending.flatMap((item) => {
+                const message = belongs(item) && item.clientId ? history.get(item.clientId) : undefined;
+                return message && now - message.sentAt <= RESEND_MAX_AGE_MS && !fileReferenceExpired(message.text, now) ? [message] : [];
+            }).sort((left, right) => right.sentAt - left.sentAt).slice(0, RESEND_MAX_MESSAGES).map((message) => message.clientId));
+            next = pending.flatMap((item): PendingEnvelope[] => {
+                if (!belongs(item)) return [item];
+                if (!item.clientId || !history.has(item.clientId)) { dropped = true; return []; }
+                if (newest.has(item.clientId)) {
+                    const { relayId: _relayId, sentAt: _sentAt, storedResends: _resends, terminallyRejected: _rejected, ...kept } = item;
+                    return [{ ...kept, encryptAgain: true }];
+                }
+                if (item.terminallyRejected) return [item];
+                if (item.relayId) return [{ ...item, storedResends: STORED_RESEND_DELAYS_MS.length }];
+                expired.push(item.clientId);
+                return [{ ...item, terminallyRejected: true }];
+            });
+        }
+        const queue = start ? [start, ...next] : next;
+        if (queue.length > MAX_PENDING) throw new Error('Too many messages are waiting to send.');
+        return {
+            updates: [{ recordType: OUTBOX_RECORD, recordId: this.roomId!, expected, next: asBytes(queue) }],
+            settled: () => {
+                expired.forEach((clientId) => this.deliveryObserver?.(clientId, 'rejected'));
+                if (dropped) try { this.resendSource?.onDropped?.(); } catch { /* shared again at the next open */ }
+            },
+        };
+    }
+
+    /**
+     * Encrypts the marked messages on the current session, oldest first, from local history and with their original frame
+     * id: the frame bytes are identical, so a contact that already has one drops the copy. The caller holds deliveryMutex.
+     */
+    private async encryptResendSet(knownHistory?: ReadonlyMap<string, ResendableMessage>): Promise<void> {
+        if (this.sessionHealth !== 'healthy') return;
+        const marked = (await this.readPending()).filter((item) => item.encryptAgain && item.clientId);
+        if (marked.length === 0) return;
+        const history = knownHistory ?? await this.readResendHistory();
+        const contact = await this.getContact();
+        if (!history || !repairEligible(contact)) return;
+        await this.assertCurrentDeviceTrust();
+        for (const item of marked) {
+            const message = history.get(item.clientId!);
+            if (item.recipientIdentityReference !== contact.identityId) continue;
+            if (!message) { await this.replaceOutboxItem(item.clientId!, undefined); continue; }
+            const sessionSetup = await this.prepareOutboundSession();
+            const plaintext = encodeRoomMessageV1({ roomId: this.roomId!, senderIdentityReference: this.localIdentityId!, recipientIdentityReference: contact.identityId!,
+                eventId: item.clientId!, kind: message.text.startsWith('k3ncrypt-file-') ? 'attachment-reference' : 'text', payload: encoder.encode(message.text) });
+            try {
+                await this.runtime.encryptAndCommitOutbound('message', plaintext.slice().buffer as ArrayBuffer, async (envelope, sessionId) => {
+                    const { encryptAgain: _marked, ...fresh } = item;
+                    const updates = [await this.outboxItemUpdate(item.clientId!, { ...fresh, envelope })];
+                    if (sessionSetup) {
+                        const auditBytes = await this.storage.read(SESSION_AUDIT_RECORD, this.roomId!);
+                        updates.push(await this.modes.prepareWrite(this.roomId!, { sessionId, remoteAddress: this.remoteAddress }),
+                            { recordType: SESSION_AUDIT_RECORD, recordId: this.roomId!, expected: auditBytes,
+                                next: asBytes({ version: 1, classification: 'active-established', direction: 'outbound', origin: 'first-message' } satisfies SessionAudit) });
+                    }
+                    return updates;
+                }, sessionSetup ? { conversationId: this.roomId!, ...sessionSetup } : undefined);
+            } finally { plaintext.fill(0); }
+        }
+    }
+
+    private async outboxItemUpdate(clientId: string, replacement: PendingEnvelope | undefined): Promise<SecureRecordUpdate> {
+        const expected = await this.storage.read(OUTBOX_RECORD, this.roomId!);
+        const next = parseList<PendingEnvelope>(expected).flatMap((item) => item.clientId !== clientId ? [item] : replacement ? [replacement] : []);
+        return { recordType: OUTBOX_RECORD, recordId: this.roomId!, expected, next: asBytes(next) };
+    }
+
+    private async replaceOutboxItem(clientId: string, replacement: PendingEnvelope | undefined): Promise<void> {
+        await this.storage.compareAndSwapRecords?.([await this.outboxItemUpdate(clientId, replacement)]);
     }
 
     /**

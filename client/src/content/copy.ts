@@ -40,3 +40,8 @@ export const unlockProgressCopy = (phase: UnlockPhase): { label: string; step: n
   unlocking: { label: 'Unlocking your private space…', step: 1, of: 2 },
   opening: { label: 'Opening your chats…', step: 2, of: 2 },
 })[phase];
+
+/** K3-307/K3-308: the quiet note about the secure session of one chat. Never a trust change. */
+export type SessionNote = 'renewed' | 'peer-needs-update';
+export const sessionNoteText = (note: SessionNote | undefined, contactName: string): string | undefined =>
+  note === 'renewed' ? 'Secure session renewed' : note === 'peer-needs-update' ? `Ask ${contactName} to update K3NCRYPT` : undefined;
