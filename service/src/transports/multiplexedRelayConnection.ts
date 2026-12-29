@@ -464,21 +464,34 @@ export class MultiplexedRelayConnection {
    * so nothing but the room, a random id and a one-time proof is sent. Any failure or slow answer is 'unknown'.
    */
   public async requestCallWake(roomId: string, kind: 'ring' | 'cancel', wakeId: string, timeoutMs = 4_000): Promise<'present' | 'absent' | 'unknown'> {
+    try { return await this.askCallWake(roomId, kind, wakeId, timeoutMs); }
+    catch (error) {
+      if (!(error instanceof MuxConnectionChangedError)) return 'unknown';
+      // Lost with the connection: a closed phone would never ring. Ask once more, with the same id, on the next one.
+      return this.askCallWake(roomId, kind, wakeId, timeoutMs).catch(() => 'unknown' as const);
+    }
+  }
+
+  private async askCallWake(roomId: string, kind: 'ring' | 'cancel', wakeId: string, timeoutMs: number): Promise<'present' | 'absent' | 'unknown'> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const room = this.requireRoom(roomId);
+      // After a drop the relay does not know whom to wake until this chat is back.
+      await this.ensureSubscribed(room);
       await this.ensureAuthenticated();
       const generation = this.socket.id;
       if (!generation || generation !== this.authenticatedGeneration || !room.nonce || !room.expiresAt || room.expiresAt <= Date.now() || !this.proofProvider) return 'unknown';
       const proof = await this.proofProvider.acquire('relay:signal', { conversationId: room.roomId, routingAddress: room.localRoutingAddress,
         peerRoutingAddress: room.peerRoutingAddress, connectionGeneration: generation });
+      // The proof names one connection; on a later one the relay would refuse it.
+      if (this.socket.id !== generation) throw new MuxConnectionChangedError('Mux connection generation changed.');
       const response = await Promise.race([
         this.emitAck('mux-call-wake', { version: MUX_RELAY_PROTOCOL_VERSION, roomId: room.roomId, kind, wakeId, ...proof, proofOperation: 'relay:signal' }),
         new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
       ]);
       if (response?.status !== 'accepted' || response.roomId !== room.roomId) return 'unknown';
       return response.peer === 'present' ? 'present' : response.peer === 'absent' ? 'absent' : 'unknown';
-    } catch { return 'unknown'; } finally { if (timer !== undefined) clearTimeout(timer); }
+    } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
   /** Short-lived TURN servers for a call in this room ([] when the relay has none or on any failure). */
