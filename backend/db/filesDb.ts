@@ -1,4 +1,5 @@
-import { MongoClient, ServerApiVersion, type Db } from 'mongodb';
+import type { Db, MongoClient } from 'mongodb';
+import { createFilesClient } from './filesClient';
 import { applyFilesMigrations } from './filesMigrations';
 
 /**
@@ -10,8 +11,7 @@ let database: Db | undefined;
 export const filesStoreConfigured = (): boolean => !!process.env.K3NCRYPT_FILES_MONGO_URI && !!process.env.K3NCRYPT_FILES_MONGO_DB_NAME;
 export const getFilesDatabase = (): Db | undefined => {
   if (!filesStoreConfigured()) return undefined;
-  // Not strict, unlike the main client: dbStats, which the global cap needs, is outside the stable API.
-  client ??= new MongoClient(process.env.K3NCRYPT_FILES_MONGO_URI!, { maxPoolSize: 5, serverSelectionTimeoutMS: 5000, serverApi: { version: ServerApiVersion.v1, strict: false, deprecationErrors: true } });
+  client ??= createFilesClient(process.env.K3NCRYPT_FILES_MONGO_URI!);
   database ??= client.db(process.env.K3NCRYPT_FILES_MONGO_DB_NAME);
   return database;
 };
