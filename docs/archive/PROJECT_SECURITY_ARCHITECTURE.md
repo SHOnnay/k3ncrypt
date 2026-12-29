@@ -35,7 +35,7 @@ Future engineers and AI sessions must look in this order:
 2. Current refreshed `origin/main`, recorded with its exact commit.
 3. Active branch report and its exact base.
 4. Authoritative current reviewed ADR/specification.
-5. [Connectivity HANDOFF](connectivity/HANDOFF.md) and [specification map](connectivity/specification-map.md).
+5. [Connectivity HANDOFF](../connectivity/HANDOFF.md) and [specification map](../connectivity/specification-map.md).
 6. Tests and code.
 7. Git ancestry.
 8. Latest validation evidence, including revision, platform and scope.
@@ -203,13 +203,13 @@ Main comparison concerns `66b0b5ca1fce0a2dd10075a563450bbd346a3677` only.
 Evidence chain: sender-origin `5111aff9cbed6668194d2ab522bd80dcf1b0f9b1`;
 C1 `e7a4385f167cc168947755325d0de5ed22c3f0b9`;
 A1 `a588d1bff66dd552fd71f20110ae358565a6bccc`; D13/D14 exact base above.
-[Reconciliation map](connectivity/specification-map.md) preserves older exact
+[Reconciliation map](../connectivity/specification-map.md) preserves older exact
 commits and scoped validation. The refreshed main has Android source; old
 statements that Android is absent are historical, not current main status.
 
 ### Conflicts retained, not rewritten
 
-- [Current Architecture](CURRENT_ARCHITECTURE.md) explicitly retains an original
+- [Current Architecture](../CURRENT_ARCHITECTURE.md) explicitly retains an original
   audit; its no-Android/no-persistence/remote-font passages are historical.
 - [Architecture](ARCHITECTURE.md) contains earlier crypto/receive/attachment
   descriptions (including Vodozemac development-only wording) that cannot
@@ -299,8 +299,8 @@ persistence or recipient read. Privacy controls must act before exposure.
 
 ## 7. Main M6 and other open security decisions
 
-Preserve [M6 freshness review](connectivity/peer-admission-freshness-review.md)
-and [offline freshness ADR](connectivity/adr/0005-offline-freshness.md).
+Preserve [M6 freshness review](../connectivity/peer-admission-freshness-review.md)
+and [offline freshness ADR](../connectivity/adr/0005-offline-freshness.md).
 M6 governs main high-assurance optional paths. F3 strict blocking is a
 recommendation, not an approved owner decision; F2 cached relaxation remains
 unapproved. Local Session uses a separately reviewed security model: it neither
@@ -361,17 +361,17 @@ must name and satisfy its own validation requirements.
 
 ## 10. Current review references and next branches
 
-- [Carrier/discovery/privacy review](connectivity/carrier-discovery-privacy-review.md),
-  [reconciliation](connectivity/carrier-discovery-privacy-reconciliation.md),
-  [platform evidence](connectivity/carrier-platform-evidence.md) and
-  [physical test plan](connectivity/carrier-physical-test-plan.md): D13/D14 OPEN.
-- [PeerAdmission candidate](connectivity/peer-admission-v1.md) and
-  [C1 review](connectivity/peer-admission-freshness-review.md): not protocol approval.
-- [Authenticated capabilities](connectivity/authenticated-capability-review.md)
-  and [A1 reconciliation](connectivity/authenticated-capability-reconciliation.md): review-only.
-- [Dedupe/expiry policy](connectivity/dedupe-expiry-policy.md) and
-  [LAN foundation](connectivity/lan-transport-foundation.md): exact-base boundaries and open gates.
-- [Security policy](../SECURITY.md), [threat model](THREAT_MODEL.md),
+- [Carrier/discovery/privacy review](../connectivity/carrier-discovery-privacy-review.md),
+  [reconciliation](../connectivity/carrier-discovery-privacy-reconciliation.md),
+  [platform evidence](../connectivity/carrier-platform-evidence.md) and
+  [physical test plan](../connectivity/carrier-physical-test-plan.md): D13/D14 OPEN.
+- [PeerAdmission candidate](../connectivity/peer-admission-v1.md) and
+  [C1 review](../connectivity/peer-admission-freshness-review.md): not protocol approval.
+- [Authenticated capabilities](../connectivity/authenticated-capability-review.md)
+  and [A1 reconciliation](../connectivity/authenticated-capability-reconciliation.md): review-only.
+- [Dedupe/expiry policy](../connectivity/dedupe-expiry-policy.md) and
+  [LAN foundation](../connectivity/lan-transport-foundation.md): exact-base boundaries and open gates.
+- [Security policy](../../SECURITY.md), [threat model](../THREAT_MODEL.md),
   [dependency security](DEPENDENCY_SECURITY.md): consult scope/date, do not assume a fresh audit.
 
 Recommended separate follow-ups, subject to owner choice:

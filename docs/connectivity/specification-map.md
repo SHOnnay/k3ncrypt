@@ -1,7 +1,7 @@
 # Connectivity specification reconciliation — C1
 
 > Overall product intent, security philosophy, domain boundaries and roadmap:
-> [master product/security architecture](../PROJECT_SECURITY_ARCHITECTURE.md).
+> [master product/security architecture](../archive/PROJECT_SECURITY_ARCHITECTURE.md).
 > Connectivity ADRs/specifications retain protocol-level authority; the master
 > does not approve protocols or enable optional runtime.
 

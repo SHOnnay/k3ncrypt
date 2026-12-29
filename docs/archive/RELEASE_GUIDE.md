@@ -4,7 +4,7 @@ Canonical source is `integration/main-product`; hardening is not publication aut
 
 ## Build and configure
 
-Use [local build instructions](LOCAL_DEVELOPMENT.md), [compiled production Docker deployment](../docker/README.md), [Android prerequisites](../android/README.md), and [external signing/versioning](ANDROID_BETA_RELEASE.md). Operate a single backend instance, external persistent Mongo and a trusted HTTPS proxy. Apply migrations before traffic and require `/api/ready`, not only `/api/health`. Protect proxy/backend access, database credentials and replay/lifecycle records. Do not append duplicate CSP/security headers at an upstream proxy; Express owns combined responses, nginx owns static-only responses.
+Use [local build instructions](../LOCAL_DEVELOPMENT.md), [compiled production Docker deployment](../../docker/README.md), [Android prerequisites](../android/README.md), and [external signing/versioning](ANDROID_BETA_RELEASE.md). Operate a single backend instance, external persistent Mongo and a trusted HTTPS proxy. Apply migrations before traffic and require `/api/ready`, not only `/api/health`. Protect proxy/backend access, database credentials and replay/lifecycle records. Do not append duplicate CSP/security headers at an upstream proxy; Express owns combined responses, nginx owns static-only responses.
 
 ## Contact and product expectations
 
