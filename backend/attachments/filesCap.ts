@@ -17,13 +17,13 @@ export class GlobalFileCap {
     private size?: { at: number; value: number };
     private readingUsage?: Promise<void>;
     private readingSize?: Promise<void>;
-    private readonly held = new Set<Held>();
+    private readonly held = new Map<string, Held>();
     private commits = 0;
     constructor(private readonly source: { usage(): Promise<LedgerUsage>; dataSize(): Promise<number> }, private readonly refused: () => void = () => undefined, private readonly now: () => number = Date.now) {}
     private async readUsage(): Promise<void> {
         const at = this.now(), seen = this.commits; const value = await this.source.usage(); this.usage = { at, value };
         // Only what was committed before the read began is surely part of its answer.
-        for (const h of this.held) if (h.committed && h.committed <= seen) this.held.delete(h);
+        for (const [id, h] of this.held) if (h.committed && h.committed <= seen) this.held.delete(id);
     }
     private async readSize(): Promise<void> { const at = this.now(); this.size = { at, value: await this.source.dataSize() }; }
     private async freshUsage(): Promise<void> { if (!this.usage || this.now() - this.usage.at > USAGE_AGE) await (this.readingUsage ??= this.readUsage().finally(() => { this.readingUsage = undefined; })); }
@@ -36,14 +36,19 @@ export class GlobalFileCap {
     }
     /** Hard stop on what the cluster really holds, for creates and for new chunks. */
     async checkSize(): Promise<void> { await this.freshSize(); if (this.size!.value > SPLIT_LIMITS.GLOBAL_DATA_BYTES) this.refuse(0, f => f.bytes); }
-    async reserve(bytes: number, young: boolean): Promise<Reservation> {
+    async reserve(bytes: number, young: boolean, transferId: string): Promise<Reservation> {
         await this.checkSize(); await this.freshUsage();
+        const limit = young ? SPLIT_LIMITS.GLOBAL_YOUNG_BYTES : SPLIT_LIMITS.GLOBAL_RESERVED_BYTES;
+        // Waiting never helps this one, so no time is given.
+        if (bytes > limit) { this.refused(); throw new FileError('quota'); }
         // No await from here on: the check and the reservation are one step.
         const { value } = this.usage!; let all = value.reserved + bytes, fresh = value.young + bytes;
-        for (const h of this.held) { all += h.bytes; if (h.young) fresh += h.bytes; }
+        for (const h of this.held.values()) { all += h.bytes; if (h.young) fresh += h.bytes; }
         if (all > SPLIT_LIMITS.GLOBAL_RESERVED_BYTES) this.refuse(all - SPLIT_LIMITS.GLOBAL_RESERVED_BYTES, f => f.bytes);
         if (young && fresh > SPLIT_LIMITS.GLOBAL_YOUNG_BYTES) this.refuse(fresh - SPLIT_LIMITS.GLOBAL_YOUNG_BYTES, f => f.young);
-        const held: Held = { bytes, young, committed: 0 }; this.held.add(held);
-        return { commit: () => { held.committed = ++this.commits; }, release: () => { this.held.delete(held); } };
+        const held: Held = { bytes, young, committed: 0 }; this.held.set(transferId, held);
+        return { commit: () => { held.committed = ++this.commits; }, release: () => { this.freed(transferId); } };
     }
+    /** A ledger commit ended this transfer. Without this, create and cancel in a loop would fill the cap until the next refresh. */
+    freed(transferId: string): void { this.held.delete(transferId); }
 }

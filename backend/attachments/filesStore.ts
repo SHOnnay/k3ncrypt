@@ -1,13 +1,13 @@
-import { Binary, type Collection, type Db } from 'mongodb';
+import { Binary, MongoDriverError, MongoNetworkError, MongoServerSelectionError, type Collection, type Db } from 'mongodb';
 import { b64, type WireObject } from '../../service/src/files/protocol';
 import { DAY_MS, FILES_LEDGER_MAX_MS, ledgerPurgeAt } from '../db/retention';
-import { FileError, IDLE_UPLOAD, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, type FileObjectWrite } from './fileLedger';
+import { FIRST_CHUNK, FileError, IDLE_UPLOAD, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, type FileObjectWrite } from './fileLedger';
 
 /** K3-209 D (ADR 0011): the separate files cluster. Ledgers and ciphertext chunks live in their own collections. */
 export const FILES_COLLECTIONS = Object.freeze({ ledgers: 'file_ledgers_v3', chunks: 'file_chunks_v3' });
 /** A chunk the ledger never listed (its commit failed) is deleted once it is this old. */
 export const ORPHAN_AGE = 10 * 60 * 1000;
-/** After a failure of the files cluster it is left alone this long (ms), doubling up to `most` while it stays down. */
+/** After the connection to the files cluster fails it is left alone this long (ms), doubling up to `most` while it stays down. */
 export const BACK_OFF = Object.freeze({ first: 2_000, most: 30_000 });
 const FREES_STEP = 10 * 60 * 1000;
 export const chunkKey = (transferId: string, index: number): string => `${transferId}:${index}`;
@@ -35,6 +35,8 @@ export interface LedgerRecords {
     dataSize(): Promise<number>;
 }
 
+/** Server selection, network (socket timeouts too) and cleared-pool errors; a cleared pool is a network error to the driver. */
+const connectionLost = (e: unknown): boolean => e instanceof MongoServerSelectionError || e instanceof MongoNetworkError;
 /**
  * No transactions: a chunk is written first and the ledger lists it second; on cancel, expiry or release the ledger commits
  * first and the chunks go second. A crash in between leaves an unlisted chunk, which is never served: the reader needs the
@@ -49,7 +51,7 @@ export class SplitFileLedgerPersistence implements FileLedgerPersistence {
     private trying = false;
     /**
      * A failure of the files cluster becomes one content-free 'storage' refusal; the driver error is dropped. A cluster that
-     * is down costs 5 s per call, so after a failure calls are refused at once until the pause ends. Then one call tries
+     * is down costs 5 s per call, so after a lost connection calls are refused at once until the pause ends. Then one call tries
      * the cluster while the others are still refused.
      */
     private async guard<T>(run: () => Promise<T>): Promise<T> {
@@ -60,7 +62,9 @@ export class SplitFileLedgerPersistence implements FileLedgerPersistence {
             // A FileError is a decision about the request: the cluster answered.
             if (e instanceof FileError) { this.pause = 0; throw e; }
             // Calls already under way when the pause began do not lengthen it.
-            if (trial || !this.pause) { this.pause = Math.min(BACK_OFF.most, this.pause * 2 || BACK_OFF.first); this.pausedUntil = this.now() + this.pause; }
+            if (connectionLost(e)) { if (trial || !this.pause) { this.pause = Math.min(BACK_OFF.most, this.pause * 2 || BACK_OFF.first); this.pausedUntil = this.now() + this.pause; } }
+            // An error the server sent (a time limit, a missing index) fails only this call. A full pool says nothing about the cluster.
+            else if (!(e instanceof MongoDriverError)) this.pause = 0;
             this.unavailable(); throw new FileError('storage');
         } finally { if (trial) this.trying = false; }
     }
@@ -145,7 +149,7 @@ export class MongoLedgerRecords implements LedgerRecords {
     }
     async usage(): Promise<LedgerUsage> {
         // The same end as goneAt() in fileLedger.ts; $min skips what is null or missing.
-        const idle = { $cond: [{ $eq: ['$transfers.state', 'incomplete'] }, { $add: ['$transfers.activeAt', IDLE_UPLOAD] }, null] };
+        const idle = { $cond: [{ $eq: ['$transfers.state', 'incomplete'] }, { $add: ['$transfers.activeAt', { $cond: [{ $eq: ['$transfers.chunks', {}] }, FIRST_CHUNK, IDLE_UPLOAD] }] }, null] };
         const frees = await this.collection.aggregate<{ _id: number; bytes: number; young: number }>([
             { $unwind: '$transfers' }, { $match: { 'transfers.reserved': { $gt: 0 } } },
             { $project: { _id: 0, bytes: '$transfers.reserved', young: { $cond: [{ $eq: ['$transfers.young', true] }, '$transfers.reserved', 0] }, at: { $min: ['$transfers.expiresAt', { $add: ['$transfers.releasedAt', RELEASE_GRACE] }, idle] } } },

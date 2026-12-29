@@ -18,8 +18,10 @@ export interface StoredFile extends FileStatus { reserved: number; chunks: Recor
 export const RELEASE_GRACE = 10 * 60 * 1000;
 /** K3-209 D: an upload to the files cluster that gets no new chunk for this long is abandoned, whatever its retention. */
 export const IDLE_UPLOAD = 2 * 60 * 60 * 1000;
+/** Until its first chunk arrives an upload has only this long: an empty reservation costs its sender nothing. */
+export const FIRST_CHUNK = 15 * 60 * 1000;
 const endsAt = (f: StoredFile): number => f.releasedAt === undefined ? f.expiresAt : Math.min(f.expiresAt, f.releasedAt + RELEASE_GRACE);
-const goneAt = (f: StoredFile): number => f.state === 'incomplete' && f.activeAt !== undefined ? Math.min(endsAt(f), f.activeAt + IDLE_UPLOAD) : endsAt(f);
+const goneAt = (f: StoredFile): number => f.state === 'incomplete' && f.activeAt !== undefined ? Math.min(endsAt(f), f.activeAt + (Object.keys(f.chunks).length ? IDLE_UPLOAD : FIRST_CHUNK)) : endsAt(f);
 const finished = (f: StoredFile): boolean => f.state === 'expired' || f.state === 'canceled';
 const soonest = (transfers: readonly StoredFile[]): number | undefined => transfers.length ? Math.min(...transfers.map(goneAt)) : undefined;
 export interface FileObjectWrite { transferId: string; index: number; value: WireObject; }
@@ -33,7 +35,7 @@ export interface FilesStore {
     /** Senders may keep a file 3 or 7 days instead of 1. */
     retentionChoice: boolean;
     accountCreatedAt(account: string): Promise<number | undefined>;
-    cap: { reserve(bytes: number, young: boolean): Promise<{ commit(): void; release(): void }>; checkSize(): Promise<void> };
+    cap: { reserve(bytes: number, young: boolean, transferId: string): Promise<{ commit(): void; release(): void }>; freed(transferId: string): void; checkSize(): Promise<void> };
     orphansDeleted(count: number): void;
 }
 export interface CreateFileInput { version: 2; binding: FileBinding; fileSize: number; retentionDays?: unknown; }
@@ -118,7 +120,8 @@ export class FileLedgerService {
         const reserved = (split ? splitReservationBytes : reservationBytes)(context.fileSize, context.chunkCount);
         const elsewhere = split ? await this.draining(account) : []; const young = !!split && await this.isNew(split, account);
         let hold: { commit(): void; release(): void } | undefined;
-        const result = await this.atomic(split ? split.persistence : this.persistence, account, async ledger => {
+        let replaced: string | undefined;
+        const fits = (ledger: FileLedger): void => {
             const held = [...elsewhere, ...ledger.transfers]; const stored = held.reduce((s, f) => s + f.reserved, 0);
             const active = ledger.transfers.filter(f => f.state === 'incomplete');
             if (split) {
@@ -130,8 +133,18 @@ export class FileLedgerService {
             } else if (ledger.transfers.length >= limits.MAX_RECORDS || active.length >= limits.MAX_ACTIVE_TRANSFERS || active.reduce((s, f) => s + f.reserved, 0) + reserved > limits.MAX_INCOMPLETE_BYTES_PER_USER) throw new FileError('quota');
             const quota = young ? SPLIT_LIMITS.NEW_ACCOUNT_STORED_BYTES : limits.MAX_STORED_BYTES_PER_USER;
             if (stored + reserved > quota) throw new FileError('quota', storedSpaceFreesAt(held, stored + reserved - quota));
+        };
+        const result = await this.atomic(split ? split.persistence : this.persistence, account, async ledger => {
+            replaced = undefined;
+            try { fits(ledger); } catch (e) {
+                // A sender whose create answer was lost tries again: the untouched first upload of the same file makes room.
+                // Clients send the manifest right after the answer, so an upload under way is never taken for one.
+                const lost = split && ledger.transfers.find(f => f.state === 'incomplete' && !f.manifest && !Object.keys(f.chunks).length && f.retentionDays === days && f.context.fileSize === context.fileSize && f.context.conversationId === context.conversationId && f.context.recipientParticipantId === context.recipientParticipantId);
+                if (!lost) throw e;
+                lost.state = 'canceled'; lost.reserved = 0; fits(ledger); replaced = lost.context.transferId;
+            }
             // Once per create, whatever the number of compare-and-swap retries.
-            if (split) hold ??= await split.cap.reserve(reserved, young);
+            if (split) hold ??= await split.cap.reserve(reserved, young, context.transferId);
             const createdAt = this.now(); const f: StoredFile = { version: 2, context, createdAt, expiresAt: createdAt + (days as number) * DAY_MS, state: 'incomplete', indices: [], reserved, chunks: {}, ...(split ? { retentionDays: days as number, activeAt: createdAt, ...(young ? { young } : {}) } : {}) };
             if (split) pruneFinished(ledger);
             ledger.transfers.push(f); return view(f);
@@ -140,7 +153,7 @@ export class FileLedgerService {
             if (e instanceof FileError && e.category === 'storage') hold?.commit(); else hold?.release();
             throw e;
         });
-        hold?.commit();
+        hold?.commit(); if (replaced) split!.cap.freed(replaced);
         await this.revalidate(auth);
         return result;
     }
@@ -186,15 +199,17 @@ export class FileLedgerService {
             // Project it from the final authorized snapshot without refetching ciphertext.
             return !refreshReadResult && current.state === f.state ? result : action(current, ledger._id, store);
         }
-        // Before the commit the idle deadline counts too; a committed chunk has just moved it.
-        const checkWriteExpiry = (end: (f: StoredFile) => number): void => {
+        const checkWriteExpiry = (): void => {
             const f = ledger.transfers.find(t => t.context.transferId === id);
-            if (permission === 'attachment:write' && f) this.live(f, end);
+            if (permission === 'attachment:write' && f) this.live(f, endsAt);
         };
+        // The upload deadline moves with every new chunk, so it is taken from the ledger this commit is based on.
+        let deadline = Infinity, ended = false;
         // K3-209: a delete may also come from the bound recipient (release after download); cancel() narrows it by role.
-        const result = await this.atomic(store, ledger._id, current => { const f = current.transfers.find(t => t.context.transferId === id); if (!f) deny(); this.authorize(auth, f, permission !== 'attachment:delete'); return action(f, ledger._id, store); }, object, async () => { await this.revalidate(auth); checkWriteExpiry(goneAt); });
+        const result = await this.atomic(store, ledger._id, async current => { const f = current.transfers.find(t => t.context.transferId === id); if (!f) deny(); this.authorize(auth, f, permission !== 'attachment:delete'); deadline = goneAt(f); const done = await action(f, ledger._id, store); ended = f.reserved === 0; return done; }, object, async () => { await this.revalidate(auth); checkWriteExpiry(); if (permission === 'attachment:write' && deadline <= this.now()) throw new FileError('expired'); });
+        if (ended) this.files?.cap.freed(id);
         await this.revalidate(auth);
-        checkWriteExpiry(endsAt);
+        checkWriteExpiry();
         return result;
     }
     private live(f: StoredFile, end = goneAt): void { if (f.state === 'expired' || end(f) <= this.now()) throw new FileError('expired'); if (f.state === 'canceled') throw new FileError('canceled'); }

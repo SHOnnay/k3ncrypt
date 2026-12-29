@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { MongoNetworkError, MongoNetworkTimeoutError, MongoServerError, MongoServerSelectionError } from 'mongodb';
 import { FileError, FileLedgerService, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, type FileObjectWrite, type StoredFile } from './fileLedger';
 import { GlobalFileCap } from './filesCap';
 import { SPLIT_LIMITS, splitReservationBytes } from './filesLimits';
@@ -7,6 +8,10 @@ import { FILE_LIMITS as L, reservationBytes, type FileBinding, type WireObject }
 import type { AuthenticatedContext } from '../security/authorizationContext';
 import { DAY_MS } from '../db/retention';
 
+// The driver does not export these two, so take its own classes.
+const { PoolClearedError, WaitQueueTimeoutError } = require('mongodb/lib/cmap/errors');
+const poolWait = () => new WaitQueueTimeoutError('busy', 'host');
+const lost = () => new MongoNetworkError('connection lost');
 const wire = (n: number, size = 17): WireObject => ({ nonce: Buffer.alloc(12, n).toString('base64url'), ciphertext: Buffer.alloc(size, n).toString('base64url') });
 let now: number; let order: string[];
 
@@ -96,7 +101,7 @@ class MemoryMain implements FileLedgerPersistence {
 }
 
 describe('file service with two stores', () => {
-  const MiB = 1024 * 1024, HOUR = 3_600_000;
+  const MiB = 1024 * 1024, HOUR = 3_600_000, MINUTE = 60_000;
   const alice = randomUUID(), bob = randomUUID(), mallory = randomUUID(), conversationId = randomUUID();
   const fp = (c: string): string => 'K3 ' + Array(10).fill(c.repeat(4)).join(' ') + ' ' + c.repeat(3);
   const identities = new Map<string, string>([[alice, fp('A')], [bob, fp('B')], [mallory, fp('M')]]);
@@ -176,6 +181,10 @@ describe('file service with two stores', () => {
     records.rows.set('account-a', ledger(1, held(1, now + HOUR, 1))); await expect(create(service, 25 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
     records.rows.clear(); await expect(create(service, 25 * MiB + 1)).rejects.toThrow('limits');
   });
+  test('new account: two files share the overhead of one; one byte over that does not fit', async () => {
+    accountCreatedAt.mockImplementation(async () => now); const service = make(); const second = 12 * MiB - 16384; // the second file's own record
+    await create(service, 13 * MiB); await expect(create(service, second + 1)).rejects.toThrow('quota'); await expect(create(service, second)).resolves.toBeDefined();
+  });
   test('60 MiB live: 25 + 25 + 10 MiB fit; one byte over does not', async () => {
     const service = make(); const most = [held(25 * MiB, now + HOUR), held(25 * MiB, now + 2 * HOUR)];
     records.rows.set('account-a', ledger(1, ...most)); await expect(create(service, 10 * MiB)).resolves.toBeDefined();
@@ -199,7 +208,7 @@ describe('file service with two stores', () => {
     const service = make(); const start = now; accountCreatedAt.mockResolvedValue(start);
     records.rows.set('account-a', ledger(1, held(20 * MiB, now + 7 * DAY_MS)));
     await expect(create(service, 4 * MiB)).resolves.toBeDefined();
-    await expect(create(service, 4 * MiB)).rejects.toMatchObject({ category: 'quota' }); expect(accountCreatedAt).toHaveBeenCalledWith('account-a');
+    await expect(create(service, 5 * MiB)).rejects.toMatchObject({ category: 'quota' }); expect(accountCreatedAt).toHaveBeenCalledWith('account-a');
     now = start + 7 * DAY_MS - 1; await expect(create(service, 6 * MiB)).rejects.toThrow('quota');
     accountCreatedAt.mockResolvedValue(undefined); await expect(create(service, 6 * MiB)).rejects.toThrow('quota');
     accountCreatedAt.mockResolvedValue(start); now = start + 7 * DAY_MS;
@@ -247,22 +256,58 @@ describe('file service with two stores', () => {
   describe('abandoned uploads', () => {
     test.each([1, 3, 7])('kept %i day(s): 2 h without a new chunk frees the reservation, the slot and the bytes', async retentionDays => {
       const service = make(); const id = (await create(service, 2 * L.MAX_CHUNK_SIZE, { retentionDays })).context.transferId; await create(service, 1, { retentionDays });
-      await expect(create(service)).rejects.toMatchObject({ category: 'quota', retryAt: now + 2 * HOUR });
-      now += 2 * HOUR - 1; await service.put(auth(), id, 0, wire(2, L.MAX_CHUNK_SIZE + 16)); await service.put(auth(), id, 'manifest', wire(1, 80));
+      await expect(create(service, 3)).rejects.toMatchObject({ category: 'quota', retryAt: now + 15 * MINUTE });
+      now += 15 * MINUTE - 1; await service.put(auth(), id, 0, wire(2, L.MAX_CHUNK_SIZE + 16)); await service.put(auth(), id, 'manifest', wire(1, 80));
       now += 2 * HOUR - 1; await service.put(auth(), id, 0, wire(2, L.MAX_CHUNK_SIZE + 16)); // a repeat is no progress
       now += 1; await expect(service.put(auth(), id, 1, wire(3, L.MAX_CHUNK_SIZE + 16))).rejects.toThrow('expired'); await expect(service.status(auth(), id)).resolves.toMatchObject({ state: 'expired' });
       await service.cleanup(); expect(chunks.rows.size).toBe(0); expect(v3().transfers.map(f => f.reserved)).toEqual([0, 0]);
       await expect(create(service, 25 * MiB)).resolves.toBeDefined();
+    });
+    test('no first chunk within 15 minutes ends the upload; a manifest alone does not extend it', async () => {
+      const service = make(); const id = (await create(service, 25 * MiB, { retentionDays: 7 })).context.transferId; now += 10 * MINUTE; await service.put(auth(), id, 'manifest', wire(1, 80));
+      now += 5 * MINUTE - 1; await service.cleanup(); expect(v3().transfers[0].reserved).toBeGreaterThan(0);
+      now += 1; await expect(service.put(auth(), id, 0, wire(2, L.MAX_CHUNK_SIZE + 16))).rejects.toThrow('expired'); await service.cleanup(); expect(v3().transfers[0]).toMatchObject({ state: 'expired', reserved: 0 });
+    });
+    test('a slow honest upload works: first chunk after 14 minutes, then one chunk every 119', async () => {
+      const service = make(); const id = (await create(service, 3 * L.MAX_CHUNK_SIZE)).context.transferId; await service.put(auth(), id, 'manifest', wire(1, 80)); now += 14 * MINUTE;
+      for (const index of [0, 1, 2]) { await service.put(auth(), id, index, wire(index + 2, L.MAX_CHUNK_SIZE + 16)); now += 119 * MINUTE; await service.cleanup(); }
+      await expect(service.complete(auth(), id)).resolves.toMatchObject({ state: 'available' });
+    });
+    test('a chunk that began before the first one was stored is judged by the newest deadline', async () => {
+      const service = make(); const id = (await create(service, 2 * L.MAX_CHUNK_SIZE)).context.transferId; now += 14 * MINUTE; const locate = records.locate.bind(records);
+      let go!: () => void; const gate = new Promise<void>(resolve => { go = resolve; }); jest.spyOn(records, 'locate').mockImplementationOnce(async key => { const old = await locate(key); await gate; return old; });
+      const second = service.put(auth(), id, 1, wire(3, L.MAX_CHUNK_SIZE + 16)); await service.put(auth(), id, 0, wire(2, L.MAX_CHUNK_SIZE + 16)); now += 2 * MINUTE; go();
+      await expect(second).resolves.toMatchObject({ indices: [0, 1] });
+    });
+    test('the deadline passing between the check and the commit refuses the chunk', async () => {
+      const service = make(); const id = (await create(service)).context.transferId; now += 15 * MINUTE - 1; let checks = 0;
+      await expect(service.put({ ...auth(), deviceTrust: { assertTrusted: async () => { if (++checks === 2) now += 1; } } }, id, 0, wire(2))).rejects.toThrow('expired'); expect(chunks.rows.size).toBe(0);
+    });
+    test('a create retried after a lost answer takes the place of the untouched first one when both do not fit', async () => {
+      accountCreatedAt.mockImplementation(async () => now); const service = make(); const first = (await create(service, 25 * MiB)).context.transferId; const again = (await create(service, 25 * MiB)).context.transferId;
+      expect(v3().transfers.map(f => [f.context.transferId, f.state])).toEqual([[first, 'canceled'], [again, 'incomplete']]); await service.put(auth(), again, 'manifest', wire(1, 80));
+      await expect(create(service, 25 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + 15 * MINUTE }); // an upload under way is never replaced
+      expect(v3().transfers[1].state).toBe('incomplete');
+    });
+    test('only the same file size, recipient and retention is replaced, and only when the create would not fit', async () => {
+      const service = make(); await create(service, 5); await create(service, 6, { retentionDays: 3 }); await expect(create(service, 7)).rejects.toThrow('quota'); await expect(create(service, 6)).rejects.toThrow('quota');
+      expect(v3().transfers.map(f => f.state)).toEqual(['incomplete', 'incomplete']); records.rows.clear();
+      await create(service, 5); await create(service, 5); expect(v3().transfers.map(f => f.state)).toEqual(['incomplete', 'incomplete']); await create(service, 5); expect(v3().transfers.map(f => f.state)).toEqual(['canceled', 'incomplete', 'incomplete']);
     });
     test('a finished upload has no idle deadline, and the main store has none at all', async () => {
       const service = make(); const id = await upload(service, { retentionDays: 7 }); expect(v3().transfers[0]).not.toHaveProperty('activeAt'); now += 6 * DAY_MS; await service.cleanup(); await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2));
       const old = (await create(make(false))).context.transferId; now += 23 * HOUR; await service.cleanup(); await expect(service.status(auth(), old)).resolves.toMatchObject({ state: 'incomplete' }); expect(v2().transfers[0]).not.toHaveProperty('activeAt');
     });
     test('a chunk accepted just before the deadline is answered as accepted, also when the answer comes after it', async () => {
-      const service = make(); const id = (await create(service)).context.transferId; now += 2 * HOUR - 1;
+      const service = make(); const id = (await create(service)).context.transferId; now += 15 * MINUTE - 1;
       const replace = records.replace.bind(records); jest.spyOn(records, 'replace').mockImplementationOnce(async (a, b) => { const done = await replace(a, b); now += 5; return done; });
       await expect(service.put(auth(), id, 0, wire(2))).resolves.toMatchObject({ state: 'incomplete', indices: [0] });
     });
+  });
+  test('live files and files in the release grace are never dropped, however many records are finished', async () => {
+    const service = make(); const live = await upload(service), released = await upload(service); await service.cancel(auth(bob), released); expect(SPLIT_LIMITS.MAX_FINISHED_RECORDS).toBe(64);
+    for (let n = 0; n < 70; n++) await service.cancel(auth(), (await create(service)).context.transferId);
+    await create(service); expect(v3().transfers.filter(f => f.state === 'canceled')).toHaveLength(64); for (const id of [live, released]) await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2));
   });
   test('32 finished files do not lock the sender out; the recipient still reads "expired"', async () => {
     const service = make(); const ids: string[] = [];
@@ -285,10 +330,15 @@ describe('file service with two stores', () => {
     for (let n = 0; n < 20; n++) await expect(service.create({ ...refusedFirst, deviceTrust: { assertTrusted: jest.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error('revoked')) } }, { version: 2, binding, fileSize: 25 * MiB })).rejects.toThrow('revoked');
     const results = await Promise.allSettled(Array.from({ length: 200 }, (_, n) => as(n))); expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(15); expect(total()).toBeLessThanOrEqual(400 * MiB);
   });
+  test.each(['cancel', 'retry'])('one new account repeating create and %s holds one reservation, not the pool', async how => {
+    accountCreatedAt.mockImplementation(async () => now); const service = make();
+    for (let n = 0; n < 40; n++) { const { context } = await create(service, 25 * MiB); if (how === 'cancel') await service.cancel(auth(), context.transferId); }
+    for (let n = 0; n < 7; n++) await expect(service.create({ ...auth(), accountIdentityReference: `fresh-${n}` }, { version: 2, binding, fileSize: 25 * MiB })).resolves.toBeDefined();
+  });
   test('new accounts together stop at 200 MiB; an older account still sends', async () => {
     const service = make(); accountCreatedAt.mockImplementation(async (account: string) => account === 'account-a' ? now - 30 * DAY_MS : now);
     const results = await Promise.allSettled(Array.from({ length: 20 }, (_, n) => service.create({ ...auth(), accountIdentityReference: `fresh-${n}` }, { version: 2, binding, fileSize: 25 * MiB })));
-    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(7); await expect(create(service, 25 * MiB)).resolves.toBeDefined();
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(8); await expect(create(service, 25 * MiB)).resolves.toBeDefined();
     expect(records.rows.get('fresh-0')!.transfers[0].young).toBe(true); expect(v3().transfers[0]).not.toHaveProperty('young');
   });
   test('above the data size stop a new chunk is refused, a repeat of a stored one is not', async () => {
@@ -306,7 +356,7 @@ describe('file service with two stores', () => {
   });
 
   describe('files cluster outage', () => {
-    const outage = () => { const spies = (['read', 'locate', 'replace', 'listedChunks', 'usage'] as const).map(name => jest.spyOn(records, name).mockRejectedValue(new Error('down'))); jest.spyOn(records, 'accounts').mockImplementation(() => { throw new Error('down'); }); return spies; };
+    const outage = () => { const spies = (['read', 'locate', 'replace', 'listedChunks', 'usage'] as const).map(name => jest.spyOn(records, name).mockRejectedValue(lost())); jest.spyOn(records, 'accounts').mockImplementation(() => { throw lost(); }); return spies; };
     test('a transfer of the main store works to the end', async () => {
       const id = (await create(make(false))).context.transferId; const service = make(); outage();
       await service.put(auth(), id, 'manifest', wire(1, 80)); await service.put(auth(), id, 0, wire(2)); await service.complete(auth(), id);
@@ -332,7 +382,7 @@ describe('file service with two stores', () => {
 
 describe('back-off after a files cluster failure', () => {
   let store: SplitFileLedgerPersistence, records: MemoryRecords, locate: jest.SpyInstance;
-  beforeEach(() => { now = 1_000_000; records = new MemoryRecords(); store = new SplitFileLedgerPersistence(records, new MemoryChunks(), undefined, () => now); locate = jest.spyOn(records, 'locate').mockRejectedValue(new Error('down')); });
+  beforeEach(() => { now = 1_000_000; records = new MemoryRecords(); store = new SplitFileLedgerPersistence(records, new MemoryChunks(), undefined, () => now); locate = jest.spyOn(records, 'locate').mockRejectedValue(lost()); });
   const refused = () => expect(store.locate('x')).rejects.toMatchObject({ category: 'storage' });
   test('the pause doubles while the cluster stays down, is bounded, and starts small again after a success', async () => {
     let calls = 0;
@@ -347,4 +397,15 @@ describe('back-off after a files cluster failure', () => {
     locate.mockResolvedValue(undefined); await expect(store.locate('x')).resolves.toBeUndefined();
   });
   test('a conflict is an answer, not a failure', async () => { locate.mockRejectedValue(new FileError('conflict')); for (let n = 0; n < 2; n++) await expect(store.locate('x')).rejects.toMatchObject({ category: 'conflict' }); expect(locate).toHaveBeenCalledTimes(2); });
+  test.each([['server selection', new MongoServerSelectionError('none', {} as never)], ['network', lost()], ['socket timeout', new MongoNetworkTimeoutError('slow')], ['pool cleared', new PoolClearedError({ address: 'host' })]])('%s pauses every call', async (_name, error) => {
+    locate.mockRejectedValue(error); await refused(); await refused(); expect(locate).toHaveBeenCalledTimes(1);
+  });
+  test.each([['time limit', new MongoServerError({ code: 50, codeName: 'MaxTimeMSExpired', message: 'slow' })], ['pool wait', poolWait()], ['missing index', new MongoServerError({ code: 2, message: 'bad hint' })], ['other', new Error('other')]])('%s fails only its own call', async (_name, error) => {
+    locate.mockRejectedValueOnce(error); await refused(); locate.mockResolvedValue(undefined); await expect(store.locate('x')).resolves.toBeUndefined();
+  });
+  test('a pool wait during the trial call neither ends nor lengthens the pause; an answer with an error ends it', async () => {
+    await refused(); now += BACK_OFF.first; locate.mockRejectedValueOnce(poolWait()); await refused();
+    await refused(); expect(locate).toHaveBeenCalledTimes(3); now += 2 * BACK_OFF.first - 1; await refused(); expect(locate).toHaveBeenCalledTimes(3);
+    now += 1; locate.mockRejectedValueOnce(new MongoServerError({ code: 50, message: 'slow' })); await refused(); locate.mockResolvedValue(undefined); await expect(store.locate('x')).resolves.toBeUndefined();
+  });
 });
