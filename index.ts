@@ -1,6 +1,7 @@
 require("dotenv").config();
 import app from './app';
 import db from './backend/db';
+import { migrateFilesDb } from './backend/db/filesDb';
 import { initSocket } from './backend/socket.io';
 import { initSyncRelay } from './backend/sync/relay';
 import { initPrivateNetworkRelay } from './backend/privateNetwork/relay';
@@ -29,6 +30,8 @@ process.on('exit', (code: number) => {
 });
 void (async () => {
   await db.connectDb();
+  // Like connectDb(): only outside production are indexes made at startup. Never awaited: files must not hold up messages.
+  if (process.env.NODE_ENV !== 'production') void migrateFilesDb().catch(() => operationalLog('error', 'files_store_migration_failed', {}));
   // K3-106: the TURN provider's name only (cloudflare / static / off), so a typo that switches provider is visible.
   const onListening = () => operationalLog('info', 'server_listening', { port: Number(PORT), callRelayProvider: callRelayProvider() });
   const server = BIND_HOST ? app.listen(Number(PORT), BIND_HOST, onListening) : app.listen(PORT, onListening);

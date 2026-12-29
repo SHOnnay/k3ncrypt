@@ -124,6 +124,7 @@ describe('file service with two stores', () => {
   test('store = split: a whole transfer lives on the files cluster, authorization unchanged', async () => {
     const service = make(); const id = await upload(service);
     expect(main.rows.size).toBe(0); expect(chunks.rows.size).toBe(1);
+    const asked = jest.spyOn(main, 'locate'); await service.status(auth(bob), id); expect(asked).not.toHaveBeenCalled();
     await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2));
     await expect(service.put(auth(), id, 0, wire(2))).resolves.toMatchObject({ state: 'available' });
     await expect(service.put(auth(), id, 0, wire(3))).rejects.toThrow('conflict');

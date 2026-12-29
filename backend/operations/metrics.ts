@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'crypto';
 import db from '../db';
+import { filesStoreConfigured } from '../db/filesDb';
 import { LINK_COLLECTION, OFFLINE_MESSAGE_COLLECTION } from '../db/const';
 import { STORAGE_CAPS } from '../db/storageCaps';
 import { privateCallWakeCounters } from '../push/callWake';
@@ -11,12 +12,13 @@ import { privateWakeCounters } from '../push/privateWake';
  */
 const EVENTS = ['envelope_stored', 'envelope_discarded_removed_contact', 'envelope_refused', 'contact_removed', 'call_wake_requested', 'call_relay_credentials_issued',
   'join_accepted', 'join_rejected_malformed-request', 'join_rejected_room-control', 'join_rejected_routing-authorization', 'join_rejected_device-proof',
-  'join_rejected_device-socket-limit', 'join_rejected_invalid-channel', 'join_rejected_channel-full', 'join_rejected_room-transport-conflict', 'wake_schema_not_ready'] as const;
+  'join_rejected_device-socket-limit', 'join_rejected_invalid-channel', 'join_rejected_channel-full', 'join_rejected_room-transport-conflict', 'wake_schema_not_ready',
+  'files_store_unavailable', 'files_global_cap_refused', 'files_orphan_chunks_deleted'] as const;
 export type MetricEvent = typeof EVENTS[number];
 const counts = new Map<MetricEvent, number>(EVENTS.map((name) => [name, 0]));
 const startedAt = Date.now();
 
-export const countEvent = (name: MetricEvent): void => { counts.set(name, Math.min(Number.MAX_SAFE_INTEGER, (counts.get(name) ?? 0) + 1)); };
+export const countEvent = (name: MetricEvent, by = 1): void => { counts.set(name, Math.min(Number.MAX_SAFE_INTEGER, (counts.get(name) ?? 0) + by)); };
 export const countJoinRejection = (code: string): void => {
   const name = `join_rejected_${code}`;
   if ((EVENTS as readonly string[]).includes(name)) countEvent(name as MetricEvent);
@@ -36,7 +38,8 @@ export const metricsSnapshot = async (): Promise<Record<string, unknown>> => {
   const size = async (name: string): Promise<number | null> => database ? database.collection(name).estimatedDocumentCount().catch(() => null) : null;
   return {
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
-    events: Object.fromEntries(counts),
+    // K3-209 D counters show only on a relay that has a files cluster.
+    events: Object.fromEntries([...counts].filter(([name]) => !name.startsWith('files_') || filesStoreConfigured())),
     wake: database ? { message: privateWakeCounters(database), call: privateCallWakeCounters(database) } : null,
     storage: {
       waitingEnvelopes: { count: await size(OFFLINE_MESSAGE_COLLECTION), cap: STORAGE_CAPS.offlineGlobal },
