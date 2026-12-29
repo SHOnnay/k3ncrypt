@@ -82,6 +82,26 @@ suite('clearing rooms nobody can enter any more', () => {
     expect(await database.collection('prekey_bundles').countDocuments()).toBe(2);
   });
 
+  it('clears rooms closed or left by both before this existed, and trims one-sided removals without touching the other person', async () => {
+    const [a, b] = [randomUUID(), randomUUID()];
+    const removed = (address: string) => ({ ...owner(address, 'revoked'), generation: 2, revokedAt: new Date(1) });
+    const closed = await room({ deleted: true, routingOwnershipVersion: 1, routingOwners: [owner(a), owner(b)] });
+    const left = await room({ routingOwnershipVersion: 1, routingOwners: [removed(a), removed(b)] });
+    const half = await room({ invitationExpiresAt: ages, invitationPublications: 2, routingOwnershipVersion: 1, routingOwners: [owner(a), removed(b)] });
+    await publish(closed, a); await publish(half, a);
+    const expected = { expiredInvitations: 0, closedRooms: 2, removedContacts: 1 };
+    expect(await cleanup.countRoomCleanup(database)).toEqual(expected);
+    expect(await cleanup.runRoomCleanup(database)).toEqual(expected);
+
+    for (const hash of [closed, left]) { const row = (await read(hash))!; expect(row).toMatchObject({ deleted: true, routingOwnershipVersion: 1 }); expect(row.routingOwners).toBeUndefined(); }
+    const kept = (await read(half))!;
+    expect(kept.deleted).toBe(false);
+    expect(kept.routingOwners[0]).toEqual(owner(a));
+    expect(kept.routingOwners[1]).toEqual({ address: b, state: 'revoked', identity: { curve25519: 'c', ed25519: 'e' }, renewalProofHash: 'a'.repeat(64), accountIdentityReference: `account-${b}`, deviceId: b, revokedAt: new Date(1) });
+    expect(await database.collection('prekey_bundles').countDocuments({ channel: half })).toBe(1);
+    expect(await cleanup.countRoomCleanup(database)).toEqual({ expiredInvitations: 0, closedRooms: 0, removedContacts: 0 });
+  });
+
   it('stops at its batch size and picks up the rest on the next run', async () => {
     for (let i = 0; i < 3; i++) await room({ invitationExpiresAt: old, invitationPublications: 0 });
     expect(await cleanup.clearExpiredInvitations(database, Date.now(), 2)).toBe(2);

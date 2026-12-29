@@ -64,15 +64,44 @@ export const clearExpiredInvitations = async (database: Db, now = Date.now(), li
   return cleared;
 };
 
-export type RoomCleanupCount = { expiredInvitations: number };
+/** Rooms closed before closing cleared them, and rooms both people have left. */
+const closedWithOwners = { $or: [{ deleted: true }, { expired: true }], routingOwners: { $exists: true } };
+const leftByBoth = { deleted: { $ne: true }, expired: { $ne: true }, routingOwners: { $size: 2, $not: { $elemMatch: { state: { $ne: 'revoked' } } } } };
+export const closeIfLeftByBoth = async (database: Db, channel: string): Promise<boolean> => {
+  const { modifiedCount } = await database.collection(LINK_COLLECTION).updateOne({ hash: channel, ...leftByBoth }, { $set: { deleted: true } });
+  return modifiedCount === 1 && clearClosedRoom(database, channel);
+};
+const clearClosedRooms = async (database: Db): Promise<number> => {
+  const rooms = database.collection<Room>(LINK_COLLECTION);
+  let cleared = 0;
+  for (const { hash } of await rooms.find(closedWithOwners, { projection: { hash: 1 } }).limit(CLEANUP_BATCH).toArray()) if (await clearClosedRoom(database, hash)) cleared += 1;
+  for (const { hash } of await rooms.find(leftByBoth, { projection: { hash: 1 } }).limit(CLEANUP_BATCH).toArray()) if (await closeIfLeftByBoth(database, hash)) cleared += 1;
+  return cleared;
+};
+
+/** Fields older removals still carry; `removedOwnerRecord` no longer writes them. */
+const UNREAD_AFTER_REMOVAL = ['establishedAt', 'deviceEpoch', 'generation', 'identityReference', 'verificationKeyReference'];
+const untrimmedRemoval = { deleted: { $ne: true }, expired: { $ne: true }, routingOwners: { $elemMatch: { state: 'revoked', $or: UNREAD_AFTER_REMOVAL.map((field) => ({ [field]: { $exists: true } })) } } };
+/** One atomic update per room; the owner who still has the chat is written back unchanged. */
+const trimRemovals = async (database: Db): Promise<number> => (await database.collection(LINK_COLLECTION).updateMany(untrimmedRemoval, [{ $set: { routingOwners: { $map: {
+  input: '$routingOwners', as: 'owner', in: { $cond: [{ $eq: ['$$owner.state', 'revoked'] },
+    { $arrayToObject: { $filter: { input: { $objectToArray: '$$owner' }, as: 'field', cond: { $not: [{ $in: ['$$field.k', UNREAD_AFTER_REMOVAL] }] } } } }, '$$owner'] },
+} } } }])).modifiedCount;
+
+export type RoomCleanupCount = { expiredInvitations: number; closedRooms: number; removedContacts: number };
 /** Dry run: how many rows `runRoomCleanup` would change now. Reads only, and returns numbers only. */
 export const countRoomCleanup = async (database: Db, now = Date.now()): Promise<RoomCleanupCount> => {
   let invitations = 0;
   for await (const _channel of expiredInvitations(database, now)) invitations += 1;
-  return { expiredInvitations: invitations };
+  const rooms = database.collection(LINK_COLLECTION);
+  return { expiredInvitations: invitations, closedRooms: await rooms.countDocuments(closedWithOwners) + await rooms.countDocuments(leftByBoth),
+    removedContacts: await rooms.countDocuments({ $and: [untrimmedRemoval, { $nor: [leftByBoth] }] }) };
 };
-export const runRoomCleanup = async (database: Db, now = Date.now()): Promise<RoomCleanupCount> =>
-  ({ expiredInvitations: await clearExpiredInvitations(database, now) });
+export const runRoomCleanup = async (database: Db, now = Date.now()): Promise<RoomCleanupCount> => ({
+  expiredInvitations: await clearExpiredInvitations(database, now),
+  closedRooms: await clearClosedRooms(database),
+  removedContacts: await trimRemovals(database),
+});
 
 export const roomCleanupEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env.K3NCRYPT_ROOM_CLEANUP === 'on' && !maintenanceModeEnabled();
 

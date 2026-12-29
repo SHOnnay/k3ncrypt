@@ -1,7 +1,7 @@
 import db from '../db';
-import { LINK_COLLECTION, OFFLINE_MESSAGE_COLLECTION } from '../db/const';
+import { OFFLINE_MESSAGE_COLLECTION } from '../db/const';
 import { withdrawWakeRoute } from '../push/authenticatedWakeRoutes';
-import { clearClosedRoom } from './roomCleanup';
+import { closeIfLeftByBoth } from './roomCleanup';
 import getClientInstance from '../socket.io/clients';
 import { relayServer } from '../socket.io';
 import { legacyRoomOwner, muxRoomOwner, releaseMuxRoomOwner } from '../socket.io/multiplexed';
@@ -30,8 +30,5 @@ export const purgeRemovedRoute = async (channel: string, address: string): Promi
  */
 export const closeRoomLeftByBoth = async (channel: string): Promise<void> => {
   const database = db.getDatabase();
-  if (!database) return;
-  const { modifiedCount } = await database.collection(LINK_COLLECTION).updateOne(
-    { hash: channel, deleted: { $ne: true }, routingOwners: { $size: 2, $not: { $elemMatch: { state: { $ne: 'revoked' } } } } }, { $set: { deleted: true } });
-  if (modifiedCount === 1) await clearClosedRoom(database, channel);
+  if (database) await closeIfLeftByBoth(database, channel);
 };
