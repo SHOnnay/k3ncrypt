@@ -16,7 +16,8 @@ import { fileTransferCopy, fileTypeLabel } from '../../product/fileTransferCopy'
 import { ApprovedIcon } from '../common/ApprovedIcon';
 import { classifySafeDiagnostic, logSafeFailure, safeFailureCopy, type SafeDiagnosticCode } from '../../product/safeDiagnostics';
 import { SafeDiagnosticDetails } from '../common/SafeDiagnosticDetails';
-import { MAX_USER_MESSAGE_UTF8_BYTES } from '@chat-e2ee/service';
+import { MAX_USER_MESSAGE_UTF8_BYTES, FILE_LIMITS, LARGE_FILE_LIMITS, type FileRetentionDays } from '@chat-e2ee/service';
+import { KeepChoice } from './KeepChoice';
 import { ComposerDrafts } from '../../product/composerDrafts';
 import { NOT_SENT_STILL_OPENING, QUEUED_SEND_FULL } from '../../product/queuedSends';
 
@@ -44,7 +45,9 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
   // Text sent from it waits and goes out once that chat has joined; see ChatContext sendMessage.
   const channelHash = openingRoomId || joinedRoomId || '';
   const contactIdentity = openingRoomId ? undefined : joinedContactIdentity;
-  const { sendFile, retry, transfer, cancel: cancelTransfer, sendWaiting } = useFiles();
+  const { sendFile, retry, transfer, cancel: cancelTransfer, sendWaiting, largeFiles } = useFiles();
+  const maxFileBytes = largeFiles ? LARGE_FILE_LIMITS.MAX_FILE_SIZE : FILE_LIMITS.MAX_FILE_SIZE;
+  const maxFileMiB = maxFileBytes / (1024 * 1024);
   const activeContact = conversations?.find((item) => item.roomId === channelHash);
   const contactLabel = contactDisplayName(activeContact?.label, activeContact?.roomId, activeContact?.remoteDisplayName, activeContact?.localNickname);
   // UX A10: a disabled attach control says why. checkName turns a placeholder label into "your contact".
@@ -73,6 +76,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
   const isSending = localSending || drafts.isSending(channelHash);
   const [attachmentDraft, setAttachmentDraft] = useState<{ file: File; roomId: string; image: boolean }>();
   const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string>();
+  const [keepDays, setKeepDays] = useState<FileRetentionDays>(1);
   const attachmentSendLock = useRef(false);
   const [actionMessage, setActionMessage] = useState('');
   const [actionDiagnostic, setActionDiagnostic] = useState<SafeDiagnosticCode>();
@@ -105,6 +109,10 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
     setActionDiagnostic(code);
     setActionMessage(safeFailureCopy('file-send'));
   }, [transfer.failure, transfer.phase, transfer.diagnosticCode]);
+
+  useEffect(() => {
+    if (transfer.keptOneDay) setActionMessage('Longer keeping isn’t available right now, so this file is kept for 1 day.');
+  }, [transfer.keptOneDay]);
 
   useEffect(() => {
     if (!attachmentDraft?.image) { setAttachmentPreviewUrl(undefined); return; }
@@ -173,8 +181,9 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
     event.target.value = '';
     if (!file || !current()) return;
     setActionDiagnostic(undefined);
-    if (file.size > 8 * 1024 * 1024) { setActionMessage(file.type.startsWith('image/') ? 'This photo is larger than the current 8 MiB limit.' : 'This file is larger than the current 8 MiB limit.'); return; }
+    if (file.size > maxFileBytes) { setActionMessage(`This ${file.type.startsWith('image/') ? 'photo' : 'file'} is larger than the current ${maxFileMiB} MiB limit.`); return; }
     setActionMessage('');
+    setKeepDays(1); // Every file starts at 1 day; a longer choice is made per file.
     setAttachmentDraft({ file, roomId: channelHash, image: file.type.startsWith('image/') });
   };
 
@@ -197,7 +206,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
     setIsSending(true);
     setActionMessage('');
     setActionDiagnostic(undefined);
-    try { await sendFile(draft.file); }
+    try { await sendFile(draft.file, largeFiles ? keepDays : undefined); }
     catch (error) {
       if (!current()) return;
       const code = classifySafeDiagnostic('file-send', error);
@@ -231,7 +240,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
       const chunks: Blob[] = []; let recordedBytes = 0;
       recorder.ondataavailable = (event) => {
         recordedBytes += event.data.size;
-        if (recordedBytes > 8 * 1024 * 1024) { discardRecording.current = true; if (recorder.state === 'recording') recorder.stop(); setActionMessage('Recording exceeds the 8 MiB file limit.'); return; }
+        if (recordedBytes > maxFileBytes) { discardRecording.current = true; if (recorder.state === 'recording') recorder.stop(); setActionMessage(`Recording exceeds the ${maxFileMiB} MiB file limit.`); return; }
         if (event.data.size) chunks.push(event.data);
       };
       recorder.onerror = () => { discardRecording.current = true; capture.current.release(); setIsRecording(false); };
@@ -282,7 +291,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
       {checkBannerShown && <div className="composer-feedback check-banner check-banner--above" role="note"><p id="check-files-reason">{checkCopy.banner(checkName(contactLabel))}</p><button type="button" className="btn btn--primary" onClick={onVerifyContact}>{checkCopy.checkNow}</button></div>}
       <div className="input-container"><span className="u2-prompt" aria-hidden="true">›</span>
         <input ref={attachmentInputRef} type="file" hidden onChange={handleAttachment} />
-        <button className="composer-tool" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={sessionHealth !== 'healthy' || isSending || busy || !verified} title={verified ? 'Attach a photo or file (up to 8 MiB)' : attachBlockedLabel} aria-label={verified ? 'Attach a photo or file, up to 8 MiB' : attachBlockedLabel} aria-describedby={checkBannerShown ? 'check-files-reason' : undefined}><U2Icon name="attach" size={20} /></button>
+        <button className="composer-tool" type="button" onClick={() => attachmentInputRef.current?.click()} disabled={sessionHealth !== 'healthy' || isSending || busy || !verified} title={verified ? `Attach a photo or file (up to ${maxFileMiB} MiB)` : attachBlockedLabel} aria-label={verified ? `Attach a photo or file, up to ${maxFileMiB} MiB` : attachBlockedLabel} aria-describedby={checkBannerShown ? 'check-files-reason' : undefined}><U2Icon name="attach" size={20} /></button>
         <textarea
           ref={inputRef}
           id="msg-input"
@@ -316,6 +325,7 @@ const RoomComposer: React.FC<{ onVerifyContact: () => void; onDraftTyped?: (type
       {attachmentDraft && <div className="attachment-draft" role="group" aria-label="File attachment draft">
         {attachmentPreviewUrl && <img className="attachment-draft-preview" src={attachmentPreviewUrl} alt={`Preview of ${attachmentDraft.file.name}`} />}
         <div className="attachment-draft-details"><strong>{attachmentDraft.file.name}</strong><span>{(attachmentDraft.file.size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KiB</span></div>
+        {largeFiles && <KeepChoice days={keepDays} onChange={setKeepDays} disabled={isSending || busy} />}
         <button type="button" onClick={removeAttachment} disabled={isSending || busy} aria-label="Remove attachment">Remove</button>
       </div>}
       {sendWaiting && <div className="media-transfer-status" role="status" aria-live="polite"><span>Waiting for the current file to finish…</span></div>}

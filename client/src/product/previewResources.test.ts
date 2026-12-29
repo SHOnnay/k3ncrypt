@@ -41,3 +41,10 @@ it('queues file operations in order and hands over on release', async () => {
   gate.release(first); await Promise.resolve(); expect(order).toEqual(['first', 'second']);
   gate.release(t2); gate.release(await third); expect(order).toEqual(['first', 'second', 'third']); expect(gate.waiting).toBe(0);
 });
+// K3-209 D: a received file can be 25 MiB; three unsaved ones still fit.
+it('holds three previews of the largest file and refuses a larger one', () => {
+  const resources = new PreviewResources(() => 'blob:test', jest.fn()); const blob = (size: number) => ({ size }) as Blob; const largest = 25 * 1024 * 1024;
+  expect(() => resources.add('big', blob(largest + 1))).toThrow('Close an open preview');
+  for (const key of ['a', 'b', 'c']) resources.add(key, blob(largest));
+  expect(() => resources.add('d', blob(1))).toThrow('Close an open preview');
+});

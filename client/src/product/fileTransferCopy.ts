@@ -1,3 +1,4 @@
+import { FILE_LIMITS } from '../../../service/src/files/protocol';
 import type { FileProgress } from '../../../service/src/files/state';
 
 export interface FileTransferCopy {
@@ -16,6 +17,7 @@ export const fileDownloadForReference = (download: ScopedFileDownload | undefine
 
 const safeFailureCopy = (failure: string): string => {
   const reason = failure.toLocaleLowerCase();
+  if (/25 mib/.test(reason)) return 'Files must be 25 MiB or smaller.';
   if (/8 mib|file size/.test(reason)) return 'Files must be 8 MiB or smaller.';
   if (/rate limit|too many requests/.test(reason)) return 'The file service is busy. Wait a moment, then retry this transfer.';
   if (/expired/.test(reason)) return 'This file has expired. Ask your contact to send it again.';
@@ -26,6 +28,9 @@ const safeFailureCopy = (failure: string): string => {
   if (/network|unavailable|timeout|connect|request-failed/.test(reason)) return 'Could not connect. Check your connection and retry in this session.';
   return 'Couldn’t send this file. Retry in this session or select the file again.';
 };
+
+const quotaCopy = (retryAt: number | undefined): string => retryAt === undefined ? 'File storage quota reached. Try again after older files expire.'
+  : `File space is full right now. Try again after ${new Date(retryAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.`;
 
 /** includeName: false when the file name is already shown next to the status (UX A9 card). */
 export const fileTransferCopy = (transfer: FileProgress, options: { includeName?: boolean } = {}): FileTransferCopy => {
@@ -46,7 +51,8 @@ export const fileTransferCopy = (transfer: FileProgress, options: { includeName?
     case 'RestartRequired': return { label: 'Select the original file again to restart this transfer.', active: false };
     case 'Failed': {
       const label = transfer.diagnosticCode === 'FILE_RATE_LIMITED' ? 'The file service is busy. Wait a moment, then retry this transfer.'
-        : transfer.diagnosticCode === 'FILE_QUOTA_EXCEEDED' ? 'File storage quota reached. Try again after older files expire.'
+        : transfer.diagnosticCode === 'FILE_QUOTA_EXCEEDED' ? quotaCopy(transfer.retryAt)
+        : transfer.diagnosticCode === 'FILE_LIMITS_REFUSED' ? transfer.total > FILE_LIMITS.MAX_FILE_SIZE ? 'Files over 8 MiB can’t be sent right now. Choose a smaller file.' : 'The file service did not accept this file. Try again later.'
         : transfer.diagnosticCode === 'FILE_SERVICE_UNAVAILABLE' ? 'The file service is temporarily unavailable. Try again later.'
         : transfer.diagnosticCode === 'FILE_AUTHORIZATION_FAILED' ? 'This file request is not authorized. Reopen the conversation before retrying.'
         : safeFailureCopy(transfer.failure ?? '');

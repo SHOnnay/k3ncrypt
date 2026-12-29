@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FileTransferWorkflow, sameBinding, type FileProgress } from '@chat-e2ee/service';
+import { FileTransferWorkflow, sameBinding, type FileProgress, type FileRetentionDays } from '@chat-e2ee/service';
 import { classifySafeDiagnostic, logSafeFailure } from '../product/safeDiagnostics';
 import { PreviewResources, FileOperationGate } from '../product/previewResources';
 import { useChat } from './ChatContext';
@@ -7,7 +7,8 @@ import { holdIdleLock, transferKeepsAppInUse } from '../product/idleLock';
 import { getRuntimeConfig } from '../config/runtimeConfig';
 import { HttpFileGateway } from '../media/HttpFileGateway';
 import { clearFileDisk, createFileOutput, createSealedCache, type SavedFile } from '../media/fileDisk';
-interface FileContextValue { previews: PreviewResources; transfer: FileProgress; /** References waiting for an earlier file operation (UX A2). */ queued: string[]; sendWaiting: boolean; download?: { reference: string; transfer: FileProgress }; sendFile(file: File): Promise<void>; retry(): Promise<void>; cancel(): void; receive(text: string): Promise<SavedFile | undefined>; }
+interface FileContextValue { previews: PreviewResources; transfer: FileProgress; /** References waiting for an earlier file operation (UX A2). */ queued: string[]; sendWaiting: boolean; download?: { reference: string; transfer: FileProgress }; /** K3-209 D: files up to 25 MiB and a 1 / 3 / 7-day choice; off unless the build's flag is on. */ largeFiles: boolean; sendFile(file: File, retentionDays?: FileRetentionDays): Promise<void>; retry(): Promise<void>; cancel(): void; receive(text: string): Promise<SavedFile | undefined>; }
+const largeFiles = getRuntimeConfig().largeFiles;
 const Context = createContext<FileContextValue | undefined>(undefined);
 export const FileProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     const { fileTransferBindingForRoom, attachmentRequestHeadersForRoom, sendMessageForRoom, channelHash, plaintextSession, rememberFileDetails, messages } = useChat();
@@ -88,11 +89,11 @@ export const FileProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             await run();
         } finally { operation.current.release(ticket); }
     };
-    return <Context.Provider value={{ previews, transfer, download, queued, sendWaiting,
-        sendFile: file => runExclusive(async () => {
+    return <Context.Provider value={{ previews, transfer, download, queued, sendWaiting, largeFiles,
+        sendFile: (file, retentionDays) => runExclusive(async () => {
             if (!diskReady) throw new Error('Secure disk workspace unavailable or in use by another tab.');
             sending.current = { name: file.name, ...(file.type ? { mimeType: file.type } : {}) }; published.current = undefined;
-            await workflow.send({ size: file.size, name: file.name, type: file.type, read: async (at, count) => new Uint8Array(await file.slice(at, at + count).arrayBuffer()) });
+            await workflow.send({ size: file.size, name: file.name, type: file.type, read: async (at, count) => new Uint8Array(await file.slice(at, at + count).arrayBuffer()) }, { largeFiles, retentionDays });
         }), retry: () => runExclusive(() => workflow.retry()), cancel: () => workflow.cancel(), receive: async text => {
         if (!current() || !diskReady) throw new Error('Secure file workspace unavailable.');
         const ticket = await waitTurn(text);

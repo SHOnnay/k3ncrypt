@@ -1,3 +1,7 @@
+import { LARGE_FILE_LIMITS } from '../../../service/src/files/protocol';
+
+const MAX_PREVIEWS = 3;
+
 export class PreviewCapacityError extends Error {}
 
 /** Transient verified output only. No persistence, and no authorization decisions. */
@@ -7,7 +11,7 @@ export class PreviewResources {
   constructor(private readonly create = (blob: Blob) => URL.createObjectURL(blob), private readonly revoke = (url: string) => URL.revokeObjectURL(url)) {}
   add(key: string, blob: Blob): string {
     // Retain up to three unsaved files; never silently discard an older Save link.
-    if (blob.size > 8 * 1024 * 1024 || (!this.urls.has(key) && this.urls.size >= 3) || this.bytes - (this.urls.get(key)?.bytes ?? 0) + blob.size > 24 * 1024 * 1024)
+    if (blob.size > LARGE_FILE_LIMITS.MAX_FILE_SIZE || (!this.urls.has(key) && this.urls.size >= MAX_PREVIEWS) || this.bytes - (this.urls.get(key)?.bytes ?? 0) + blob.size > MAX_PREVIEWS * LARGE_FILE_LIMITS.MAX_FILE_SIZE)
       throw new PreviewCapacityError('Close an open preview before downloading another file.');
     this.release(key);
     const url = this.create(blob); this.urls.set(key, { url, bytes: blob.size }); this.bytes += blob.size;

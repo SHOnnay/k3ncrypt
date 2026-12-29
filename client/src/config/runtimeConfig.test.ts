@@ -58,4 +58,10 @@ describe('getRuntimeConfig', () => {
     process.env.CHATE2EE_ICE_SERVERS = '[{"urls":"https://not-an-ice-server"},{"urls":"turn:relay.example.test","credential":4}]';
     expect(getRuntimeConfig().webrtc.iceServers).toEqual([]);
   });
+
+  // K3-209 D (ADR 0011): the writer follows the relay's own flag, and only its exact "on".
+  it.each([[undefined, false], ['', false], ['off', false], ['true', false], ['ON', false], ['on', true]])('larger files with K3NCRYPT_FILES_RETENTION_CHOICE=%s: %s', (value, expected) => {
+    if (value === undefined) delete process.env.K3NCRYPT_FILES_RETENTION_CHOICE; else process.env.K3NCRYPT_FILES_RETENTION_CHOICE = value;
+    expect(getRuntimeConfig().largeFiles).toBe(expected);
+  });
 });

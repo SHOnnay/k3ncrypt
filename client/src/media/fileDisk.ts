@@ -6,8 +6,10 @@ const directory = async (): Promise<FileSystemDirectoryHandle> => {
 };
 export const clearFileDisk = async (): Promise<void> => { const root = await navigator.storage.getDirectory(); await root.removeEntry('k3ncrypt-files-v2', { recursive: true }).catch(() => undefined); };
 const space = async (required: number): Promise<void> => { const estimate = await navigator.storage.estimate(); if (estimate.quota === undefined || estimate.usage === undefined) throw new Error('Secure file storage unavailable.'); if (estimate.quota - estimate.usage < required + 1024 * 1024) throw new Error('Not enough local storage space.'); };
-export const createSealedCache = async (): Promise<SealedFileCache> => {
-    await space(12 * 1024 * 1024); const root = await directory(); const id = crypto.randomUUID(); const dir = await root.getDirectoryHandle(id, { create: true });
+/** Sealed chunks are cached as base64url JSON: a third more than the file, plus a little per chunk. */
+export const sealedCacheBytes = (size: number): number => Math.max(12 * 1024 * 1024, Math.ceil(size * 1.5));
+export const createSealedCache = async (size: number): Promise<SealedFileCache> => {
+    await space(sealedCacheBytes(size)); const root = await directory(); const id = crypto.randomUUID(); const dir = await root.getDirectoryHandle(id, { create: true });
     return {
         async get(index) { try { const f = await (await dir.getFileHandle(`sealed-${index}`)).getFile(); if (f.size > 360000) throw new Error('File cache invalid.'); return JSON.parse(await f.text()) as WireObject; } catch (e) { if (e instanceof DOMException && e.name === 'NotFoundError') return undefined; throw e; } },
         async put(index, value) { const handle = await dir.getFileHandle(`sealed-${index}`, { create: true }); if (typeof handle.createWritable !== 'function') throw new Error('Secure file storage unavailable.'); const stream = await handle.createWritable(); try { await stream.write(JSON.stringify(value)); await stream.close(); } catch (e) { await stream.abort(); throw e; } },

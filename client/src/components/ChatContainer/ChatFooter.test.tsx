@@ -53,4 +53,13 @@ describe('Web chat composer', () => {
     expect(markup).not.toContain('Check now');
     expect(markup).toContain('placeholder="Message Alice…"');
   });
+
+  // K3-209 D: the limit on the attach control follows the writer flag.
+  it('names 25 MiB only when larger files are on', () => {
+    mockUseChat.mockReturnValue({ sendMessage: jest.fn(), sessionHealth: 'healthy', contactIdentity: { verification: 'verified', changeStatus: 'unchanged' } });
+    const files = { transfer: { phase: 'Idle', bytes: 0, total: 0 }, sendFile: jest.fn(), retry: jest.fn(), cancel: jest.fn(), receive: jest.fn() };
+    const markup = (largeFiles: boolean) => { mockUseFiles.mockReturnValue({ ...files, largeFiles }); return renderToStaticMarkup(createElement(ChatFooter, { onVerifyContact: () => undefined })); };
+    expect(markup(true)).toContain('Attach a photo or file, up to 25 MiB'); expect(markup(true)).not.toContain('8 MiB');
+    expect(markup(false)).toContain('Attach a photo or file, up to 8 MiB'); expect(markup(false)).not.toContain('25 MiB');
+  });
 });

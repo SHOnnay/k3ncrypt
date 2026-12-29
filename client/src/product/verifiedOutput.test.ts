@@ -28,3 +28,9 @@ describe('detachVerifiedOutput', () => {
     expect(source.dispose).toHaveBeenCalledTimes(1);
   });
 });
+
+it('detaches a 25 MiB file and refuses one byte more, releasing the disk slot both times', async () => {
+  const largest = 25 * 1024 * 1024; const of = (size: number) => ({ file: { arrayBuffer: async () => new ArrayBuffer(size) } as File, filename: 'x', dispose: jest.fn(async () => undefined) });
+  const fits = of(largest); expect((await detachVerifiedOutput(fits)).blob.size).toBe(largest); expect(fits.dispose).toHaveBeenCalledTimes(1);
+  const over = of(largest + 1); await expect(detachVerifiedOutput(over)).rejects.toThrow('File exceeds preview limit.'); expect(over.dispose).toHaveBeenCalledTimes(1);
+});

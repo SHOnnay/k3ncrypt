@@ -183,3 +183,59 @@ test('a relay that refuses the release (old relay) does not fail a finished down
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(recv.state.value.phase).toBe('Complete');
 });
+// K3-209 D (ADR 0011): larger files and the sender's 1 / 3 / 7-day choice.
+const DAY = L.TRANSFER_EXPIRY; const MiB = 1024 * 1024;
+const limitsRefused = () => Object.assign(new Error('File limits refused.'), { safeDiagnosticCode: 'FILE_LIMITS_REFUSED' });
+class RetentionGateway extends Gateway {
+    creates: unknown[][] = []; refuse: (days: number | undefined, size: number) => Error | undefined = () => undefined; lifetime?: number;
+    async create(b: FileBinding, size: number, ...rest: unknown[]): Promise<FileStatus> {
+        const [, days] = rest as [AbortSignal, number | undefined]; this.creates.push([size, ...rest.slice(1)]);
+        const refused = this.refuse(days, size); if (refused) throw refused;
+        const status = await super.create(b, size); this.file.expiresAt = status.expiresAt = status.createdAt + (this.lifetime ?? (days ?? 1) * DAY); return status;
+    }
+}
+const sender = (gateway: FileGateway, published: string[] = [], cacheSizes: number[] = []) => new FileTransferWorkflow(gateway, async () => binding, async size => { cacheSizes.push(size); return cache(); }, async r => { published.push(r); });
+test('a 25 MiB file kept 7 days goes both ways: 100 chunks, right lifetime, same bytes size', async () => {
+    const gateway = new RetentionGateway(); const published: string[] = []; const cacheSizes: number[] = []; const s = sender(gateway, published, cacheSizes);
+    await s.send(source(25 * MiB), { largeFiles: true, retentionDays: 7 });
+    expect(s.state.value.phase).toBe('WaitingForRecipient'); expect(gateway.creates).toEqual([[25 * MiB, 7]]); expect(gateway.uploads).toHaveLength(100); expect(cacheSizes).toEqual([25 * MiB]);
+    const reference = parseFileReference(published[0]); expect(reference.expiresAt - reference.createdAt).toBe(7 * DAY);
+    const receiver = new FileTransferWorkflow(gateway, async () => recipient, async () => cache(), async () => {});
+    await expect(receiver.receive(published[0], async () => output().out)).resolves.toMatchObject({ bytes: 25 * MiB });
+}, 60_000);
+test('the default is 1 day and never names a retention, so a relay without the files cluster accepts it', async () => {
+    for (const options of [undefined, {}, { largeFiles: true }, { largeFiles: true, retentionDays: 1 as const }]) { const gateway = new RetentionGateway(); await sender(gateway).send(source(1), options); expect(gateway.creates).toEqual([[1]]); }
+});
+test('with larger files off, a 3 or 7-day choice is ignored and more than 8 MiB never reaches the relay', async () => {
+    const gateway = new RetentionGateway(); await sender(gateway).send(source(1), { retentionDays: 7 }); expect(gateway.creates).toEqual([[1]]);
+    const s = sender(gateway); await s.send(source(8 * MiB + 1), { retentionDays: 7 }); expect(gateway.creates).toHaveLength(1); expect(s.state.value.failure).toBe('File must be between 1 byte and 8 MiB.');
+});
+test('with larger files on, more than 25 MiB never reaches the relay', async () => {
+    const gateway = new RetentionGateway(); const s = sender(gateway); await s.send(source(25 * MiB + 1), { largeFiles: true }); expect(gateway.creates).toEqual([]); expect(s.state.value.failure).toBe('File must be between 1 byte and 25 MiB.');
+});
+test('a refused 3 or 7-day choice is retried once for 1 day without the field, and the sender is told', async () => {
+    const gateway = new RetentionGateway(); gateway.refuse = days => days === undefined ? undefined : limitsRefused(); const published: string[] = []; const s = sender(gateway, published);
+    await s.send(source(8 * MiB), { largeFiles: true, retentionDays: 3 });
+    expect(gateway.creates).toEqual([[8 * MiB, 3], [8 * MiB]]); expect(s.state.value).toMatchObject({ phase: 'WaitingForRecipient', keptOneDay: true });
+    const reference = parseFileReference(published[0]); expect(reference.expiresAt - reference.createdAt).toBe(DAY);
+}, 30_000);
+test('no retry for a file over 8 MiB, for a 1-day file, or a second time', async () => {
+    const attempts = async (size: number, retentionDays: 1 | 3) => { const gateway = new RetentionGateway(); gateway.refuse = limitsRefused; const s = sender(gateway); await s.send(source(size), { largeFiles: true, retentionDays }); expect(s.state.value).toMatchObject({ phase: 'Failed', retryable: false, diagnosticCode: 'FILE_LIMITS_REFUSED' }); expect(s.state.value.keptOneDay).toBeUndefined(); return gateway.creates; };
+    expect(await attempts(8 * MiB + 1, 3)).toEqual([[8 * MiB + 1, 3]]);
+    expect(await attempts(1, 1)).toEqual([[1]]);
+    expect(await attempts(1, 3)).toEqual([[1, 3], [1]]);
+});
+test('only a limits refusal is retried; a full quota says when space frees', async () => {
+    for (const error of [new Error('Network unavailable.'), Object.assign(new Error('File quota reached.'), { safeDiagnosticCode: 'FILE_QUOTA_EXCEEDED', retryAt: 1_700_000_000_000 })]) {
+        const gateway = new RetentionGateway(); gateway.refuse = () => error; const s = sender(gateway); await s.send(source(1), { largeFiles: true, retentionDays: 7 });
+        expect(gateway.creates).toEqual([[1, 7]]); expect(s.state.value.phase).toBe('Failed'); expect(s.state.value.retryAt).toBe('retryAt' in error ? 1_700_000_000_000 : undefined);
+    }
+});
+test('cancel during the refused create stops the retry', async () => {
+    const gateway = new RetentionGateway(); const s = sender(gateway); gateway.refuse = () => { s.cancel(); return limitsRefused(); };
+    await s.send(source(1), { largeFiles: true, retentionDays: 7 }); expect(gateway.creates).toHaveLength(1); expect(s.state.value.phase).toBe('Canceled');
+});
+test('a relay that answers with another lifetime or size than asked is refused before any upload', async () => {
+    for (const [asked, given] of [[1, 7], [7, 1], [3, 7]] as const) { const gateway = new RetentionGateway(); gateway.lifetime = given * DAY; const s = sender(gateway); await s.send(source(1), { largeFiles: true, retentionDays: asked }); expect(s.state.value.phase).toBe('Failed'); expect(gateway.uploads).toEqual([]); expect(gateway.cancelCount).toBe(1); }
+    const gateway = new RetentionGateway(); const create = gateway.create.bind(gateway); gateway.create = async (b, _size, ...rest) => create(b, 2, ...rest); const s = sender(gateway); await s.send(source(1)); expect(s.state.value.phase).toBe('Failed'); expect(gateway.uploads).toEqual([]);
+});

@@ -29,6 +29,7 @@ export default defineConfig(({ mode }) => {
             'process.env.CHATE2EE_API_URL': JSON.stringify(env.CHATE2EE_API_URL ?? ''),
             'process.env.CHATE2EE_ICE_SERVERS': JSON.stringify(env.CHATE2EE_ICE_SERVERS ?? ''),
             'process.env.CHATE2EE_ICE_TRANSPORT_POLICY': JSON.stringify(env.CHATE2EE_ICE_TRANSPORT_POLICY ?? ''),
+            'process.env.K3NCRYPT_FILES_RETENTION_CHOICE': JSON.stringify(env.K3NCRYPT_FILES_RETENTION_CHOICE ?? ''),
             'process.env.CHATE2EE_ENABLE_DEBUG_LOGS': JSON.stringify(env.CHATE2EE_ENABLE_DEBUG_LOGS ?? ''),
         },
     };

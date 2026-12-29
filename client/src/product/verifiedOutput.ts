@@ -1,4 +1,5 @@
 import type { SavedFile } from '../media/fileDisk';
+import { LARGE_FILE_LIMITS } from '../../../service/src/files/protocol';
 
 export interface DetachedOutput { blob: Blob; filename: string; mimeType?: string }
 
@@ -16,7 +17,7 @@ export const previewableImageType = (mimeType: string | undefined): string | und
 export const detachVerifiedOutput = async (saved: Pick<SavedFile, 'file' | 'filename' | 'mimeType' | 'dispose'>): Promise<DetachedOutput> => {
   try {
     const bytes = await saved.file.arrayBuffer();
-    if (bytes.byteLength > 8 * 1024 * 1024) { new Uint8Array(bytes).fill(0); throw new Error('File exceeds preview limit.'); }
+    if (bytes.byteLength > LARGE_FILE_LIMITS.MAX_FILE_SIZE) { new Uint8Array(bytes).fill(0); throw new Error('File exceeds preview limit.'); }
     const type = previewableImageType(saved.mimeType) ?? 'application/octet-stream';
     try { return { blob: new Blob([bytes], { type }), filename: saved.filename, mimeType: saved.mimeType }; }
     finally { new Uint8Array(bytes).fill(0); }
