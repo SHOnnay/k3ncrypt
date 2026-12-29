@@ -34,7 +34,6 @@ import { RuntimeSyncController } from '../sync/runtime';
 import { envelopeIdForEnvelope, validatedOlmMessage } from '../delivery/envelopeIdentity';
 import type { SyncPersistence, SyncAuthorization } from '../sync/contracts';
 import { AuthenticatedSyncTransport, type SyncSessionBinding } from '../sync/authenticatedTransport';
-import { adoptApprovedAccountBinding, loadAccountBinding } from '../identity/accountBinding';
 import { DeviceContextAuthority } from '../devices/authenticatedContext';
 import { SocketSyncRelay } from '../sync/relay';
 import { configContext } from '../configContext';
@@ -45,7 +44,7 @@ import { createProductionRecoveryRuntime } from '../recovery/production';
 import type { RecoveryRuntime } from '../recovery/runtime';
 import { DeviceProofClient } from '../devices/deviceProofClient';
 import { SignalProofReserve } from '../devices/signalProofReserve';
-import { bootstrapFirstDevice } from '../devices/bootstrap';
+import { ensureDeviceRegistered } from '../devices/registration';
 import { signEnrollmentEvent, type EnrollmentEvent } from '../devices/trustProtocol';
 import makeRequest from '../api/client';
 import { fromBase64Url, toBase64Url } from './base64url';
@@ -704,24 +703,13 @@ export class ModernConversation {
         await this.pruneSessionRepairNonces();
 
         this.deviceLifecyclePersistence = new SecureStorageDeviceLifecyclePersistence(this.storage);
-        const legacyDeviceList = await this.deviceLifecyclePersistence.read(this.localIdentityId);
-        const existingBinding = await this.storage.read('device-account-binding', 'local');
-        let binding = await loadAccountBinding(this.storage, this.localIdentityId, legacyDeviceList);
-        let bootstrapEpoch = 0;
-        if (!existingBinding) {
-            const bundle = await this.runtime.getPublicBundle();
-            const bootstrapped = await bootstrapFirstDevice(
-                { signControlEvent: (payload) => this.runtime.signControlEvent(payload) },
-                { deviceId: binding.deviceId, deviceIdentityReference: this.localIdentityId, verificationKey: bundle.identity.ed25519, fingerprint: this.localIdentityId },
-            );
-            binding = await adoptApprovedAccountBinding(this.storage, this.localIdentityId, bootstrapped.accountIdentityReference, bootstrapped.deviceId);
-            bootstrapEpoch = bootstrapped.trustEpoch;
-        }
+        const binding = await ensureDeviceRegistered(this.storage, this.deviceLifecyclePersistence, this.localIdentityId,
+            { signControlEvent: (payload) => this.runtime.signControlEvent(payload) }, async () => (await this.runtime.getPublicBundle()).identity.ed25519);
         this.userScope = binding.userScope;
         this.localDeviceId = binding.deviceId;
         const existingDeviceList = await this.deviceLifecyclePersistence.read(binding.userScope);
         if (!existingDeviceList) {
-            const initialList = createDeviceList({ version: 1, identityReference: binding.userScope, epoch: bootstrapEpoch, previousCommitment: null,
+            const initialList = createDeviceList({ version: 1, identityReference: binding.userScope, epoch: 0, previousCommitment: null,
                 devices: [createDeviceEntry({ deviceId: binding.deviceId, publicIdentityReference: this.localIdentityId, algorithm: 'Olm-Curve25519+Ed25519', state: 'active', createdAt: Date.now() })] });
             await this.deviceLifecyclePersistence.initialize(binding.userScope, initialList);
         }
