@@ -59,6 +59,10 @@ describe('production safety validation', () => {
     it.each(['tls=false', 'ssl=false', 'tlsInsecure=true', 'tlsAllowInvalidCertificates=true', 'tlsAllowInvalidHostnames=true'])('TLS cannot be turned off or weakened: %s', option => {
       expect(refusal(`${files.K3NCRYPT_FILES_MONGO_URI}/?${option}`)).toBe('Production files database must use verified TLS.');
     });
+    it.each(['<password>', '%3Cpassword%3E', '<db_password>', '%3cnot-shown%3e'])('a password still in angle brackets is refused: %s', password => {
+      expect(refusal(`mongodb+srv://files-user:${password}@files.k3ncrypt-beta.app`)).toBe('Production files database URI is invalid.');
+    });
+    it('a generated password that only contains a bracket is fine', () => { expect(refusal('mongodb+srv://files-user:a%3Cb%3E@files.k3ncrypt-beta.app')).toBe(''); });
     it('other options stay allowed', () => { expect(refusal(`${files.K3NCRYPT_FILES_MONGO_URI}/?retryWrites=true&w=majority&appName=files`)).toBe(''); });
     it.each(['mongodb+srv://main-user:other@FILES.k3ncrypt-beta.app/x?w=majority', 'mongodb://main-user:o@ther@a.k3ncrypt-beta.app:27017,files.k3ncrypt-beta.app:27017'])('the main cluster itself is refused', main => {
       expect(refusal(files.K3NCRYPT_FILES_MONGO_URI, { MONGO_URI: main })).toBe('Production files database must be a different cluster from the main database.');

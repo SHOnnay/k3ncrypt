@@ -43,6 +43,8 @@ const validateFilesConfig = (env: NodeJS.ProcessEnv): void => {
   // The driver's own errors can quote the URI, so only fixed messages leave this function.
   let options: ReturnType<typeof createFilesClient>['options'];
   try { options = createFilesClient(uri).options; } catch { throw new Error('Production files database URI is invalid.'); }
+  // A password still in angle brackets is the placeholder of the copied URI (the driver has decoded it already).
+  if (/^<.*>$/.test(options.credentials?.password ?? '')) throw new Error('Production files database URI is invalid.');
   // An SRV name has at least three labels; fewer usually means an unescaped '@' or '/' in the password.
   if ((options.srvHost ?? '').split('.').length < 3) throw new Error('Production files database URI is invalid.');
   if (options.tls !== true || options.rejectUnauthorized === false || options.checkServerIdentity !== undefined) throw new Error('Production files database must use verified TLS.');
