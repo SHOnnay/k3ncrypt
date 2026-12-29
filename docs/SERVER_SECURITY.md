@@ -34,6 +34,7 @@ Capability values are never interpolated into logs. Operators must also keep rev
 
 - The address is the last `X-Forwarded-For` entry (`K3NCRYPT_TRUST_PROXY=true`), so a client cannot choose it. IPv6 is cut to its /56. It is kept only in memory, as a hash with a per-process random salt, and is forgotten at a restart.
 - The global count is read from the `createdAt` values that `device_lifecycle` already holds. Nothing new is stored, and it survives a restart.
+- `POST /api/device-trust/enrollment` links a device to an account. It stops at the same 2,000-device cap (503) and at 8 devices per account (409): active devices, plus every device record made in the last 30 days. A full account keeps working; it only cannot link more.
 - `signup_accepted`, `signup_refused_address` and `signup_refused_global` are counted in `GET /api/metrics`. Nothing is logged per request.
 - Someone with several addresses can use up the global budget and block new signups while they keep doing so. Existing accounts are not affected. The limit slows bulk accounts; it does not stop someone who creates a few accounts, which is as many as a family needs.
 

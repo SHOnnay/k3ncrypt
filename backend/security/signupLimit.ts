@@ -9,7 +9,7 @@ export type SignupLimits = { addressPerDay: number; globalPerHour: number; globa
  * Rolling limits on NEW accounts only.
  *  - addressPerDay 16: a family of six, each with a phone and a browser (12), plus four reinstalls in one evening.
  *  - globalPerHour 20: above one full family evening, so a single address cannot close signup for everyone.
- *  - globalPerDay 40: with rotating addresses, filling the 2,000-device cap still takes about 50 days.
+ *  - globalPerDay 40: with rotating addresses and 8 devices for each account, filling the 2,000-device cap takes at least 6 days.
  * 0 closes signup. A higher global limit is harder to use up on purpose, but lets rotating addresses create more.
  */
 export const signupLimits = (env: NodeJS.ProcessEnv = process.env): SignupLimits => {

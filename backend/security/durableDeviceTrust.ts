@@ -1,5 +1,6 @@
 import type { Collection, Db } from 'mongodb';
 import { muxRelayEnabled } from './muxFeatureGate';
+import { STORAGE_CAPS } from '../db/storageCaps';
 import type { DeviceLifecycleRecord } from './deviceTrust';
 import { randomUUID, createHmac, timingSafeEqual } from 'crypto';
 import type { BootstrapRequest, EnrollmentEvent, DeviceProofRequest, DeviceResourceContext } from '../../service/src/devices/trustProtocol';
@@ -8,8 +9,13 @@ import { LIFECYCLE_CLOCK_SKEW_MS, verifyBootstrapSignature, verifyDeviceControlS
 
 const deviceOperations = new Set<import('./deviceTrust').DeviceOperation>(['relay:connect', 'relay:subscribe', 'relay:message', 'relay:signal', 'attachment:create', 'attachment:write', 'attachment:read', 'attachment:delete', 'private-network:relay', 'bridge:authorize', 'device-control']);
 const PROOF_REQUEST_CLOCK_SKEW_MS = 5_000;
+/** An abandoned or revoked device frees its place after this time. */
+const DEVICE_PLACE_MS = 30 * 24 * 60 * 60_000;
 
 type BootstrapResult = { accountIdentityReference: string; deviceId: string; deviceIdentityReference: string; trustEpoch: number };
+export class DeviceLimitError extends Error { constructor() { super('DEVICE_LIMIT'); } }
+/** Accounts with an enrollment being written: one at a time, so parallel requests cannot pass the device limit. */
+const enrolling = new Set<string>();
 export type ConsumedProofRecord = { proofId: string; deviceId: string; expiresAt: Date; consumedAt: Date };
 
 /** Mongo persistence for public lifecycle metadata and one-time proof claims. */
@@ -41,6 +47,10 @@ export class MongoDeviceTrustStore {
   async bindReservedDeviceId(deviceId: string, accountIdentityReference: string): Promise<boolean> {
     const result = await this.identities.updateOne({ deviceId, accountIdentityReference: 'bootstrap-pending' }, { $set: { accountIdentityReference } });
     return result.matchedCount === 1;
+  }
+  /** Places an account uses: active devices, plus every device record made since `since`, whatever became of it. */
+  async devicesHeld(accountIdentityReference: string, since: number): Promise<number> {
+    return this.devices.countDocuments({ accountIdentityReference, $or: [{ state: 'active' }, { createdAt: { $gt: since } }] });
   }
   /** Creation times of the accounts (not of devices linked to them later) that are newer than `since`. */
   async accountsCreatedSince(since: number): Promise<number[]> {
@@ -83,6 +93,14 @@ export class DurableDeviceTrustAuthority {
       !verifyDeviceControlSignature(event, issuerKey)) throw new Error('Lifecycle enrollment rejected.');
     const verified = await this.verify(issuerProof, 'device-control');
     if (verified.accountIdentityReference !== event.accountIdentityReference || verified.deviceId !== event.issuerDeviceId || verified.deviceIdentityReference !== event.issuerIdentityReference || verified.trustEpoch !== event.issuerEpoch) throw new Error('Lifecycle enrollment rejected.');
+    if (enrolling.has(event.accountIdentityReference)) throw new Error('Lifecycle enrollment conflict.');
+    enrolling.add(event.accountIdentityReference);
+    try {
+      if (await this.store.devicesHeld(event.accountIdentityReference, now - DEVICE_PLACE_MS) >= STORAGE_CAPS.devicesPerAccount) throw new DeviceLimitError();
+      return await this.writeEnrollment(event, now);
+    } finally { enrolling.delete(event.accountIdentityReference); }
+  }
+  private async writeEnrollment(event: EnrollmentEvent, now: number): Promise<DeviceLifecycleRecord> {
     if (!await this.store.reserveDeviceId(event.targetDeviceId, event.accountIdentityReference)) throw new Error('Lifecycle enrollment rejected.');
     const record: DeviceLifecycleRecord = { accountIdentityReference: event.accountIdentityReference, deviceId: event.targetDeviceId, deviceIdentityReference: event.targetIdentityReference, verificationKeyReference: event.targetVerificationKey, state: 'pending', trustEpoch: event.issuerEpoch + 1, createdAt: now, lastTrustUpdate: now };
     if (!await this.store.upsert(record)) { await this.store.releaseDeviceId(event.targetDeviceId, event.accountIdentityReference); throw new Error('Lifecycle enrollment conflict.'); }

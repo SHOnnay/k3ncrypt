@@ -3,7 +3,7 @@ import express from 'express';
 import { createPushRegistry, pushConfigured, type PushEvent } from '../push/privateWake';
 import { revokeWakeRoute } from '../push/authenticatedWakeRoutes';
 import db from '../db';
-import { durableDeviceTrustAuthority, type DurableDeviceTrustAuthority } from '../security/durableDeviceTrust';
+import { DeviceLimitError, durableDeviceTrustAuthority, type DurableDeviceTrustAuthority } from '../security/durableDeviceTrust';
 import { addressKey, addressPrefix } from '../security/addressKey';
 import { SIGNUP_RETRY_AFTER_SECONDS, SignupGate, SignupRefusedError, signupLimits } from '../security/signupLimit';
 import { countEvent } from '../operations/eventCounters';
@@ -66,7 +66,19 @@ router.post('/bootstrap', async (req, res) => {
     return res.status(403).send({ error: 'Initial device bootstrap rejected' });
   }
 });
-router.post('/enrollment', async (req, res) => { try { const value = authority(); const body = req.body as { event?: EnrollmentEvent; deviceAuthorizationProof?: import('../security/deviceTrust').DeviceAuthorizationProof; proofNonce?: string }; if (!value) return res.status(503).send({ error: 'Device trust unavailable' }); if (!body.event || !body.deviceAuthorizationProof || body.proofNonce !== body.deviceAuthorizationProof.nonce) return res.status(403).send({ error: 'Lifecycle enrollment rejected' }); return res.status(201).send(await value.enroll(body.event, body.deviceAuthorizationProof)); } catch { return res.status(403).send({ error: 'Lifecycle enrollment rejected' }); } });
+router.post('/enrollment', async (req, res) => {
+  try {
+    const value = authority(); const body = req.body as { event?: EnrollmentEvent; deviceAuthorizationProof?: import('../security/deviceTrust').DeviceAuthorizationProof; proofNonce?: string };
+    if (!value) return res.status(503).send({ error: 'Device trust unavailable' });
+    if (!body.event || !body.deviceAuthorizationProof || body.proofNonce !== body.deviceAuthorizationProof.nonce) return res.status(403).send({ error: 'Lifecycle enrollment rejected' });
+    if (await db.collectionCount('device_lifecycle') >= STORAGE_CAPS.devices) return res.status(503).send({ error: STORAGE_FULL_MESSAGE });
+    return res.status(201).send(await value.enroll(body.event, body.deviceAuthorizationProof));
+  } catch (error) {
+    // Only a caller that proved an active device of the account learns that the account is full.
+    if (error instanceof DeviceLimitError) return res.status(409).send({ error: 'Device limit reached' });
+    return res.status(403).send({ error: 'Lifecycle enrollment rejected' });
+  }
+});
 router.post('/activation', async (req, res) => { try { const value = authority(); if (!value) return res.status(503).send({ error: 'Device trust unavailable' }); return res.send(await value.activate(req.body as SignedLifecycleEvent)); } catch { return res.status(403).send({ error: 'Lifecycle activation rejected' }); } });
 router.post('/update', async (req, res) => { try { const value = authority(); const body = req.body as { event?: SignedLifecycleEvent; deviceAuthorizationProof?: import('../security/deviceTrust').DeviceAuthorizationProof }; if (!value || !body.event || !body.deviceAuthorizationProof) return res.status(403).send({ error: 'Lifecycle update rejected' }); const updated = await value.update(body.event, body.deviceAuthorizationProof); if (updated.state === 'revoked') revokeMuxDeviceSubscriptions(updated.accountIdentityReference, updated.deviceId); return res.send(updated); } catch { return res.status(403).send({ error: 'Lifecycle update rejected' }); } });
 router.post('/proof', async (req, res) => { try { const value = authority(); if (!value) return res.status(503).send({ error: 'Device trust unavailable' }); return res.send(await value.issue(req.body as DeviceProofRequest)); } catch { return res.status(403).send({ error: 'Device proof rejected' }); } });
