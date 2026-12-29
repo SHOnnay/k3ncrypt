@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import type { Db } from 'mongodb';
+import { diagnose, type CallWakeDropReason } from '../operations/eventCounters';
 import { maintenanceModeEnabled } from '../operations/maintenanceGate';
 import { registrationsForRoute, validWakeRoute } from './authenticatedWakeRoutes';
 import { durableRoutingEnabled, hasOwnerRecord, readCurrentOwner } from '../security/routingOwnership';
@@ -89,14 +90,14 @@ export const callWakeRecipientOwned = async (db: Db, room: string, recipient: st
 
 /** Fire-and-forget. Never throws, never awaited by signalling. */
 export const requestCallWake = (db: Db | undefined, input: CallWakeRequest): void => {
-  if (!db || !callWakeEnabled()) { console.log('call_wake_dropped', { kind: input.kind, reason: 'disabled' }); return; }
-  void run(db, input).catch((error: unknown) => { console.log('call_wake_dropped', { kind: input.kind, reason: 'error', error: error instanceof Error ? error.name : 'unknown' }); dispatcherFor(db).lookupFailed(); });
+  if (!db || !callWakeEnabled()) { diagnose('call_wake_dropped', { kind: input.kind, reason: 'disabled' }); return; }
+  void run(db, input).catch((error: unknown) => { diagnose('call_wake_dropped', { kind: input.kind, reason: 'error' }, error instanceof Error ? error.name : 'unknown'); dispatcherFor(db).lookupFailed(); });
 };
 
 async function run(db: Db, input: CallWakeRequest): Promise<void> {
-  // Fixed reason codes only (no ids): a call that does not ring must be explainable from the relay log.
+  // Fixed reason codes only (no ids): a call that does not ring must be explainable from the counters and first log lines.
   // Rate-limited rings are not logged: the limiter exists so abuse costs nothing, including log volume.
-  const drop = (reason: string): void => { if (reason !== 'rate-limited') console.log('call_wake_dropped', { kind: input.kind, reason }); };
+  const drop = (reason: CallWakeDropReason | 'rate-limited'): void => { if (reason !== 'rate-limited') diagnose('call_wake_dropped', { kind: input.kind, reason }); };
   const now = Date.now();
   const callerKey = hashKey(input.callerAccount, input.callerDevice);
   const targetRoute = routeKey(input.room, input.recipient);
@@ -135,6 +136,6 @@ async function run(db: Db, input: CallWakeRequest): Promise<void> {
       beforeSend: async () => input.kind === 'cancel' || (limiter.admitTarget(row._id, Date.now()) && limiter.admitGlobal(Date.now())),
       allowed: callWakeEnabled,
     });
-    console.log('call_wake_result', { kind: input.kind, result });
+    diagnose('call_wake_result', { kind: input.kind, result });
   } finally { inFlight--; }
 }

@@ -82,7 +82,7 @@ Never: press "They match", touch real chats, tap Answer by adb, or install, run 
 - Cause 2 (fixed in A8.2): 4 of 6 background rooms never joined (peer bundle 404/403 aborted the join).
 - Cause 3 (NOT fixed, needs a decision): those same 4 rooms are older rooms without durable routing ownership whose publication already expired; the relay rejects their join ("Rejected unauthorized routing identity") and cannot be renewed. These chats are cut off until re-invited or a repair path exists.
 - [ ] After B11 + A8.2: 5 calls app killed + screen locked, 5 with app in background (target 10/10 ring) — only in rooms that still have a route.
-- [ ] Read relay `call_wake_dropped` / `push_route_capture_rejected` counts after the run.
+- [ ] Read relay `call_wake_dropped` / `push_route_capture_rejected` counts after the run. (Since K3-802 `call_wake_dropped` logs only the first 5 lines per outcome and relay start; totals are in `GET /api/metrics`.)
 
 ## Session 2026-12-02 (after B11 + wake-schema cutover)
 - Root cause of "no ring": the DB move to Singapore dropped the push indexes/validators, so `wakeSchemaReady` was false and the relay dropped every call and message wake. Fixed by `cutover-wake-schema.ps1` (recreate, 1024 idle slots, route restored) [production].

@@ -3,6 +3,7 @@ import { STORAGE_FULL_MESSAGE, StorageFullError } from '../db/storageCaps';
 import { onSafe, type Ack } from './safeAck';
 import { recordAdmittedPushRoute } from '../push/privateWake';
 import { requestCallWake, validWakeId } from '../push/callWake';
+import { diagnose } from '../operations/eventCounters';
 import { countEvent, countJoinRejection } from '../operations/metrics';
 import { randomUUID } from 'crypto';
 import getClientInstance from "./clients";
@@ -407,7 +408,7 @@ const connectionListener = (socket: CustomSocket, io) => {
       // Remembers which room route this device admitted, so a later wake-up can find its token. No-op unless push is configured.
       recordAdmittedPushRoute(db.getDatabase(), { account: socket.accountIdentityReference, device: socket.deviceId, epoch: socket.deviceTrustEpoch,
         room: channelID, address: userID, control: controlCapability, routingProof: routingProof as string, current: () => currentLegacyOwner(socket) && socket.channelID === channelID && socket.userID === userID });
-    } else console.log('push_route_capture_skipped', { reason: 'no-device-auth', transport: 'legacy' });
+    } else diagnose('push_route_capture_skipped', { reason: 'no-device-auth', transport: 'legacy' });
   });
 
   onSafe(socket, 'mailbox-replay', async (_payload: unknown, ack: Ack) => {
