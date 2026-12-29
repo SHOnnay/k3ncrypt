@@ -33,6 +33,7 @@ import { PRIVACY_PREFERENCES_KEY, readPrivacyPreferences, updateStoredPrivacyPre
 import { closeNotifications, deliverNotification, notificationSenderName, notificationTag } from '../product/notifications';
 import { bootAccountState, createLockGate, lockVaultSession, openLockChannel } from '../product/sessionLock';
 import { callKeepsAppInUse, createIdleLockWatcher } from '../product/idleLock';
+import { useReloadHold } from '../hooks/useReloadHold';
 import { addUnread, callAlertStep, clearUnread, isMuteActive, planIncomingMessage, shouldAlertCall, shouldOfferNotificationPermission, tabTitle, totalUnread, type UnreadCounts } from '../product/alerts';
 import { mutedRooms, nextMuteExpiry, readMuteTimes, setChatMute, type MuteChoice, type MuteTimes } from '../product/mutedChats';
 import { dropChatListEntry, entryFromHistory, mergeChatList, readChatList, saveChatList, withoutRooms, type ChatListEntry, type ChatListSnapshot } from '../product/chatListSnapshot';
@@ -201,6 +202,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [channelHash, setChannelHash] = useState<string>('');
   const [roomStates, setRoomStates] = useState<Record<string, RoomState<ModernConversation>>>({});
   const roomStatesRef = useRef(roomStates); roomStatesRef.current = roomStates;
+  // Texts sent while a chat was still opening exist only in memory, in any chat: a reload would lose them.
+  useReloadHold(Object.values(roomStates).some((room) => room.messages.some((message) => isQueuedSendId(message.id))));
   const [pendingConversation, setPendingConversation] = useState<{ roomId: string; operationId: number; fallback?: boolean }>();
   const [conversationOpenError, setConversationOpenError] = useState<{ roomId: string; operationId: number; code: SafeDiagnosticCode }>();
   const conversationOpenGeneration = useRef(0);

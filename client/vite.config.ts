@@ -1,6 +1,9 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+
+const { resolveBuildId } = createRequire(import.meta.url)('../scripts/build-id.cjs') as { resolveBuildId(): string };
 
 const validateProductionApiOrigin = (raw: string): void => {
     if (!raw.trim()) return; // Same-origin API is the supported default.
@@ -26,6 +29,8 @@ export default defineConfig(({ mode }) => {
         },
         define: {
             'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
+            // K3-109: a development build has no id, unless a test names one.
+            'process.env.K3NCRYPT_BUILD_ID': JSON.stringify(mode === 'production' || process.env.K3NCRYPT_BUILD_COMMIT ? resolveBuildId() : ''),
             'process.env.CHATE2EE_API_URL': JSON.stringify(env.CHATE2EE_API_URL ?? ''),
             'process.env.CHATE2EE_ICE_SERVERS': JSON.stringify(env.CHATE2EE_ICE_SERVERS ?? ''),
             'process.env.CHATE2EE_ICE_TRANSPORT_POLICY': JSON.stringify(env.CHATE2EE_ICE_TRANSPORT_POLICY ?? ''),

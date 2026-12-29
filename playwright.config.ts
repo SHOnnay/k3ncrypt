@@ -57,7 +57,8 @@ export default defineConfig({
     {
       command: `cross-env CHATE2EE_API_URL=${backendUrl} npm run dev --workspace=client -- --host ${host} --port ${clientPort}`,
       url: clientUrl,
-      env: muxStage1 ? { VITE_K3NCRYPT_MUX_STAGE1: 'true' } : {},
+      // A build id, so that update-notice.spec.ts can answer with another one. The test relay has none, so every other spec stays silent.
+      env: { K3NCRYPT_BUILD_COMMIT: 'a'.repeat(40), ...(muxStage1 ? { VITE_K3NCRYPT_MUX_STAGE1: 'true' } : {}) },
       reuseExistingServer: false,
       timeout: 60_000,
     },

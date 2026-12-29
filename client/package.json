@@ -6,7 +6,7 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "tsc && vite build",
+        "build": "tsc && vite build && node ../scripts/bundle-hash.cjs",
         "preview": "vite preview",
         "start": "vite"
     },
