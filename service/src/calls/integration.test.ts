@@ -179,6 +179,26 @@ describe('authenticated bidirectional call flow', () => {
     expect(await alice.reinvite!(outgoing.callId)).toBe(false);
   });
 
+  it('an invite handled before anyone listens rings the first listener once; one that was withdrawn does not', async () => {
+    for (const withdrawn of [false, true]) {
+      const transports = connectedTransports();
+      const alice = createAuthenticatedCallComposition({ session: session(), transport: transports.alice, conversationId, localIdentityId: 'alice-id', localParticipantId: 'alice', remoteParticipant: participant('bob', 'bob-id'), identity: identity('alice', 'bob'), deviceTrust });
+      const bob = createAuthenticatedCallComposition({ session: session(), transport: transports.bob, conversationId, localIdentityId: 'bob-id', localParticipantId: 'bob', remoteParticipant: participant('alice', 'alice-id'), identity: identity('bob', 'alice'), deviceTrust });
+      transports.connect(alice.signalTransport, bob.signalTransport);
+      // Just after unlock: the held invite is replayed before the screen listens.
+      const outgoing = await alice.invite();
+      if (withdrawn) await alice.cancel(outgoing.callId);
+      const first: string[] = []; const second: string[] = [];
+      bob.onCallUpdate((call) => first.push(call.state));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      bob.onCallUpdate((call) => second.push(call.state));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(first).toEqual(withdrawn ? [] : ['ringing']);
+      expect(second).toEqual([]);
+      if (!withdrawn) await alice.cancel(outgoing.callId);
+    }
+  });
+
   it('a relay refusal of the first invite keeps the call ringing only when asked, and the same invite is delivered on join', async () => {
     let reachable = false;
     const transports = connectedTransports();
