@@ -13,6 +13,14 @@ import { createFilesClient } from './filesClient';
 
 const uri = process.env.K3NCRYPT_RETENTION_MONGO_URI;
 const suite = uri?.startsWith('mongodb://127.0.0.1:') ? describe : describe.skip;
+/** Stands in for DNS, whichever of the lookup functions the driver calls. Returns the names asked for. */
+const stubDns = (srvName: string, port: number, txt: string[][]): { asked: string[]; restore: () => void } => {
+  const asked: string[] = []; const answer = { SRV: [{ name: srvName, port, priority: 0, weight: 0 }], TXT: txt };
+  const look = (type: string) => async (hostname: string) => { asked.push(`${type} ${hostname}`); return answer[type as 'SRV' | 'TXT'] as never; };
+  const spies = [jest.spyOn(dns.promises, 'resolveSrv').mockImplementation(look('SRV')), jest.spyOn(dns.promises, 'resolveTxt').mockImplementation(look('TXT')),
+    jest.spyOn(dns.promises, 'resolve').mockImplementation(((hostname: string, type: string) => look(type)(hostname)) as never)];
+  return { asked, restore: () => { for (const spy of spies) spy.mockRestore(); } };
+};
 const failure = async (work: Promise<unknown>): Promise<unknown> => { try { await work; } catch (error) { return error; } throw new Error('expected a failure'); };
 
 suite('MongoDB driver contract', () => {
@@ -137,21 +145,20 @@ suite('MongoDB driver contract', () => {
       } finally { await cut.close(); }
     });
     test('an Atlas-style mongodb+srv string: SRV and TXT are read, hosts and options are applied', async () => {
-      const srv = jest.spyOn(dns.promises, 'resolveSrv').mockResolvedValue([{ name: 'shard-00-00.abcde.mongodb.example', port, priority: 0, weight: 0 }]);
-      const txt = jest.spyOn(dns.promises, 'resolveTxt').mockResolvedValue([['authSource=admin&replicaSet=' + new URL(uri!).searchParams.get('replicaSet')]]);
+      const names = stubDns('shard-00-00.abcde.mongodb.example', port, [['authSource=admin&replicaSet=' + new URL(uri!).searchParams.get('replicaSet')]]);
       const looked: string[] = [];
       const atlas = new MongoClient('mongodb+srv://cluster0.abcde.mongodb.example/?retryWrites=true&w=majority&appName=relay&tls=false', { ...strict,
         lookup: ((hostname: string, options: { all?: boolean }, done: (...args: unknown[]) => void) => { looked.push(hostname); if (options.all) done(null, [{ address: '127.0.0.1', family: 4 }]); else done(null, '127.0.0.1', 4); }) as never });
       try {
         await atlas.connect(); expect((await atlas.db(name).command({ ping: 1 })).ok).toBe(1);
-        expect(srv).toHaveBeenCalledWith('_mongodb._tcp.cluster0.abcde.mongodb.example'); expect(txt).toHaveBeenCalledWith('cluster0.abcde.mongodb.example');
+        expect(names.asked.sort()).toEqual(['SRV _mongodb._tcp.cluster0.abcde.mongodb.example', 'TXT cluster0.abcde.mongodb.example']);
         expect(looked[0]).toBe('shard-00-00.abcde.mongodb.example'); expect(atlas.options.replicaSet).toBe(new URL(uri!).searchParams.get('replicaSet'));
-      } finally { await atlas.close(); srv.mockRestore(); txt.mockRestore(); }
+      } finally { await atlas.close(); names.restore(); }
     });
     test('SRV answers outside the domain are refused', async () => {
-      const srv = jest.spyOn(dns.promises, 'resolveSrv').mockResolvedValue([{ name: 'shard.elsewhere.example', port, priority: 0, weight: 0 }]); const txt = jest.spyOn(dns.promises, 'resolveTxt').mockResolvedValue([]);
+      const names = stubDns('shard.elsewhere.example', port, []);
       const away = new MongoClient('mongodb+srv://cluster0.abcde.mongodb.example/', { ...strict, serverSelectionTimeoutMS: 300 });
-      try { await expect(away.connect()).rejects.toThrow(/does not share hostname|does not match/i); } finally { await away.close(); srv.mockRestore(); txt.mockRestore(); }
+      try { await expect(away.connect()).rejects.toThrow(/does not share hostname|does not match/i); } finally { await away.close(); names.restore(); }
     });
     test('defaults the relay leaves alone: 100 connections, retried reads and writes, 30 s selection', async () => {
       const plain = new MongoClient(uri!, strict); const o = plain.options;
