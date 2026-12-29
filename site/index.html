@@ -3,421 +3,164 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>K3ncrypt: private messages for exactly two people</title>
-<meta name="description" content="K3ncrypt is an experimental, open-source two-person messenger (beta). You invite one person, check it is really them, and talk.">
-<meta property="og:title" content="K3ncrypt: private messages for exactly two people">
-<meta property="og:description" content="A name is easy to fake. See why checking matters.">
-<meta name="twitter:card" content="summary">
-<meta name="theme-color" content="#1f2fd8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>K3ncrypt: hi, it's me. But who's actually there?</title>
+<meta name="description" content="A private messenger for family and close friends. Encrypted messages, calls and files, by invitation only. No ads. Free beta for Android and the web.">
+<link rel="canonical" href="https://shonnay.github.io/k3ncrypt/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="K3ncrypt">
+<meta property="og:url" content="https://shonnay.github.io/k3ncrypt/">
+<meta property="og:title" content="K3ncrypt: hi, it's me. But who's actually there?">
+<meta property="og:description" content="A private messenger where you check who you are really talking to. Free beta for Android and the web.">
+<meta property="og:image" content="https://shonnay.github.io/k3ncrypt/assets/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A message that says: hi, it's me. Below it: But who's actually there?">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f1eee4">
 <link rel="icon" type="image/svg+xml" sizes="any" href="./assets/k3ncrypt-appicon.svg?v=1">
-<style>
-:root{--tr:16vw;--cobalt:#1f2fd8;--cream:#f1eee4;--ink:#0b1035;--alert:#ff5a3c;
- --ease:cubic-bezier(.2,.8,.2,1);--dur:320ms;
- --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
- --big:clamp(3rem,15vw,19rem);--h2:clamp(2rem,1rem + 5vw,5rem);--body:clamp(1rem,.95rem + .3vw,1.2rem)}
-@media (max-width:600px){:root{--tr:9vw}}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--cobalt);color:var(--cream);font:400 var(--body)/1.55 var(--display)}
-a{color:inherit;text-underline-offset:.2em}
-:focus-visible{outline:3px solid var(--cream);outline-offset:3px}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.bar{position:fixed;inset:0 0 auto 0;z-index:9;display:flex;justify-content:space-between;padding:1rem clamp(1rem,3vw,2rem);mix-blend-mode:difference;color:var(--cream);font-weight:700}
-.bar a{text-decoration:none}
-.seam{position:fixed;left:0;top:0;bottom:0;width:4px;z-index:10;background:rgba(255,255,255,.12)}
-.seam i{position:absolute;inset:0;background:var(--cream);transform-origin:top;transform:scaleY(var(--sp,0));mix-blend-mode:difference}
-h1,h2{font-weight:800;letter-spacing:-.05em;line-height:.88;margin:0}
-/* Chapter 0 */
-.c0{height:300vh;position:relative}
-.c0 .pin{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;display:grid;place-items:center}
-.halves{opacity:var(--rv,1);position:relative;z-index:3;pointer-events:none;display:flex;font-size:var(--big);font-weight:800;letter-spacing:-.06em;line-height:.8}
-.halves span{display:block;will-change:transform}
-.halves .l{transform:translate3d(calc(var(--p0,0)*var(--tr)*-1),0,0)}
-.halves .r{transform:translate3d(calc(var(--p0,0)*var(--tr)),0,0)}
-.thread{opacity:var(--th,1);z-index:3;pointer-events:none;position:absolute;left:50%;top:50%;width:0;height:0}
-.thread i{position:absolute;top:-.5rem;width:1rem;height:1rem;border-radius:50%;background:var(--cream)}
-.thread .da{left:calc(var(--p0,0)*var(--tr)*-1 - .5rem)}
-.thread .db{left:calc(var(--p0,0)*var(--tr) - .5rem)}
-.thread b{position:absolute;top:-1px;left:calc(var(--p0,0)*var(--tr)*-1);width:calc(var(--p0,0)*var(--tr)*2);height:2px;background:var(--cream)}
-.tag{opacity:var(--lg,0);z-index:3;pointer-events:none;position:absolute;bottom:clamp(1rem,4vw,3rem);left:clamp(1rem,4vw,3rem);max-width:30ch;font-size:clamp(1.1rem,1rem + .8vw,1.6rem);line-height:1.25;font-weight:500}
-/* Chapter 0: one composition, two halves. Nothing slides away. The colours converge and the words become the mark. */
-.open{position:absolute;inset:0;z-index:2;display:grid;grid-template-columns:1fr 1fr;gap:4px;pointer-events:none}
-.pn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1rem}
-.pc{flex:1;width:100%;display:flex;flex-direction:column;justify-content:center;align-items:inherit;opacity:calc(1 - var(--hk,0)*2.6)}
-.pnl{background:var(--cream);color:var(--ink);transform:translate3d(calc(var(--cu,0)*-101%),0,0)}.pnr{background:var(--ink);color:var(--cream);align-items:flex-start;padding-left:14%;transform:translate3d(calc(var(--cu,0)*101%),0,0)}
-.pnl .nm{transform:translate3d(calc(var(--hk,0)*13vw),0,0) scale(calc(1 - var(--hk,0)*.25))}
-.pnr .hbx,.pnr .lone{transform:translate3d(calc(var(--hk,0)*-13vw),0,0)}
-.c0.moved .nm{pointer-events:none}
-.nm{pointer-events:auto;font:800 var(--nm,12vw)/1 var(--display);letter-spacing:-.06em;text-align:center;background:none;border:0;color:inherit;width:100%;caret-color:var(--cobalt);padding:0}
-.nm:focus{outline:none}.nm:focus-visible{outline:3px solid var(--cobalt);outline-offset:.1em;border-radius:.1em}
-.lab{position:absolute;left:clamp(1rem,3vw,2rem);right:1rem;bottom:clamp(1rem,3vw,2rem);font:600 .85rem/1.35 var(--mono)}
-.pnr .lab{opacity:.75}
-.hbx{display:grid;justify-items:start}.hbx>*{grid-area:1/1}
-.bub{background:var(--cream);color:var(--ink);font-weight:800;line-height:1;letter-spacing:-.04em;padding:.3em .65em;border-radius:.55em .55em .55em .12em;font-size:clamp(1.9rem,.8rem + 4.2vw,4.6rem);margin:0}
-.typ{display:flex;gap:.18em;font-size:2.2rem;padding:.5em .75em}.typ i{width:.3em;height:.3em;border-radius:50%;background:var(--ink);animation:bl 1s infinite}.typ i:nth-child(2){animation-delay:.15s}.typ i:nth-child(3){animation-delay:.3s}
-.lone{font-size:1.3rem;margin-top:.9rem;align-self:flex-start;opacity:0}
-.open [data-d]{opacity:0;transition:opacity 600ms var(--ease),transform 700ms var(--ease)}
-.open .bub[data-d]:not(.lone){transform:translateX(60px)}
-.open [data-d].on,.open .bub[data-d].on:not(.lone){opacity:1;transform:none}.open [data-d].off{opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .2s}.open .lone.on{opacity:.5}
-.ping{animation:ping 650ms var(--ease)}@keyframes ping{from{opacity:0;transform:translateX(60px)}}
-@media (max-width:700px){.pnr{align-items:center;padding-left:1rem}.open{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
- .pnl{transform:translate3d(0,calc(var(--cu,0)*-101%),0)}.pnr{transform:translate3d(0,calc(var(--cu,0)*101%),0)}
- .pnl .nm{transform:translate3d(0,calc(var(--hk,0)*16svh),0) scale(calc(1 - var(--hk,0)*.25))}.pnr .hbx,.pnr .lone{transform:translate3d(0,calc(var(--hk,0)*-16svh),0)}
- .open .bub[data-d]:not(.lone){transform:translateY(50px)}@keyframes ping{from{opacity:0;transform:translateY(50px)}}.hbx{justify-items:center}.lone{align-self:center}}
-/* The mark lives on the split: K3NC in ink on the cream half, RYPT in cream on the dark half. */
-.c0{--tr:10vw}
-.c0 .halves{width:100%;justify-content:center}
-.c0 .halves span{flex:0 0 50%}
-.c0 .halves .l{text-align:right}.c0 .halves .r{text-align:left}.c0 .halves span{color:color-mix(in srgb,var(--ink),var(--cream) min(100%,max(0%,calc((var(--cu,0) - .4)*200%))))}
-.c0 .thread b{background:var(--cream)}
-.c0 .tag{color:var(--cream)}
-@media (max-width:700px){
- .c0{--tr:9svh}
- .c0 .halves{flex-direction:column;font-size:27vw}
- .c0 .halves span{flex:0 0 auto;width:100%;text-align:center;line-height:.8}
- .c0 .halves .l,.c0 .halves .r{text-align:center}
- .c0 .halves .l{transform:translate3d(0,calc(var(--p0,0)*var(--tr)*-1),0)}.c0 .halves .r{transform:translate3d(0,calc(var(--p0,0)*var(--tr)),0)}
- .c0 .thread b{left:-1px;top:calc(var(--p0,0)*var(--tr)*-1);width:2px;height:calc(var(--p0,0)*var(--tr)*2);background:var(--cream)}
- .c0 .thread .da{left:-.5rem;top:calc(var(--p0,0)*var(--tr)*-1 - .5rem)}.c0 .thread .db{left:-.5rem;top:calc(var(--p0,0)*var(--tr) - .5rem)}
- .c0 .tag{color:var(--cream)}
-}
-/* Claim, doubt, and the question that Chapter 1 answers */
-/* Opening: one quiet page. A message arrives, the name keeps changing, the message never does. Then the mark. */
-.open{display:block;background:var(--cream);color:var(--ink);opacity:calc(1 - var(--cu,0))}
-.scene{position:absolute;inset:0;display:grid;place-items:center;padding:4.5rem 1.5rem 7vh;opacity:calc(1 - var(--hk,0)*2.6);transform:scale(calc(1 - var(--hk,0)*.05))}
-.col{display:flex;flex-direction:column;align-items:flex-start;--f:clamp(1.5rem,.8rem + min(2.4vw,4.2vh),3.2rem)}
-.msg{display:flex;flex-direction:column;align-items:flex-start;gap:.65rem;transition:opacity .7s var(--ease),transform .9s cubic-bezier(.2,1.25,.3,1)}
-.js .msg:not(.in){opacity:0;transform:translateY(22px) scale(.94)}
-.msg .bub{background:var(--ink);color:var(--cream);font-size:var(--f);margin:0}
-.who{display:block}
-.who .nm{display:inline-block;min-width:4ch;font:600 clamp(.95rem,.8rem + .35vw,1.2rem)/1.2 var(--sans);letter-spacing:0;text-align:left;width:auto;pointer-events:auto;cursor:text;color:inherit;padding:.6em 0;margin:-.6em 0;transform:none;outline:none;caret-color:var(--cobalt)}
-.who .nm.sw{animation:swp .45s var(--ease)}@keyframes swp{from{opacity:0;transform:translateY(.5em)}}
-.who .nm.edit{text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:.45em;text-decoration-color:rgba(11,16,53,.4)}
-.who .nm:focus{text-decoration:underline solid var(--cobalt);text-decoration-thickness:2px;text-underline-offset:.45em;outline:none}
-.who .nm.demo::after{content:"";display:inline-block;width:2px;height:1.05em;margin-left:2px;background:var(--cobalt);vertical-align:-.15em;animation:bl 1s steps(2) infinite}
-.who .nm:focus::after{display:none}
-.who .nm:empty:not(.demo)::before{content:"Your friend";opacity:.4}
-.but{margin:clamp(1.6rem,5vh,2.8rem) 0 0;font:500 clamp(1rem,.75rem + min(1vw,2vh),1.45rem)/1.3 var(--sans);opacity:.62;transition:opacity 1.2s var(--ease),transform 1.2s var(--ease)}
-.js .but:not(.in){opacity:0;transform:translateY(8px)}
-@media (max-width:700px){.col{--f:clamp(1.9rem,9vw,2.7rem)}.scene{padding:4.5rem 1.4rem 9vh}}
-.thread em{position:absolute;top:1.3rem;transform:translateX(-50%);font:700 1.15rem/1 var(--mono);font-style:normal;color:var(--cream);white-space:nowrap;opacity:calc(var(--p0,0)*2 - 1)}
-.thread .ta{left:calc(var(--p0,0)*var(--tr)*-1 + .7rem);transform:none}.thread .tb{left:calc(var(--p0,0)*var(--tr) - .7rem);transform:translateX(-100%)}
-@media (max-width:700px){.c0 .thread em{left:1.1rem;transform:translateY(-50%);top:auto}.c0 .thread .ta{top:calc(var(--p0,0)*var(--tr)*-1 + 1.5rem)}.c0 .thread .tb{top:calc(var(--p0,0)*var(--tr) - 1.5rem)}}
-/* Chapter 1: a short film in DOM. The phone is the set. */
-.c1{height:400vh;position:relative;background:var(--ink)}
-.c1 .pin{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;--rl:0}
-.relief{position:absolute;inset:0;background:var(--cobalt);opacity:var(--rl)}
-.c1 .pin:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,transparent 25%,rgba(0,0,0,.65));opacity:calc(1 - var(--rl));pointer-events:none}
-.say{position:absolute;top:clamp(3.6rem,8svh,4.6rem);left:0;right:0;text-align:center;font:italic 500 clamp(1.1rem,1rem + 1vw,1.7rem)/1.2 var(--display);min-height:1.3em;z-index:2;padding:0 1rem}
-.film{position:absolute;inset:clamp(8.2rem,16svh,10rem) 0 clamp(12.5rem,34svh,17rem);display:flex;align-items:center;justify-content:center}
-.ph{--pw:min(72vw,290px);width:var(--pw);height:min(calc(var(--pw)*1.75),100%);font-size:calc(var(--pw)/18);background:#151b4a;border:2px solid rgba(255,255,255,.25);border-radius:calc(var(--pw)*.12);overflow:hidden;display:flex;flex-direction:column;flex:none;position:relative;transition:width var(--dur) var(--ease),margin var(--dur) var(--ease),opacity var(--dur)}
-[data-ph="1"] .ph{--pw:min(43vw,270px)}
-.pb{width:0;opacity:0;border-width:0}
-[data-ph="1"] .pb{width:var(--pw);opacity:1;border-width:2px;margin-left:clamp(.8rem,3vw,3rem)}
-.hd{display:flex;align-items:center;gap:.7em;padding:.9em 1em;border-bottom:1px solid rgba(255,255,255,.14);white-space:nowrap}
-.av{width:2.4em;height:2.4em;border-radius:50%;background:#5a64c9;display:grid;place-items:center;font-weight:800;position:relative;flex:none}
-.av.v:after{content:"\2713";position:absolute;right:-.3em;bottom:-.3em;width:1.2em;height:1.2em;border-radius:50%;background:var(--cream);color:var(--ink);font-size:.8em;display:grid;place-items:center}
-.hd b{display:block;line-height:1.1}
-.tg{font:600 .75em var(--mono);color:rgba(241,238,228,.65);transition:color var(--dur)}
-.tg.v{color:var(--cream)}
-.chat{flex:1;padding:1em;display:flex;flex-direction:column;gap:.6em;justify-content:flex-start}
-.b{margin:0;max-width:86%;padding:.55em .8em;border-radius:1em 1em 1em .25em;background:var(--cream);color:var(--ink);font-weight:600;line-height:1.3;opacity:0;transform:translateY(10px);transition:opacity var(--dur) var(--ease),transform var(--dur) var(--ease)}
-.b.out{align-self:flex-end;background:#4d5cff;color:#fff;border-radius:1em 1em .25em 1em}
-.b.on{opacity:1;transform:none}
-.dots{display:flex;gap:.3em;width:4em}.dots i{width:.6em;height:.6em;border-radius:50%;background:var(--ink);animation:bl 1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
-@keyframes bl{50%{opacity:.25}}
-.chk{display:none;flex:1;flex-direction:column;justify-content:center;align-items:center;gap:.5em;text-align:center}
-[data-ph="1"] .chat{display:none}[data-ph="1"] .chk{display:flex}
-.chk small{font:600 .7em var(--mono);opacity:.75}
-.cd{display:flex;flex-direction:column;gap:.4em;font:700 1.7em var(--mono)}
-.cd span{padding:.1em .5em;border-radius:.4em;opacity:.12;transition:opacity var(--dur),background var(--dur),color var(--dur)}
-.cd span.on{opacity:1}.cd span.ok{background:var(--cream);color:var(--ink)}
-.caps{position:absolute;left:clamp(1rem,4vw,3rem);right:1rem;bottom:clamp(1rem,4vw,3rem);z-index:2;display:grid}
-.caps div{grid-area:1/1;opacity:0;transform:translateY(10px);transition:opacity var(--dur) var(--ease),transform var(--dur) var(--ease)}
-.caps div.on{opacity:1;transform:none}
-.caps h2{font-size:clamp(1.6rem,1rem + 2.6vw,3rem)}
-.caps p{margin:.6rem 0 0;max-width:40ch}
-.caps .warn{color:var(--alert)}
-/* Chapter 2 */
-.c2{background:var(--cream);color:var(--ink);padding:clamp(4rem,12vw,10rem) clamp(1rem,4vw,3rem);min-height:100vh}
-.c2 h2{font-size:var(--h2);max-width:11ch;margin-bottom:2rem}
-.search{display:flex;align-items:center;gap:.8rem;border:3px solid var(--ink);border-radius:99px;padding:.8rem 1.2rem;max-width:30rem;font:600 1.2rem var(--mono)}
-.search:focus-within{border-color:var(--cobalt)}
-.search input{flex:1;min-width:0;border:0;background:none;font:inherit;color:inherit}
-.search input:focus{outline:none}
-.res{min-height:4.5em;max-width:34ch;margin:1.2rem 0;font-weight:600;opacity:0;transform:translateY(8px);transition:opacity var(--dur) var(--ease),transform var(--dur) var(--ease)}
-.res.on{opacity:1;transform:none}
-.invite{max-width:26rem;border:3px solid var(--cobalt);border-radius:16px;padding:1.2rem;background:var(--cobalt);color:var(--cream);opacity:0;transform:translateY(30px) rotate(-2deg);transition:opacity var(--dur) var(--ease),transform 600ms var(--ease)}
-.invite.on{opacity:1;transform:none}
-.invite code{display:block;font:600 1.1rem var(--mono);letter-spacing:.05em;margin:.6rem 0;word-break:break-all}
-.invite small{font:400 .8rem var(--mono);opacity:.85}
-.c5{height:450vh;position:relative;background:var(--cream);color:var(--ink)}
-.c5 .pin,.c6a .pin{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}
-.c5 .film{inset:clamp(4.5rem,9svh,6rem) 0 clamp(12rem,34svh,17rem)}
-.c5 .ph{--pw:min(72vw,290px);border-color:var(--ink)}
-.sc{position:absolute;inset:0;background:#151b4a;color:var(--cream);clip-path:inset(0 50% 0 50%);transition:clip-path 650ms var(--ease);display:flex;flex-direction:column}
-.sc.on,.sc:first-child{clip-path:inset(0)}
-.sc .b{opacity:1;transform:none}
-.sc .chat{justify-content:center}
-.ct{display:flex;align-items:center;gap:.7em;padding:1em;border-bottom:1px solid rgba(255,255,255,.14)}
-.ct small{display:block;font:600 .75em var(--mono);opacity:.75}.ct .ok{color:var(--cream);opacity:1}
-.call{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2em;text-align:center}
-.call .av{width:5em;height:5em;font-size:1em}
-.wave{display:flex;gap:.3em;align-items:center;height:3em}.wave i{width:.35em;height:100%;background:var(--cream);border-radius:9em;animation:wv 1.1s ease-in-out infinite;transform:scaleY(.3)}
-.wave i:nth-child(2n){animation-delay:.2s}.wave i:nth-child(3n){animation-delay:.45s}.wave i:nth-child(5n){animation-delay:.7s}
-@keyframes wv{50%{transform:scaleY(1)}}
-.dots5{display:flex;gap:.6em}.dots5 i{width:.9em;height:.9em;border-radius:50%;background:var(--cream)}.dots5 i:nth-child(n+5){opacity:.25}
-.src{font:600 1.05em/1.8 var(--mono);text-align:center;margin:auto;padding:1em}
-.c6a{height:220vh;position:relative;background:var(--cobalt)}
-.c6a .pin{display:grid;place-items:center}
-.c6a .thread{opacity:min(1,calc(var(--p0,0)*4))}
-.c6b{background:var(--cobalt);padding:clamp(3rem,8vw,7rem) clamp(1rem,4vw,3rem)}
-.c6b h2{font-size:var(--h2);max-width:12ch;margin-bottom:1.5rem}
-.dl{display:inline-block;background:var(--cream);color:var(--ink);font-weight:800;font-size:clamp(1.3rem,1rem + 1.5vw,2rem);letter-spacing:-.03em;padding:1rem 1.8rem;border-radius:99px;text-decoration:none;transition:transform var(--dur) var(--ease)}
-.dl:hover,.dl:focus-visible{transform:translateY(-3px)}
-.meta{font:500 .8rem/1.6 var(--mono);opacity:.85;max-width:62ch;margin:.8rem 0 2rem}.alt{display:inline-block;border:2px solid var(--cream);color:var(--cream);font-weight:800;font-size:1.1rem;padding:.7rem 1.3rem;border-radius:99px;text-decoration:none;margin:0 .8rem .8rem 0;transition:background var(--dur),color var(--dur)}.alt:hover,.alt:focus-visible{background:var(--cream);color:var(--blue,#1f2fd8)}
-.steps3{max-width:60ch;padding-left:1.2rem}.steps3 li{margin-bottom:.8rem}
-.cred{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:2rem;max-width:70rem;margin-top:3rem;padding-top:2rem;border-top:2px solid rgba(241,238,228,.4)}
-.cred h3{margin:0 0 .5rem;font-size:1.3rem;letter-spacing:-.02em}.cred p{margin:0 0 .6rem;max-width:44ch}
-.c3{background:var(--ink);color:var(--cream);padding:clamp(4rem,10vw,8rem) clamp(1rem,4vw,3rem)}
-.c3 h2{font-size:var(--h2);max-width:14ch;margin-bottom:1.5rem}.lead{max-width:48ch;margin:0 0 2rem}
-.demo{display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:1rem;max-width:72rem}
-.bx{border:2px solid rgba(241,238,228,.3);border-radius:18px;padding:1rem;min-width:0;display:flex;flex-direction:column;gap:.6rem}
-.bx input{font:600 1rem var(--display);padding:.6rem .8rem;border:2px solid rgba(241,238,228,.4);border-radius:99px;background:transparent;color:inherit;min-width:0}
-.bx input:focus{border-color:var(--cream);outline:none}
-button{font:700 1rem var(--display);padding:.7rem 1.2rem;border-radius:99px;border:2px solid var(--cream);background:var(--cream);color:var(--ink);cursor:pointer;transition:transform var(--dur) var(--ease)}
-button:active{transform:scale(.96)}
-.mitm{margin-top:1.2rem;background:transparent;color:var(--cream)}.mitm[aria-pressed=true]{background:var(--alert);border-color:var(--alert);color:var(--ink)}
-.wire code{font:500 .8rem/1.4 var(--mono);word-break:break-all;opacity:.85}.wire small{font:600 .8rem var(--mono);color:var(--alert);min-height:1.2em}
-.rcv{margin:0;font-weight:700;font-size:1.2rem}
-.codes{display:flex;gap:2rem;flex-wrap:wrap;margin-top:2rem}.codes small{display:block;font:600 .75rem var(--mono);opacity:.7}.codes code{font:700 1.6rem var(--mono)}
-.verdict{font-weight:800;font-size:clamp(1.4rem,1rem + 2vw,2.4rem);letter-spacing:-.03em;margin:1rem 0 .5rem;min-height:1.2em}.verdict.bad{color:var(--alert)}
-.note{font-size:.85rem;opacity:.75;max-width:60ch}
-@media (max-width:760px){.demo{grid-template-columns:1fr}}
-.honest{background:var(--ink);color:var(--cream);padding:1.5rem clamp(1rem,4vw,3rem);font-size:.95rem}
-.honest p{margin:0;max-width:70ch}
-@media (prefers-reduced-motion:reduce){
- html{scroll-behavior:auto}*{transition:none!important;animation:none!important}
- .c0{height:auto}.c0{height:auto;--rv:1;--lg:1;--hk:0;--cu:0;--th:1;--p0:0}.c0 .halves .l{color:var(--cream)}.c0 .pin{position:static;height:auto;display:block}.open{position:relative;height:100svh;inset:auto;width:100%;margin:0}.halves{justify-content:center;margin:6rem 0 2rem}.tag{position:static;padding:0 1rem 4rem}.thread{display:none}
-}
-</style>
+<link rel="apple-touch-icon" href="./assets/touch-icon.png">
+<link rel="stylesheet" href="./styles.css">
+<script src="./boot.js"></script>
+<script src="./site.js" defer></script>
 </head>
 <body>
-<noscript><style>.open [data-d]{opacity:1!important;transform:none!important}#typ{display:none}.c0{height:100svh}.halves,.thread,.tag{display:none}</style></noscript>
-<a class="sr" href="#c2">Skip to the invitation</a>
-<div class="bar"><span>K3ncrypt</span><a href="#get">Get the beta</a></div>
+<a class="skip" href="#get">Skip to the download</a>
+<header class="bar" id="bar"><a href="#c0">K3ncrypt</a><a class="go" href="#get">Get the beta</a></header>
 <div class="seam" aria-hidden="true"><i></i></div>
-
 <main>
-<script>document.documentElement.classList.add("js")</script>
-<section class="c0" id="c0" aria-label="Title">
+<section class="c0 mark" id="c0" aria-label="Title">
   <div class="pin">
-    <div class="open"><div class="scene" id="scene"><div class="col">
-      <div class="msg" id="msg"><div class="who"><span class="nm" id="nm" contenteditable="plaintext-only" role="textbox" aria-label="Sender name (you can edit it)" tabindex="0" spellcheck="false" autocapitalize="words">Your friend</span></div><p class="bub">hi, it’s me.</p></div>
+    <div class="open"><div class="scene"><div class="col">
+      <div class="msg" id="msg"><span class="nm" id="nm" contenteditable="plaintext-only" role="textbox" aria-label="Sender name (you can edit it)" tabindex="0" spellcheck="false" autocapitalize="words">Your friend</span><p class="bub">hi, it’s me.</p></div>
       <p class="but" id="but">But who’s actually there?</p>
-    </div></div></div>
-    <p class="sr">Opening scene: a message arrives, "hi, it's me." The sender's name keeps changing and the message never does. Then: "But who's actually there?"</p>
-    <h1 class="halves"><span class="l">K3NC</span><span class="r">RYPT</span></h1>
+    </div></div>
+    <p class="what">K3ncrypt is a private messenger for family and close friends. <span class="hint">Tap the name and make it someone you know.</span></p></div>
+    <p class="sr">Opening scene: a message arrives, "hi, it’s me." The sender’s name keeps changing and the message never does. Then: "But who’s actually there?"</p>
+    <h1 class="halves" aria-label="K3NCRYPT"><span class="l" aria-hidden="true">K3NC</span><span class="r" aria-hidden="true">RYPT</span></h1>
     <div class="thread" aria-hidden="true"><b></b><i class="da"></i><i class="db"></i><em class="ta">you</em><em class="tb"><span data-n="c">Your friend</span>?</em></div>
-    <p class="tag">Private messages for exactly two people. Open source. Beta.</p>
+    <p class="tag">Private messages, calls and files. One person at a time.</p>
   </div>
 </section>
 
 <section class="c1" id="c1" aria-labelledby="c1t">
-  <h2 class="sr" id="c1t">Someone says they're your friend. How do you know?</h2>
+  <h2 class="sr" id="c1t">Someone says they’re your friend. How do you know?</h2>
   <div class="pin" id="pin" data-ph="0">
     <div class="relief" aria-hidden="true"></div>
-    <p class="say" id="say" aria-hidden="true"></p>
-    <div class="film" aria-hidden="true">
-      <div class="ph">
-        <div class="hd"><span class="av" id="av" data-ni>F</span><span><b><span data-n>your friend</span></b><small class="tg" id="tg">not verified</small></span></div>
-        <div class="chat">
-          <p class="b" data-t=".05">hey it's me! new phone</p>
-          <p class="b" data-t=".13">can you send me the address?</p>
-          <p class="b" data-t=".21">I'm locked out, quick</p>
-          <p class="b" data-t=".27" data-u=".36"><span class="dots"><i></i><i></i><i></i></span></p>
-          <p class="b out" data-t=".86">sending it now</p>
-          <p class="b" data-t=".92">thank you!</p>
+    <div class="set" aria-hidden="true">
+      <p class="say" id="say"></p>
+      <div class="film">
+        <div class="ph">
+          <div class="hd"><span class="av" id="av" data-ni>F</span><span><b data-n>your friend</b><small class="tg" id="tg">not checked</small></span></div>
+          <div class="chat">
+            <p class="b" data-t=".05">hey it’s me! new phone</p>
+            <p class="b" data-t=".13">can you send me the address?</p>
+            <p class="b" data-t=".21">I’m locked out, quick</p>
+            <p class="b" data-t=".27" data-u=".36"><span class="dots"><i></i><i></i><i></i></span></p>
+            <p class="b out" data-t=".86">sending it now</p>
+            <p class="b" data-t=".92">thank you!</p>
+          </div>
+          <div class="chk"><small>Your number</small><div class="cd"><span data-t=".44">48213 90572</span><span data-t=".54">33164 70925</span><span data-t=".64">15840 62791</span></div></div>
+          <div class="cmp"><span>Message</span></div>
         </div>
-        <div class="chk"><small>YOUR CODE (EXAMPLE)</small><div class="cd"><span data-t=".44">4821</span><span data-t=".54">9057</span><span data-t=".64">3316</span></div></div>
-      </div>
-      <div class="ph pb">
-        <div class="hd"><span><span data-n>your friend</span>'s phone</span></div>
-        <div class="chk"><small><span data-n="u">YOUR FRIEND</span>'S CODE (EXAMPLE)</small><div class="cd"><span data-t=".45">4821</span><span data-t=".55">9057</span><span data-t=".65">3316</span></div></div>
+        <div class="ph pb">
+          <div class="hd"><b><span data-n>your friend</span>’s phone</b></div>
+          <div class="chk"><small>Their number</small><div class="cd"><span data-t=".45">48213 90572</span><span data-t=".55">33164 70925</span><span data-t=".65">15840 62791</span></div></div>
+        </div>
       </div>
     </div>
-    <div class="caps" id="caps" aria-live="polite">
-      <div><h2>Someone says they're <span data-n>your friend</span>.</h2><p>New phone, new number: it happens to everyone. Same name, same photo. But a name alone isn't enough.</p></div>
-      <div><h2>So you check with them directly.</h2><p>You're together, or on a call you trust. Each phone shows a short code. You compare them out loud.</p></div>
-      <div><h2><span data-n="c">Your friend</span> is verified.</h2><p>You checked with them yourself, and the codes match. Your phone remembers that you checked.</p></div>
+    <div class="caps" id="caps">
+      <div><h2>Someone says they’re <span data-n>your friend</span>.</h2><p>New phone, new number: it happens to everyone. Same name, same photo. But a name alone isn’t enough.</p></div>
+      <div><h2>So you check with them directly.</h2><p>You’re together, or on a call you trust. Each phone shows a security number. You read it out loud.</p></div>
+      <div><h2><span data-n="c">Your friend</span> is checked.</h2><p>You did it yourself, and the numbers match. Your phone remembers.</p></div>
     </div>
   </div>
 </section>
 
 <section class="c2" id="c2" aria-labelledby="c2t">
-  <h2 id="c2t">No feeds. No groups. No strangers.</h2>
+  <div class="pin"><h2 id="c2t"><span>No feeds. No groups.</span> <span>No strangers.</span></h2>
   <label class="sr" for="q">Search for a person</label>
-  <div class="search"><span aria-hidden="true">&#9906;</span><input id="q" value="" placeholder="search for a name" autocomplete="off"></div>
-  <p class="res" id="res" aria-live="polite">No results. You can't search for people here. You can only invite them.</p>
-  <div class="invite" id="inv"><small>ILLUSTRATION, NOT A REAL INVITE</small><code>k3n-invite-&#9618;&#9618;&#9618;&#9618;&#9618;&#9618;&#9618;&#9618;</code>
-    <small>An invitation connects two people. It does not prove who they are.</small></div>
+  <input class="big" id="q" placeholder="Search a name" maxlength="16" autocomplete="off" spellcheck="false">
+  <div class="nores" id="nores"><p class="none">No results.</p><p>You can’t search for people here, and nobody can search for you. You can only invite them.</p></div>
+  <div class="join" id="inv" aria-hidden="true"><i></i><b><span>one private invitation</span></b><i></i><em>you</em><em data-n>your friend</em></div></div>
 </section>
-</main>
+
 <section class="c3" id="c3" aria-labelledby="c3t">
-  <h2 id="c3t">Private isn't enough. You need to know who's there.</h2>
-  <p class="lead">Your message is scrambled on your phone before it leaves. The relay in the middle only carries the scrambled version. Type something, then try putting someone in the middle.</p>
-  <div class="demo">
-    <div class="bx"><b>You</b><label class="sr" for="t3">Message</label><input id="t3" value="meet at 7?" maxlength="40" autocomplete="off"><button id="s3" type="button">Send</button></div>
-    <div class="bx wire"><b>What the relay sees</b><code id="w3">(nothing sent yet)</code><small id="e3"></small></div>
-    <div class="bx"><b><span data-n>your friend</span></b><p id="r3" class="rcv">...</p></div>
+  <div class="run"><div class="pin" id="pin3" data-s="0"><div class="intro"><h2 id="c3t">Private isn’t enough. You need to know who’s there.</h2>
+  <p class="lead">Your message is scrambled on your phone before it leaves. Our server only carries the scrambled version. But what if someone else is on the line?</p>
+  </div><div class="wire" id="wire" data-m="0">
+    <div class="line" aria-hidden="true"><b></b><i class="wa"></i><i class="wb"></i><span class="pk" id="pk"></span><span class="eve"><i></i><em>someone else</em></span></div>
+    <form class="end" id="f3"><h3>You</h3><div class="snd"><label class="sr" for="t3">Message</label><input id="t3" value="meet at 7?" maxlength="40" autocomplete="off"><button id="s3" type="submit">Send</button></div><small>Your number</small><p class="cn" id="cy"></p></form>
+    <div class="mid"><h3 id="midt">What our server sees</h3><p class="ct3" id="w3"></p><p class="read" id="e3" aria-live="polite"></p></div>
+    <div class="end them"><h3 data-n="c">Your friend</h3><p class="rcv" id="r3" aria-live="polite">...</p><small>Their number</small><p class="cn" id="cm"></p></div>
+    <div class="turn"><p class="verdict" id="v3" aria-live="polite"></p><button id="m3" type="button" aria-pressed="false">Put someone in the middle</button></div>
   </div>
-  <button id="m3" class="mitm" type="button" aria-pressed="false">Put someone in the middle</button>
-  <div class="codes"><div><small>YOUR CODE</small><code id="cy">----</code></div><div><small><span data-n="u">YOUR FRIEND</span>'S CODE</small><code id="cm">----</code></div></div>
-  <p class="verdict" id="v3" aria-live="polite"></p>
-  <p class="note">Illustration using your browser's built-in Web Crypto. It is not K3ncrypt's own code, and the codes here are examples.</p>
+  </div></div><p class="note">This runs in your browser with its built-in encryption. It isn’t K3ncrypt’s own code, and the numbers are examples.</p>
 </section>
+
 <section class="c5" id="c5" aria-labelledby="c5t">
   <h2 class="sr" id="c5t">What you can do once you trust someone</h2>
   <div class="pin" id="pin5">
-    <div class="film" aria-hidden="true"><div class="ph">
-      <div class="sc"><div class="hd"><span class="av v" data-ni>F</span><span><b><span data-n>your friend</span></b><small class="tg v">verified</small></span></div><div class="chat"><p class="b">see you at 7</p><p class="b out">bringing the keys</p><p class="b">perfect</p></div></div>
-      <div class="sc"><div class="hd"><b>Contacts</b></div><div class="ct"><span class="av v" data-ni>F</span><span><b><span data-n>your friend</span></b><small class="ok">verified</small></span></div><div class="ct"><span class="av">?</span><span><b>New invitation</b><small>not checked yet</small></span></div></div>
-      <div class="sc"><div class="call"><span class="av v" data-ni>F</span><b><span data-n>your friend</span></b><div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><small class="tg v">voice call</small></div></div>
-      <div class="sc"><div class="call"><b>K3ncrypt</b><div class="dots5"><i></i><i></i><i></i><i></i><i></i><i></i></div><small class="tg v">unlock on this phone</small></div></div>
-      <div class="sc"><p class="src">SHOnnay/k3ncrypt<br>open source<br>Apache-2.0</p></div>
+    <div class="set" aria-hidden="true"><div class="film"><div class="ph">
+      <div class="sc"><div class="hd"><span class="av v" data-ni>F</span><span><b data-n>your friend</b><small class="tg v">checked</small></span></div><div class="chat"><p class="b">did you get home?</p><p class="b out">just now. rain everywhere</p><p class="b">I left your keys at mine</p><p class="b out">keep them, I’ll come by</p><p class="b">see you at 7</p><p class="b out">bringing dessert</p></div><div class="cmp"><span>Message</span></div></div>
+      <div class="sc"><div class="hd"><b>Contacts</b></div><div class="ct"><span class="av v" data-ni>F</span><span><b data-n>your friend</b><small>checked</small></span></div><div class="ct"><span class="av v">N</span><span><b>Nadia</b><small>checked</small></span></div><div class="ct"><span class="av v">R</span><span><b>Rafi</b><small>checked</small></span></div><div class="ct new"><span class="av">?</span><span><b>New invitation</b><small>not checked yet</small></span></div></div>
+      <div class="sc"><div class="call"><span class="av v" data-ni>F</span><b data-n>your friend</b><div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><small>02:14</small><div class="keys"><i><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></i><i><svg viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 11l6-4v10l-6-4"/></svg></i><i class="end-call"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></i></div></div></div>
+      <div class="sc"><div class="hd"><span class="av v" data-ni>F</span><span><b data-n>your friend</b><small class="tg v">checked</small></span></div><div class="chat"><p class="b out fl pic"><img src="./assets/dinner.svg" alt="" width="240" height="180"><b>eid-dinner.jpg</b><small>3.1 MB</small></p><p class="b out fl"><b>house-papers.pdf</b><small>240 KB</small></p><p class="b">saved both</p></div><div class="cmp"><span>Message</span></div></div>
+      <div class="sc"><div class="call lock"><img src="./assets/k3ncrypt-appicon.svg" alt="" width="96" height="96"><b>K3ncrypt</b><small>Your passphrase</small><div class="dots5"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="ul">Unlock</span></div></div>
     </div></div>
-    <div class="caps" id="caps5" aria-live="polite">
-      <div><h2>Now you can just talk.</h2><p>Messages are encrypted on your phone before they leave. The relay delivers them, and that is all it does with the content.</p></div>
-      <div><h2>The people you checked stay checked.</h2><p>An invitation connects you. It doesn't prove who someone is. Checking does, and your phone remembers.</p></div>
-      <div><h2>Then you can call them.</h2><p>Voice calls with verified contacts. How well they work depends on your network and device.</p></div>
-      <div><h2>Your phone stays yours.</h2><p>The app unlocks on your phone with your device passphrase. Keep it private: a compromised phone can expose what's on it.</p></div>
-      <div><h2>Nothing hidden.</h2><p>K3ncrypt is open source under Apache-2.0. Read it, run it, question it.</p></div>
+      <div class="srv"><p class="x"><span>what you said</span></p><p class="x"><span>what you sent</span></p><p class="x"><span id="xn">your friends’ names</span></p><p>when you connect</p><p>your network address</p><p>which two accounts talk</p></div></div>
+    <div class="caps" id="caps5">
+      <div><h2>Now you can just talk.</h2><p>Messages are encrypted on your phone before they leave. The server delivers them without being able to read them.</p></div>
+      <div><h2>The people you checked stay checked.</h2><p>If their number ever changes, the app tells you, and you check again.</p></div>
+      <div><h2>Then you can call them.</h2><p>Voice and video, only with people you’ve checked. How well it works depends on your network.</p></div>
+      <div><h2>Send them the photos.</h2><p>Files up to 8 MB. Our encrypted copy expires within 24 hours. They keep theirs.</p></div>
+      <div><h2>Your phone stays yours.</h2><p>The app locks on your phone, and nobody can reset your passphrase for you. Someone holding your unlocked phone can still read it.</p></div>
+      <div><h2>Nothing hidden.</h2><p>Our server can’t read what’s crossed out. It can still see the rest. <span class="sr">It can’t read what you said, what you sent or your friends’ names. It can see when you connect, your network address and which two accounts talk.</span> <a href="./privacy.html">Everything we can see</a></p></div>
     </div>
   </div>
 </section>
 
-<section class="c6a" id="c6a" aria-label="Two halves become one"><div class="pin" id="pin6">
-  <div class="halves" aria-hidden="true"><span class="l">K3NC</span><span class="r">RYPT</span></div>
-  <div class="thread" aria-hidden="true"><b></b><i class="da"></i><i class="db"></i></div>
+<section class="c6a mark" id="c6a" aria-hidden="true"><div class="pin" id="pin6">
+  <p class="halves"><span class="l">K3NC</span><span class="r">RYPT</span></p>
+  <div class="thread"><b></b><i class="da"></i><i class="db"></i><em class="ta">you</em><em class="tb"><span data-n="c">Your friend</span> ✓</em></div>
 </div></section>
 
 <section class="c6b" id="get" aria-labelledby="c6t">
-  <h2 id="c6t">Can I try it? Yes. It's a beta.</h2>
-  <a class="dl" href="https://github.com/SHOnnay/k3ncrypt/releases/download/v0.1.0-beta.55/K3NCRYPT-0.1.0-beta.55.apk">Download Android beta</a>
-  <p class="meta"><strong>Android beta 0.1.0-beta.55</strong> · APK SHA-256 <code style="word-break:break-all">5f63b65a92ff87f8dadd1a06825e0856c3532518d0f6c1d75cd30aec5a05136d</code></p>
-  <ol class="meta">
-    <li>Download the APK from the release page. When Android asks, allow installing apps from your browser (only for this install).</li>
-    <li>Install it. Android may warn that the app isn't from the Play Store; that's expected for this beta.</li>
-    <li>Open K3ncrypt, create your identity, and check each contact in person with the short code.</li>
-  </ol>
-  <p class="meta"><strong>Honest limits:</strong> this is a beta and has not been independently audited. There is no backup yet: a lost or reset phone means a new identity and lost history. Calls are still being improved and connect best on the same network. Up to 8 chats stay connected at once. The app checks once a day for updates.</p>
-  <p><a class="alt" href="https://k3ncrypt.onrender.com/" target="_blank" rel="noopener noreferrer">Open the web version</a></p>
-  <p><a class="alt" href="https://github.com/SHOnnay/k3ncrypt">Read the source</a></p>
-  <p class="meta">Desktop apps for Linux and Mac are coming. They aren't available yet.</p>
-  <div class="cred">
-    <div><h3>Where it stands</h3><p>This is a beta, still being tested. Notifications may be limited, and call quality depends on your network and device.</p><p>The service delivers messages and can see routing and connection timing. A compromised phone can expose information while it's in use. No independent audit is claimed.</p></div>
-    <div><h3>Where it comes from</h3><p>K3ncrypt grows out of <a href="https://github.com/muke1908/chat-e2ee">muke1908/chat-e2ee</a> and keeps that project's history and required notices.</p><p>Open source under Apache-2.0. <a href="https://github.com/SHOnnay/k3ncrypt">Read the source</a>.</p></div>
+  <div class="try">
+    <div><h2 id="c6t"><span>Can I try it?</span> <span>Yes. It’s a beta.</span></h2>
+      <div class="pick"><div class="qr"><img src="./assets/get-qr.svg" alt="QR code that opens this page on your phone" width="148" height="148"><span>On a computer? Scan with your Android phone.</span></div><div class="btns"><a class="dl" href="https://github.com/SHOnnay/k3ncrypt/releases/download/v0.1.0-beta.55/K3NCRYPT-0.1.0-beta.55.apk">Download for Android</a>
+      <a class="alt" href="https://k3ncrypt.onrender.com/">Open the web version</a></div></div>
+      <p>Free. No ads. No phone number or email. Needs Android 8 or newer.</p><p class="ios">On an iPhone? There’s no app yet, but the web version opens in your browser.</p></div>
+    <ol>
+      <li><b>Install it.</b> Open the file you downloaded. Android will ask you to allow it, because the beta isn’t on the Play Store.</li>
+      <li><b>Invite <span data-n>your friend</span>.</b> Send the private link, or let them scan your code. They need K3ncrypt too.</li>
+      <li><b>Read the number to each other.</b> If every digit is the same, tap They match.</li>
+    </ol>
   </div>
+  <div class="qa">
+    <div><h3>Why not WhatsApp or Signal?</h3><p>They encrypt messages too, and they’re far more tested. K3ncrypt keeps calls and files off until you’ve checked who’s there.</p></div>
+    <div><h3>Does it work on iPhone?</h3><p>There’s no iPhone app. You can open the web version in a browser.</p></div>
+    <div><h3>Can I talk to more people?</h3><p>Yes, as many as you invite. Every chat is still just two people.</p></div>
+    <div><h3>What if I lose my phone?</h3><p>For now, your chats are gone. The Android app can save a backup, but it can’t restore one yet.</p></div>
+    <div><h3>Has anyone checked it?</h3><p>No independent security audit yet. Keep another way to reach people for anything important.</p></div>
+    <div><h3>Is it open source?</h3><p>Partly. <a href="https://github.com/SHOnnay/k3ncrypt" target="_blank" rel="noopener">The web app and the server</a> are, under Apache-2.0. The Android app’s code isn’t public.</p></div>
+  </div>
+  <details><summary>Version and file check</summary>
+    <p><strong>Android beta 0.1.0-beta.55</strong></p>
+    <p>APK SHA-256 <code>5f63b65a92ff87f8dadd1a06825e0856c3532518d0f6c1d75cd30aec5a05136d</code></p>
+    <p>Compare it with your file if you want proof it wasn’t changed. <a href="https://github.com/SHOnnay/k3ncrypt/releases" target="_blank" rel="noopener">All releases</a></p>
+  </details>
 </section>
-<div class="honest"><p>K3NCRYPT is open source under Apache-2.0. <a href="https://github.com/SHOnnay/k3ncrypt">Read the source</a> and <a href="https://github.com/SHOnnay/k3ncrypt/security">security policy</a>. No fonts, scripts or trackers load from other servers, and this page sets no cookies.</p></div>
 
-<script>
-/* Scroll position picks a beat; CSS does the moving. */
-(()=>{
-'use strict';
-const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const CFG={phases:[.36,.8],relief:[.74,.92],verifiedAt:.8,
- beats:[[0,'{N}?'],[.1,'could be them.'],[.3,'new phone, maybe?'],[.38,'\u201cRead me your code.\u201d'],[.44,'\u201c4821.\u201d  \u201cSame.\u201d'],[.54,'\u201c9057.\u201d  \u201cSame.\u201d'],[.64,'\u201c3316.\u201d  \u201cSame.\u201d'],[.8,''],[.93,'\u2713 {N} is verified.']]};
-const $=s=>document.querySelector(s),cl=v=>Math.min(1,Math.max(0,v));
-const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2,seg=(p,[a,b])=>ease(cl((p-a)/(b-a)));
-const root=document.documentElement,c0=$('#c0'),c1=$('#c1'),pin=$('#pin'),say=$('#say'),tg=$('#tg'),av=$('#av');
-const timed=[...c1.querySelectorAll('[data-t]')],caps=[...document.querySelectorAll('#caps>div')];
-const prog=el=>{const r=el.getBoundingClientRect();return cl(-r.top/(el.offsetHeight-innerHeight))};
-let who='your friend';const up=t=>t.charAt(0).toUpperCase()+t.slice(1);let ix5=-1,ph=-1,cap=-1,beat=-1,buzzed=false,queued=false;
-function apply(){
-  queued=false;
-  const q0=cl((prog(c0)-.08)/.92);root.style.setProperty('--p0',seg(q0,[.5,1]).toFixed(4));const hk=seg(q0,[.03,.3]);root.style.setProperty('--hk',hk.toFixed(3));root.style.setProperty('--rv',seg(q0,[.14,.3]).toFixed(3));root.style.setProperty('--cu',seg(q0,[.36,.64]).toFixed(3));root.style.setProperty('--th',seg(q0,[.4,.56]).toFixed(3));root.style.setProperty('--lg',seg(q0,[.64,.82]).toFixed(3));c0.classList.toggle('moved',hk>.04);
-  root.style.setProperty('--sp',(scrollY/(root.scrollHeight-innerHeight)).toFixed(4));
-  const sc=[...document.querySelectorAll('.sc')],c5=$('#c5'),caps5=[...document.querySelectorAll('#caps5>div')];
-  const i5=Math.min(4,Math.floor(prog(c5)*5));
-  if(i5!==ix5){ix5=i5;sc.forEach((x,k)=>x.classList.toggle('on',k<=i5));caps5.forEach((x,k)=>x.classList.toggle('on',k===i5))}
-  $('#pin6').style.setProperty('--p0',(1-seg(prog($('#c6a')),[.05,.6])).toFixed(3));
-  const p=prog(c1),r=c1.getBoundingClientRect();
-  if(r.top>innerHeight||r.bottom<0)return;
-  const P=p<CFG.phases[0]?0:p<CFG.phases[1]?1:2;
-  if(P!==ph){ph=P;pin.dataset.ph=P;caps.forEach((c,k)=>c.classList.toggle('on',k===P))}
-  pin.style.setProperty('--rl',seg(p,CFG.relief).toFixed(3));
-  timed.forEach(el=>{const t=+el.dataset.t,u=+(el.dataset.u||9);el.classList.toggle('on',p>=t&&p<u);el.classList.toggle('ok',p>=t+.05)});
-  let b=0;CFG.beats.forEach((x,i)=>{if(p>=x[0])b=i});
-  if(b!==beat){beat=b;say.textContent=CFG.beats[b][1].replace('{N}',up(who))}
-  const v=p>=CFG.verifiedAt;tg.textContent=v?'verified':'not verified';tg.classList.toggle('v',v);av.classList.toggle('v',v);
-  if(v&&!buzzed){buzzed=true;navigator.vibrate&&navigator.vibrate(20)}if(p<.7)buzzed=false;
-}
-const queue=()=>{if(!queued){queued=true;requestAnimationFrame(apply)}};
-addEventListener('scroll',queue,{passive:true});addEventListener('resize',queue);
-/* Chapter 2: typing is triggered once, not scrubbed */
-const q=$('#q'),res=$('#res'),inv=$('#inv');
-const show=()=>{res.classList.add('on');setTimeout(()=>inv.classList.add('on'),RM?0:700)};
-new IntersectionObserver((e,o)=>{if(!e[0].isIntersecting)return;o.disconnect();
-  if(RM){q.value=who;show();return}
-  let i=0;const w=who,tick=()=>{q.value=w.slice(0,++i);i<w.length?setTimeout(tick,160):setTimeout(show,400)};setTimeout(tick,300)},{threshold:.5}).observe($('#c2'));
-q.addEventListener('input',()=>{res.classList.add('on');inv.classList.add('on')});
-/* Chapter 3: a real browser-side demo with Web Crypto. Illustration only. */
-const D={mitm:false},te=new TextEncoder(),td=new TextDecoder(),$i=id=>document.getElementById(id);
-const hx=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
-const HAS=!!(window.crypto&&crypto.subtle);
-const gen=()=>crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveKey']);
-const der=(a,b)=>crypto.subtle.deriveKey({name:'ECDH',public:b.publicKey},a.privateKey,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-const pub=async k=>hx(await crypto.subtle.exportKey('raw',k.publicKey));
-async function code(a,b){const [x,y]=(await Promise.all([pub(a),pub(b)])).sort();const h=new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(x+y)));
-  return [0,2,4].map(i=>String(((h[i]<<8)|h[i+1])%10000).padStart(4,'0')).join(' ')}
-async function session(){
-  const you=await gen(),maya=await gen(),eve=D.mitm?await gen():null,yv=eve||maya,mv=eve||you;
-  D.send=await der(you,yv);D.recv=await der(maya,mv);
-  if(eve){D.eveIn=await der(eve,you);D.eveOut=await der(eve,maya)}
-  const a=await code(you,yv),b=await code(maya,mv);
-  $i('cy').textContent=a;$i('cm').textContent=b;const v=$i('v3'),ok=a===b;
-  v.classList.toggle('bad',!ok);v.textContent=ok?'The codes match. '+up(who)+' is verified.':"The codes don't match. Someone is in the middle.";
-  $i('e3').textContent='';
-}
-async function send(){
-  if(!D.send)await session();
-  const text=$i('t3').value.trim()||'hi',iv=crypto.getRandomValues(new Uint8Array(12));
-  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},D.send,te.encode(text));
-  const w=hx(iv)+hx(ct);$i('w3').textContent=w.length>110?w.slice(0,110)+'...':w;
-  let oiv=iv,oct=ct;
-  if(D.mitm){const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv},D.eveIn,ct);$i('e3').textContent='The person in the middle read: "'+td.decode(pt)+'"';
-    oiv=crypto.getRandomValues(new Uint8Array(12));oct=await crypto.subtle.encrypt({name:'AES-GCM',iv:oiv},D.eveOut,pt)}
-  $i('r3').textContent=td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:oiv},D.recv,oct));
-}
-if(!HAS){$i('v3').textContent="This browser can't run the demo here. The idea still holds: encryption alone doesn't tell you who is on the other end.";$i('s3').disabled=$i('m3').disabled=true}
-else{$i('s3').onclick=send;$i('t3').addEventListener('keydown',e=>{if(e.key==='Enter')send()});
-  $i('m3').onclick=async e=>{D.mitm=!D.mitm;e.currentTarget.setAttribute('aria-pressed',D.mitm);e.currentTarget.textContent=D.mitm?'Take them out':'Put someone in the middle';
-    D.send=null;await session();$i('r3').textContent='...';$i('w3').textContent='(send a message)';navigator.vibrate&&D.mitm&&navigator.vibrate(30)};
-  new IntersectionObserver((e,o)=>{if(e[0].isIntersecting){o.disconnect();session()}}).observe($i('c3'))}
-/* Chapter 0: the message stays the same while the name changes. Then the question, then the mark. */
-const nm=$('#nm'),msg=$('#msg'),but=$('#but'),sleep=ms=>new Promise(r=>setTimeout(r,ms));let skip=false,live=false,fresh=true;
-if(nm.contentEditable!=='plaintext-only')nm.contentEditable='true';
-const lab=t=>{nm.textContent=t;nm.classList.remove('sw');void nm.offsetWidth;nm.classList.add('sw')};
-const applyNames=()=>{const v=nm.textContent.trim();who=v&&!['your friend','a friend','anyone'].includes(v.toLowerCase())?v:'your friend';document.querySelectorAll('[data-n]').forEach(e=>{const m=e.dataset.n;e.textContent=m==='c'?up(who):m==='u'?who.toUpperCase():who});document.querySelectorAll('[data-ni]').forEach(e=>e.textContent=(who==='your friend'?'F':who[0]).toUpperCase())};
-const selAll=()=>{const r=document.createRange();r.selectNodeContents(nm);const s=getSelection();s.removeAllRanges();s.addRange(r)};
-function reveal(){skip=true;msg.classList.add('in');but.classList.add('in');nm.classList.remove('demo');nm.classList.add('edit')}
-function final(){reveal();if(!live)nm.textContent='Anyone'}
-async function film(){
- await sleep(800);if(skip)return;msg.classList.add('in');
- await sleep(1300);for(const t of['Alex','Sam','Dad','You','Alex']){if(skip)return;lab(t);await sleep(480)}
- if(skip)return;nm.classList.add('demo','edit');await sleep(600);
- while(nm.textContent.length&&!skip){nm.textContent=nm.textContent.slice(0,-1);await sleep(100)}
- for(const c of'Anyone'){if(skip)return;nm.textContent+=c;await sleep(90)}
- await sleep(1100);if(skip)return;but.classList.add('in');nm.classList.remove('demo')}
-nm.addEventListener('focus',()=>{fresh=true;reveal();if(!live)nm.textContent='Your friend';selAll();setTimeout(()=>{if(fresh)selAll()},0)});
-nm.addEventListener('input',()=>{fresh=false;live=true;reveal();const t=nm.textContent.replace(/\n/g,'');if(t.length>16){nm.textContent=t.slice(0,16);selAll();getSelection().collapseToEnd()}applyNames();apply()});
-nm.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();nm.blur()}});
-nm.addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,(e.clipboardData.getData('text')||'').replace(/\s+/g,' ').slice(0,16))});
-addEventListener('scroll',()=>{if(!skip&&prog(c0)>.04)final()},{passive:true});
-RM?final():film();
-apply();
-})();
-</script>
+<section class="c7" id="c7" aria-labelledby="c7t">
+  <h2 class="sr" id="c7t">Send the first message</h2>
+  <div class="col"><span class="nm me">You</span><p class="bub me" id="m7">hi, it’s me.</p>
+    <span class="nm" data-n="c">Your friend</span><p class="bub re">I know. I checked.</p>
+    <p class="but">Now send <span data-n>your friend</span> the real one.</p>
+    <button id="share" type="button">Send the invitation</button><p class="ok7" id="ok7" role="status"></p></div>
+</section>
+</main>
+<footer><nav aria-label="Footer"><a href="./privacy.html">Privacy</a><a href="https://github.com/SHOnnay/k3ncrypt/blob/main/SECURITY.md" target="_blank" rel="noopener">Report a security problem</a><a href="https://github.com/SHOnnay/k3ncrypt/issues" target="_blank" rel="noopener">Get help</a></nav><p>The web app and server grew out of <a href="https://github.com/muke1908/chat-e2ee" target="_blank" rel="noopener">muke1908/chat-e2ee</a>. This page sets no cookies and loads nothing from other sites. The phones are drawings, not screenshots.</p></footer>
 </body>
 </html>
