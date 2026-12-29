@@ -6,6 +6,8 @@
  */
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_UNCLAIMED_MS = 7 * DAY_MS;
+/** K3-209 D: ledgers on the files cluster keep a 7-day file's "expired" record until day 8. */
+export const FILES_LEDGER_MAX_MS = 8 * DAY_MS;
 export const PURGE_INDEX = 'purgeAt_1';
 export const RETENTION_COLLECTIONS = ['file_ledgers_v2', 'attachment_metadata', 'attachment_chunks', 'attachment_access'] as const;
 
@@ -14,10 +16,10 @@ export const RETENTION_COLLECTIONS = ['file_ledgers_v2', 'attachment_metadata', 
  * the record is kept 24h after that so a late recipient sees "expired" rather than "missing".
  * An account with no transfers left is deleted now.
  */
-export const ledgerPurgeAt = (transfers: ReadonlyArray<{ expiresAt: number }>, now = Date.now()): Date => {
+export const ledgerPurgeAt = (transfers: ReadonlyArray<{ expiresAt: number }>, now = Date.now(), cap = MAX_UNCLAIMED_MS): Date => {
   if (!transfers.length) return new Date(now);
   const latest = Math.max(...transfers.map((transfer) => transfer.expiresAt)) + DAY_MS;
-  return new Date(Math.min(latest, now + MAX_UNCLAIMED_MS));
+  return new Date(Math.min(latest, now + cap));
 };
 
 /** Legacy v1 metadata: 24h after its expiry, never more than 7 days after creation. */
