@@ -11,7 +11,6 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 // The mutable module object: a namespace import would be a copy and could not be patched.
-// eslint-disable-next-line
 const tls = require('tls') as { connect: (...args: unknown[]) => Socket };
 
 export type Hit = { host: string; method: string; path: string; headers: IncomingMessage['headers']; body: string };
