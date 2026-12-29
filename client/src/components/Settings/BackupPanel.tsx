@@ -5,7 +5,7 @@ import { RecoveryKeyNotSavedError, checkVaultPassphrase, confirmationMatches, do
 export const WEB_NEVER_RECOVERABLE = [
   'Messages and calls after your last backup.',
   'Everything, if you lose both the 24 words and the backup files. Nobody, not even K3NCRYPT, can open a backup without the words.',
-  'Files people sent you (the file itself expires on the server after 24 hours).',
+  'Files people sent you (the file itself expires on the server after 1, 3 or 7 days, as the sender chose).',
   'Messages that were still waiting to send when you backed up.',
   'Your passphrase and this browser’s settings (set them again when you restore).',
 ];

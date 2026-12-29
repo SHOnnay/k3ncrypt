@@ -34,3 +34,8 @@ it('shows the key and backup actions, the not-yet-backed-up state and the never-
   expect(markup).not.toContain('recovery-words');
   expect(markup).not.toMatch(/Restore from backup/);
 });
+
+it('says how long a sent file stays on the server for every choice the sender has', () => {
+  const files = WEB_NEVER_RECOVERABLE.find(item => item.startsWith('Files people sent you'));
+  expect(files).toContain('1, 3 or 7 days'); expect(files).not.toContain('24 hours');
+});

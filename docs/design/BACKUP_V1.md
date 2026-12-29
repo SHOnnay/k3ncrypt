@@ -12,7 +12,7 @@ Status: spec + fixtures + Android build (2026-12-01). Web: export is implemented
 ## Never recoverable (shown in plain words in Settings › Backup)
 1. Messages and calls after the last history export.
 2. Anything, if both the 24 words and the backup files are lost. Nobody, including K3NCRYPT, can open a backup without the words.
-3. Files people sent you (only the encrypted link is kept; the file itself expires on the server after 24 hours).
+3. Files people sent you (only the encrypted link is kept; the file itself expires on the server after 1, 3 or 7 days, as the sender chose).
 4. Messages that were still waiting to be sent when the backup was made (they are not resent after a restore, to avoid duplicates).
 5. Your app lock, fingerprint and screenshot settings (set them again on the new phone).
 
