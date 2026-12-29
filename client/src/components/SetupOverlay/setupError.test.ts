@@ -37,6 +37,11 @@ describe('safe setup error feedback', () => {
     expect(setupErrorMessage(Object.assign(new Error(), { name: 'QuotaExceededError' }), 'contact')).toContain('secure storage');
   });
 
+  it('says plainly that a browser could not be registered and that nothing was lost', () => {
+    const message = setupErrorMessage(Object.assign(new Error('x'), { name: 'DeviceRegistrationUnconfirmedError' }), 'contact');
+    expect(message).toContain('could not finish registering this browser'); expect(message).toContain('still saved');
+  });
+
   it('does not reflect untrusted response text in generic failures', () => {
     const message = setupErrorMessage(new Error('room capability: secret'), 'join');
     expect(message).not.toContain('secret');

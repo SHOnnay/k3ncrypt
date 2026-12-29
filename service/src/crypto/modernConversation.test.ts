@@ -34,7 +34,7 @@ jest.mock('../api/prekeys', () => ({
 // account does not stand in for an identity signer.
 jest.mock('../devices/bootstrap', () => ({
     bootstrapFirstDevice: jest.fn(async (_signer: unknown, input: { deviceId: string; deviceIdentityReference: string }) => ({
-        accountIdentityReference: 'account-test', deviceId: input.deviceId, deviceIdentityReference: input.deviceIdentityReference, trustEpoch: 0,
+        accountIdentityReference: 'account-test', deviceId: input.deviceId, deviceIdentityReference: input.deviceIdentityReference, trustEpoch: 1,
     })),
 }));
 Object.assign(globalThis, { window: { btoa: (value: string) => Buffer.from(value, 'binary').toString('base64'), atob: (value: string) => Buffer.from(value, 'base64').toString('binary') } });
@@ -2936,3 +2936,24 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
     });
 });
 
+describe('registration of this browser while opening a chat', () => {
+    it('a refused signup is an error, and the next attempt registers the same device instead of reporting a false success', async () => {
+        const { bootstrapFirstDevice } = jest.requireMock('../devices/bootstrap') as { bootstrapFirstDevice: jest.Mock };
+        jest.mocked(publishVodozemacBundle).mockResolvedValue({ address: localAddress, renewalProof: 'r'.repeat(43) });
+        jest.mocked(fetchVodozemacBundle).mockResolvedValue(bundle);
+        const storage = new Storage(); bootstrapFirstDevice.mockClear();
+        // The relay gives no proof to a device it does not know.
+        const proof = jest.spyOn(DeviceProofClient.prototype, 'acquire').mockRejectedValue(Object.assign(new Error('refused'), { status: 403 }));
+        const open = async (): Promise<void> => {
+            const conversation = new ModernConversation(storage, loader, fakeTransport().transport);
+            try { await conversation.connect(room, key(9)); } finally { conversation.close(); }
+        };
+        bootstrapFirstDevice.mockRejectedValueOnce(Object.assign(new Error('Rate limit exceeded'), { status: 429 }));
+        await expect(open()).rejects.toMatchObject({ status: 429 });
+        await open();
+        expect(bootstrapFirstDevice).toHaveBeenCalledTimes(2);
+        expect(bootstrapFirstDevice.mock.calls[1][1].deviceId).toBe(bootstrapFirstDevice.mock.calls[0][1].deviceId);
+        proof.mockClear(); await open(); // registered now: nothing more is asked
+        expect(bootstrapFirstDevice).toHaveBeenCalledTimes(2); expect(proof).not.toHaveBeenCalled();
+    });
+});

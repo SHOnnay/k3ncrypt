@@ -22,6 +22,8 @@ export const setupErrorMessage = (error: unknown, action: SetupAction, context: 
       ? `K3NCRYPT is receiving requests too quickly. Wait about ${seconds} seconds, then retry.`
       : 'K3NCRYPT is receiving requests too quickly. Wait a moment, then retry.';
   }
+  // A fixed text of our own, with nothing from the server in it.
+  if (value.name === 'DeviceRegistrationUnconfirmedError') return 'K3NCRYPT could not finish registering this browser. Your keys and chats are still saved here. Check the device clock, then try again.';
   if (status === 503) return 'K3NCRYPT is starting or its secure storage is unavailable. Wait a moment, then retry.';
   if (status === 404 || status === 502 || status === 504 || error instanceof TypeError) {
     return 'Could not reach the K3NCRYPT service. Check your connection, then retry.';

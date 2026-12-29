@@ -151,13 +151,14 @@ export class SecureStorageDeviceLifecyclePersistence implements DeviceLifecycleP
             await this.writeAtomic(id, expected, highwater, expected, bytes({ version: 1, highestEpoch: epoch, commitment }));
         });
     }
-    public async initialize(scope: string, list: DeviceList): Promise<LifecycleStateSnapshot> {
+    /** `replaceUnconfirmed`: the relay has now confirmed the device, so a first list still at epoch 0 (never valid on the relay) gives way. */
+    public async initialize(scope: string, list: DeviceList, replaceUnconfirmed = false): Promise<LifecycleStateSnapshot> {
         return this.lock(scope).runExclusive(async () => {
         const id = await canonicalIdentityRecordId(scope);
         const expected = await this.storage.read(RECORD_TYPE, id);
         const expectedHighwater = await this.storage.read(HIGHWATER_RECORD_TYPE, id);
         const existing = await this.readRecord(scope);
-        if (existing) {
+        if (existing && !(replaceUnconfirmed && existing.state.list.epoch === 0 && existing.authorizations.length === 0)) {
             return existing.state;
         }
         const normalized = createDeviceList(list);
