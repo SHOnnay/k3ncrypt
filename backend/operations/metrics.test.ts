@@ -34,3 +34,13 @@ test('the snapshot holds only fixed counter names and numbers: no identifiers ca
   const leaves = (value: unknown): unknown[] => value && typeof value === 'object' ? Object.values(value).flatMap(leaves) : [value];
   expect(leaves(response.body).every((leaf) => leaf === null || typeof leaf === 'number')).toBe(true);
 });
+
+test('K3-209 D: files counters appear only while a files cluster is configured, and count by amount', async () => {
+  const names = ['files_store_unavailable', 'files_global_cap_refused', 'files_orphan_chunks_deleted'];
+  const set = { K3NCRYPT_FILES_MONGO_URI: 'mongodb://127.0.0.1:1', K3NCRYPT_FILES_MONGO_DB_NAME: 'k3n_files' };
+  countEvent('files_orphan_chunks_deleted', 3); countEvent('files_store_unavailable');
+  for (const name of names) expect((await metricsSnapshot()).events).not.toHaveProperty(name);
+  Object.assign(process.env, set);
+  try { expect((await metricsSnapshot()).events).toMatchObject({ files_store_unavailable: 1, files_global_cap_refused: 0, files_orphan_chunks_deleted: 3 }); }
+  finally { for (const name of Object.keys(set)) delete process.env[name]; }
+});

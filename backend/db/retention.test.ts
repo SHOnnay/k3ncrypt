@@ -1,4 +1,4 @@
-import { DAY_MS, MAX_UNCLAIMED_MS, attachmentPurgeAt, ledgerPurgeAt, unclaimedPurgeAt } from './retention';
+import { DAY_MS, FILES_LEDGER_MAX_MS, MAX_UNCLAIMED_MS, attachmentPurgeAt, ledgerPurgeAt, unclaimedPurgeAt } from './retention';
 
 // P0-2 (owner decision): hard-delete transfer metadata 24h after the transfer completes,
 // and never keep unclaimed transfer metadata longer than 7 days (the mailbox TTL).
@@ -13,6 +13,11 @@ describe('transfer metadata retention rules', () => {
 
   it('never lets a v2 ledger outlive 7 days, even with a bad expiry', () => {
     expect(ledgerPurgeAt([{ expiresAt: now + 30 * DAY_MS }], now).getTime()).toBe(now + MAX_UNCLAIMED_MS);
+  });
+
+  it('K3-209 D: a files-cluster ledger may live 8 days, so a 7-day file still says "expired" on day 8', () => {
+    expect(ledgerPurgeAt([{ expiresAt: now + 7 * DAY_MS }], now, FILES_LEDGER_MAX_MS).getTime()).toBe(now + 8 * DAY_MS);
+    expect(ledgerPurgeAt([{ expiresAt: now + 30 * DAY_MS }], now, FILES_LEDGER_MAX_MS).getTime()).toBe(now + 8 * DAY_MS);
   });
 
   it('purges legacy v1 metadata 24h after expiry, capped at 7 days after creation', () => {

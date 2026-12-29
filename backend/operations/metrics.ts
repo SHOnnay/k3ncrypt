@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'crypto';
 import db from '../db';
+import { filesStoreConfigured } from '../db/filesDb';
 import { LINK_COLLECTION, OFFLINE_MESSAGE_COLLECTION } from '../db/const';
 import { STORAGE_CAPS } from '../db/storageCaps';
 import { privateCallWakeCounters } from '../push/callWake';
@@ -25,7 +26,8 @@ export const metricsSnapshot = async (): Promise<Record<string, unknown>> => {
   const size = async (name: string): Promise<number | null> => database ? database.collection(name).estimatedDocumentCount().catch(() => null) : null;
   return {
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
-    events: eventCounts(),
+    // K3-209 D counters show only on a relay that has a files cluster.
+    events: Object.fromEntries(Object.entries(eventCounts()).filter(([name]) => !name.startsWith('files_') || filesStoreConfigured())),
     wake: database ? { message: privateWakeCounters(database), call: privateCallWakeCounters(database) } : null,
     storage: {
       waitingEnvelopes: { count: await size(OFFLINE_MESSAGE_COLLECTION), cap: STORAGE_CAPS.offlineGlobal },
