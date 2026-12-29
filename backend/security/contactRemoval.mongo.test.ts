@@ -169,4 +169,49 @@ suite('remove contact: route revocation, mailbox purge and silent discard', () =
     const gone = await request(base).delete(revokePath(other.r, other.q)).set(await headers(other.remover, other.r, other.q)).expect(410);
     expect(gone.body).toEqual({ status: 'gone' });
   }, 30000);
+
+  const record = (r: Room) => database.collection('links').findOne({ hash: r.channel });
+  const publications = (r: Room) => database.collection('prekey_bundles').countDocuments({ channel: r.channel });
+
+  test('K3-802: a deleted chat keeps no record of who was in it, still answers "gone", and admits nobody', async () => {
+    const s = await scene();
+    await request(base).delete(`/api/chat-link/${s.r.channel}`).set('X-K3ncrypt-Control-Capability', s.r.capability).expect(200);
+    const left = (await record(s.r))!;
+    expect(left).toMatchObject({ hash: s.r.channel, deleted: true, routingOwnershipVersion: 1 });
+    expect(left.routingOwners).toBeUndefined();
+    const text = JSON.stringify(left);
+    for (const a of [s.peer, s.remover]) for (const id of [a.id, a.account.accountIdentityReference, a.identity.ed25519, a.fingerprint]) expect(text).not.toContain(id);
+    expect(await publications(s.r)).toBe(0);
+    expect(await database.collection(PUSH_ROUTES).countDocuments({ 'routes.key': s.key })).toBe(0);
+    // Waiting mail is not touched here: it keeps its own 7-day limit.
+    expect(await mail(s.r, s.q.address)).toBe(1);
+    await request(base).get(`/api/chat-link/status/${s.r.channel}`).set('X-K3ncrypt-Control-Capability', s.r.capability).expect(410);
+    const gone = await request(base).delete(revokePath(s.r, s.q)).set(await headers(s.remover, s.r, s.q)).expect(410);
+    expect(gone.body).toEqual({ status: 'gone' });
+    for (const [a, route] of [[s.peer, s.p], [s.remover, s.q]] as const) expect((await join(a, s.r, route)).joined.status).toBeUndefined();
+    expect((await record(s.r))!.routingOwners).toBeUndefined();
+  }, 30000);
+
+  test('K3-802: the record goes only when both have removed the chat; a repeat then answers "gone"', async () => {
+    const s = await scene();
+    await request(base).delete(revokePath(s.r, s.q)).set(await headers(s.remover, s.r, s.q)).expect(200);
+    // One side only: the chat of the other person is untouched, however long they stay away.
+    const half = (await record(s.r))!;
+    expect(half.deleted).toBe(false); expect(half.routingOwners).toHaveLength(2);
+    expect(half.routingOwners.find((owner: { address: string }) => owner.address === s.p.address).state).toBe('active');
+    expect(await publications(s.r)).toBe(2);
+
+    await request(base).delete(revokePath(s.r, s.p)).set(await headers(s.peer, s.r, s.p)).expect(200);
+    const left = (await record(s.r))!;
+    expect(left.deleted).toBe(true); expect(left.routingOwners).toBeUndefined();
+    expect(await publications(s.r)).toBe(0);
+    for (const [a, route] of [[s.peer, s.p], [s.remover, s.q]] as const) await request(base).delete(revokePath(s.r, route)).set(await headers(a, s.r, route)).expect(410);
+  }, 30000);
+
+  test('K3-802: a room with one owner is not closed when that owner leaves', async () => {
+    const a = await actor(), r = await room(), route = await publication(a, r.channel);
+    expect((await join(a, r, route)).joined.status).toBe('accepted');
+    await request(base).delete(revokePath(r, route)).set(await headers(a, r, route)).expect(200);
+    expect(await record(r)).toMatchObject({ deleted: false, routingOwners: [{ state: 'revoked' }] });
+  }, 30000);
 });

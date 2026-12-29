@@ -5,7 +5,7 @@ import { authorizeRoomControl, isValidRoomId, readControlCapability } from '../.
 import { durableDeviceTrustAuthority } from '../../security/durableDeviceTrust';
 import type { DeviceAuthorizationProof } from '../../security/deviceTrust';
 import { bindVerifiedRouting, durableRoutingEnabled, RoutingAuthorizationError, routingOwnershipStore, routingContinuation } from '../../security/routingOwnership';
-import { purgeRemovedRoute } from '../../security/contactRemoval';
+import { closeRoomLeftByBoth, purgeRemovedRoute } from '../../security/contactRemoval';
 import { countEvent } from '../../operations/metrics';
 import { validBundle } from './prekeys';
 
@@ -72,11 +72,13 @@ router.post('/:address/prekeys', controlRateLimit, handler(async req => {
  * Remove contact: a device withdraws its own address from the room. Repeatable (the client retries until it sees 200 or 410).
  * Afterwards the relay accepts and drops the other participant's mail for this address, keeps no mail or wake route for it,
  * and never admits it to the room again. 410 means the room itself is already gone.
+ * Once both participants have removed each other, the room is closed and the record of who was in it is dropped.
  */
 router.delete('/:address', controlRateLimit, handler(async req => {
   const a = await proven(req, true); if (a.participant !== a.address) throw new RoutingAuthorizationError();
   await a.store.revoke(a.channel, a.address, a.routingProof, a.device, a.until);
   await purgeRemovedRoute(a.channel, a.address);
+  await closeRoomLeftByBoth(a.channel);
   countEvent('contact_removed');
   return { status: 'revoked' };
 }));
