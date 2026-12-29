@@ -6,7 +6,7 @@ import { authoritativeTerminal, conversationDiagnostic, conversationEligibility,
 import { classifySafeDiagnostic, type SafeDiagnosticCode } from '../product/safeDiagnostics';
 import { LocalCallHistory, buildCallHistory, type CallHistoryEntry } from '../product/callHistory';
 import { recordCallFailure } from '../calls/callFailureCode';
-import { callIceConfig, callRelayForCall } from '../calls/connectionHelper';
+import { callConnectionConfig, relayFailureMessage } from '../calls/connectionHelper';
 import { CallWakeCoordinator } from '../calls/callWake';
 import { contactDisplayName, type UnlockPhase } from '../content/copy';
 import { readFileDetails, rememberFileDetails, type FileDetails } from '../product/fileDetails';
@@ -60,6 +60,8 @@ const MUX_STAGE1_ENABLED = (() => {
 
 const callSetupFailure = (error: unknown): { kind: 'verification-required' | 'media-denied' | 'media-failed' | 'signaling-failed'; message: string } => {
   // M3c: code first; message text only for untagged errors.
+  const relayMessage = relayFailureMessage(error);
+  if (relayMessage) return { kind: 'signaling-failed', message: relayMessage };
   const checkKind = checkFailureKind(error);
   if (checkKind) return { kind: 'verification-required', message: checkKind === 'number-changed' ? CALLS_PAUSED_NUMBER_CHANGED : CHECK_BEFORE_CALLING };
   const source = error instanceof Error ? error.message.toLowerCase() : '';
@@ -519,12 +521,7 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     callNegotiator.current?.dispose();
     callNegotiator.current = new ProductionCallNegotiator(receiver.composition, new BrowserCallTransport(), async () => {
       // Read per call, so turning the connection helper on applies to the next call (Calls milestone 3).
-      const webrtc = getRuntimeConfig().webrtc;
-      const preferences = privacyPreferencesRef.current;
-      const relay = preferences.connectionHelper ? await callRelayForCall(conversation) : [];
-      // TURN stays off until the relay is configured; only a real turn:/turns: server counts.
-      setTurnConfigured(relay.some((server) => [server.urls].flat().some((url) => typeof url === 'string' && /^turns?:/.test(url))));
-      return callIceConfig(webrtc.iceServers, preferences.connectionHelper, webrtc.connectionHelper, relay, preferences.alwaysRelayCalls, webrtc.iceTransportPolicy);
+      return callConnectionConfig(conversation, getRuntimeConfig().webrtc, privacyPreferencesRef.current, setTurnConfigured);
     });
     modernCallCompositionRef.current = receiver.composition;
     setModernCallComposition(receiver.composition);
@@ -1682,6 +1679,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // wait (up to 60 s) for their phone to wake and unlock before placing the invite. Never delays a call to someone who is present.
   const callWake = useRef(new CallWakeCoordinator());
   const placeInvite = useCallback(async (conversation: ModernConversation, composition: AuthenticatedCallComposition, mediaMode?: 'video'): Promise<void> => {
+    // "Always relay calls" with no relay: stop before the contact's phone rings. The connection itself checks again.
+    if (privacyPreferencesRef.current.alwaysRelayCalls) await callConnectionConfig(conversation, getRuntimeConfig().webrtc, privacyPreferencesRef.current, setTurnConfigured);
     const decision = await callWake.current.prepare(conversation, () => {
       setCallActive(true); setIsIncomingCall(false); setCallWasOutgoing(true); setCallLifecycleState('ringing');
       setCallStatus('Calling… their phone may need to wake');

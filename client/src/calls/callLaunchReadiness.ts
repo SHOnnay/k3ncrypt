@@ -1,3 +1,4 @@
+import { relayFailureMessage } from './connectionHelper';
 import type { CallLifecycleState } from '@chat-e2ee/service';
 
 export type CallLaunchBlockReason =
@@ -56,6 +57,8 @@ export const CHECK_BEFORE_CALLING = 'Check this contact before calling.';
 export const CALLS_PAUSED_NUMBER_CHANGED = 'Calls are paused until you check the new security number.';
 
 export const callStartFailureMessage = (error: unknown, media: 'audio' | 'video'): string => {
+  const relayMessage = relayFailureMessage(error);
+  if (relayMessage) return relayMessage;
   const kind = checkFailureKind(error);
   if (kind === 'number-changed') return CALLS_PAUSED_NUMBER_CHANGED;
   if (kind === 'check-required') return CHECK_BEFORE_CALLING;

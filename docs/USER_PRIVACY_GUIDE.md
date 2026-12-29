@@ -12,7 +12,7 @@ The server does not receive message plaintext, attachment plaintext, message enc
 
 ## Calls and relay servers
 
-To help calls connect across different networks, your device asks Cloudflare for its public internet address before a call (the connection helper, on by default). If a direct connection still fails, the call goes through a relay server (ExpressTURN or Cloudflare, depending on the server's setup). That relay then sees both devices' IP addresses and when and how long you talked, but never what is said: call audio and video stay end-to-end encrypted. You can turn the helper off (calls may then only work on the same network), or turn on "Always relay calls" so your contact never sees your IP address. Details: `docs/NETWORK_PRIVACY.md`.
+To help calls connect across different networks, your device asks Cloudflare for its public internet address before a call (the connection helper, on by default). If a direct connection still fails, the call goes through a relay server (ExpressTURN or Cloudflare, depending on the server's setup). That relay then sees both devices' IP addresses and when and how long you talked, but never what is said: call audio and video stay end-to-end encrypted. You can turn the helper off (calls may then only work on the same network), or turn on "Always relay calls" so your contact never sees your IP address. On the web, a call then stops if the relay cannot be reached. The Android app still connects directly in that case, so the contact may see your address. Details: `docs/NETWORK_PRIVACY.md`.
 
 ## Your responsibilities
 

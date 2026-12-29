@@ -1,3 +1,5 @@
+import { CALL_RELAY_UNAVAILABLE, CallRelayUnavailableError } from './connectionHelper';
+
 /**
  * Part A2 bug 6: which path a call setup failure took, as a fixed code. Only our own fixed error strings
  * and DOMException names are mapped; no message text, device label or identifier is kept.
@@ -19,6 +21,7 @@ const SAFE_NAME = /^[A-Za-z]{1,40}Error$/;
 
 export const callFailureCode = (error: unknown): string => {
   if (!(error instanceof Error)) return 'CALL_OTHER';
+  if (error instanceof CallRelayUnavailableError) return CALL_RELAY_UNAVAILABLE;
   const match = PATTERNS.find(([pattern]) => pattern.test(error.message));
   if (match) return match[1];
   return SAFE_NAME.test(error.name) && error.name !== 'Error' ? `CALL_OTHER_${error.name}` : 'CALL_OTHER';

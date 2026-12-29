@@ -1,3 +1,5 @@
+import { callFailureCode } from './callFailureCode';
+import { CallRelayUnavailableError, RELAY_NEEDS_HELPER_MESSAGE, RELAY_UNAVAILABLE_MESSAGE } from './connectionHelper';
 import { callAttemptClearsError, callLaunchBlockMessage, callStartFailureMessage, getCallLaunchBlockReason, terminalCallStatusMessage, terminalCallRetryable, type CallLaunchReadinessInput } from './callLaunchReadiness';
 
 const verifiedConnected: CallLaunchReadinessInput = {
@@ -76,6 +78,14 @@ describe('call failures are classified by code', () => {
     const error = Object.assign(new Error('microphone permission denied'), { safeDiagnosticCode: 'VERIFICATION_REQUIRED' });
     expect(callStartFailureMessage(error, 'audio')).toBe('Check this contact before calling.');
   });
+});
+
+it('K3-803: says plainly that the call was not relayed, for audio and video', () => {
+  for (const media of ['audio', 'video'] as const) {
+    expect(callStartFailureMessage(new CallRelayUnavailableError(true), media)).toBe(RELAY_UNAVAILABLE_MESSAGE);
+    expect(callStartFailureMessage(new CallRelayUnavailableError(false), media)).toBe(RELAY_NEEDS_HELPER_MESSAGE);
+  }
+  expect(callFailureCode(new CallRelayUnavailableError(true))).toBe('CALL_RELAY_UNAVAILABLE');
 });
 
 describe('callAttemptClearsError', () => {

@@ -10,7 +10,7 @@ jest.mock('../common/StatusPill.css', () => ({}));
 jest.mock('../common/ThemeSwitcher.css', () => ({}));
 jest.mock('../ChatList/ChatListScreen.css', () => ({}));
 const state = { channelHash: 'room', profileDisplayName: 'Alice', protocolMode: 'modern', ownFingerprint: 'local-identity', accountState: 'ready', conversations: [], syncStatus: 'ready', sessionHealth: 'healthy', permissionStatus: { microphone: 'unknown', camera: 'denied' }, privacyPreferences: { notificationsEnabled: true, notificationMode: 'generic', blurSensitiveContent: false, mutedConversations: [] } };
-const render = (initialView: 'privacy' | 'devices' | 'network' | 'verification' | 'advanced') => renderToStaticMarkup(createElement(SettingsPanel, { isOpen: true, initialView, onClose: () => undefined }));
+const render = (initialView: 'privacy' | 'devices' | 'network' | 'verification' | 'advanced' | 'calls') => renderToStaticMarkup(createElement(SettingsPanel, { isOpen: true, initialView, onClose: () => undefined }));
 beforeEach(() => mockChat.mockReturnValue(state));
 it('separates implemented preferences from fixed properties and permission reports', () => {
   const markup = render('privacy');
@@ -53,6 +53,17 @@ it('identifies this device by full identity instead of a routing address and nev
   expect(markup).not.toContain('Approved device'); expect(markup).toContain('Revoked'); expect(markup).toContain('confirmation needed');
   expect((markup.match(/>Revoke<\/button>/g) ?? []).length).toBe(1);
   expect(markup).toContain('Adding another device isn’t available');
+});
+it('K3-803: "Always relay calls" can always be turned off again, even when no relay answered or the helper is off', () => {
+  const calls = (connectionHelper: boolean, alwaysRelayCalls: boolean, turnConfigured = false) => {
+    mockChat.mockReturnValue({ ...state, turnConfigured, privacyPreferences: { ...state.privacyPreferences, connectionHelper, alwaysRelayCalls } });
+    return render('calls').match(/<input[^>]*aria-label="Always relay calls"[^>]*>/)?.[0];
+  };
+  expect(calls(true, true)).toContain('checked'); expect(calls(true, true)).not.toContain('disabled');
+  expect(calls(false, true)).toContain('checked'); expect(calls(false, true)).not.toContain('disabled');
+  expect(calls(false, false, true)).toContain('disabled');
+  expect(calls(true, false)).toBeUndefined();
+  calls(true, true); expect(render('calls')).toContain('If the relay can’t be reached, the call doesn’t start.');
 });
 it('does not invent an empty device list on read failure', () => {
   expect(render('devices')).toContain('Device list unavailable');
