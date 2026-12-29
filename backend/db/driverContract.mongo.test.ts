@@ -117,7 +117,7 @@ suite('MongoDB driver contract', () => {
   });
 
   describe('connecting', () => {
-    const { host } = new URL(uri!); const port = Number(host.split(':')[1]);
+    const port = Number(uri?.match(/:(\d+)/)?.[1]); // also evaluated when the suite is skipped
     let proxy: Server; let open: Socket[] = [];
     beforeAll(async () => {
       proxy = createServer((socket) => { const up = connect(port, '127.0.0.1'); open.push(socket, up); socket.pipe(up).pipe(socket); for (const s of [socket, up]) s.on('error', () => undefined); });
