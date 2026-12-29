@@ -1,6 +1,7 @@
 import { onSafe, type Ack } from './safeAck';
 import { recordAdmittedPushRoute } from '../push/privateWake';
 import { requestCallWake, validWakeId } from '../push/callWake';
+import { diagnose } from '../operations/eventCounters';
 import { countEvent } from '../operations/metrics';
 import { authorizeCurrentRouting, bindVerifiedRouting, boundRoutingDevice, currentRoutingIdentity, durableRoutingEnabled, routingOwnershipStore, routingState, routingStateBindsDevice } from '../security/routingOwnership';
 import { randomUUID } from 'crypto';
@@ -666,7 +667,7 @@ export const registerMultiplexedRelay = (socket: CustomSocket, io: MuxServer): v
       recordAdmittedPushRoute(db.getDatabase(), { account: socket.accountIdentityReference, device: socket.deviceId, epoch: socket.deviceTrustEpoch,
         room: roomId, address: routingAddress, control: body.controlCapability as string, routingProof: body.routingProof as string,
         current: () => locallyOwnsSubscription(socket, admission.next) });
-    } else console.log('push_route_capture_skipped', { reason: 'no-device-auth', transport: 'mux' });
+    } else diagnose('push_route_capture_skipped', { reason: 'no-device-auth', transport: 'mux' });
   }, ack, 'Room subscription rejected.'));
 
   onSafe(socket, 'mux-unsubscribe', (payload: unknown, ack: Ack) => enqueue(socket, async () => {

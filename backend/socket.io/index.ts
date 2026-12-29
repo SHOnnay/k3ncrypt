@@ -1,3 +1,4 @@
+import { addressKey } from '../security/addressKey';
 import { admitSocket, clientAddress } from './socketLimits';
 import { Server, Socket } from "socket.io";
 import connectionListener from "./listeners";
@@ -68,7 +69,7 @@ export const initSocket = (server) => {
   installMaintenanceSocketGuards(io);
   // M3e: at most MAX_SOCKETS_PER_ADDRESS concurrent sockets per client address.
   io.use((socket, next) => {
-    const release = admitSocket(clientAddress(socket.request));
+    const release = admitSocket(addressKey(clientAddress(socket.request)));
     if (!release) { next(new Error('Too many connections from this network.')); return; }
     socket.once('disconnect', release);
     next();
