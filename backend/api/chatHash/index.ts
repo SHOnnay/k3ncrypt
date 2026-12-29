@@ -14,6 +14,8 @@ import {
   isValidRoomId,
   readControlCapability,
 } from '../../security/controlCapability';
+import { clearClosedRoom } from '../../security/roomCleanup';
+import { operationalLog } from '../../operations/logger';
 import prekeysRouter from './prekeys';
 import routingRouter from './routing';
 
@@ -91,6 +93,9 @@ router.delete(
       if (req.query.pendingInvitation !== 'true') return res.status(400).send({ error: 'Invalid pending invitation operation' });
       if (!await db.revokePendingInvitation(channel)) return res.status(409).send({ error: 'Invitation is joined or its pending state cannot be established safely.' });
     } else await db.updateOneFromDb({ hash: channel }, { deleted: true }, LINK_COLLECTION);
+    const database = db.getDatabase();
+    // The room is already closed: a failure here only leaves its record for a later cleanup, so the caller still gets "ok".
+    if (database) await clearClosedRoom(database, channel).catch(() => operationalLog('error', 'closed_room_not_cleared'));
     return res.send({ status: "ok" });
   })
 );

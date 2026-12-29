@@ -1,6 +1,7 @@
 import db from '../db';
 import { OFFLINE_MESSAGE_COLLECTION } from '../db/const';
 import { withdrawWakeRoute } from '../push/authenticatedWakeRoutes';
+import { closeIfLeftByBoth } from './roomCleanup';
 import getClientInstance from '../socket.io/clients';
 import { relayServer } from '../socket.io';
 import { legacyRoomOwner, muxRoomOwner, releaseMuxRoomOwner } from '../socket.io/multiplexed';
@@ -21,4 +22,13 @@ export const purgeRemovedRoute = async (channel: string, address: string): Promi
   const server = relayServer();
   const legacy = server ? legacyRoomOwner(channel, address, server) : undefined;
   if (legacy) { getClientInstance().deleteClient(address, channel, legacy.id); legacy.disconnect(true); }
+};
+
+/**
+ * Both participants have removed each other, each with its own device proof. Neither address can ever be admitted again, so
+ * the room is closed and its record cleared. A repeated removal then answers 410, which clients already treat as done.
+ */
+export const closeRoomLeftByBoth = async (channel: string): Promise<void> => {
+  const database = db.getDatabase();
+  if (database) await closeIfLeftByBoth(database, channel);
 };

@@ -7,6 +7,7 @@ import { initPrivateNetworkRelay } from './backend/privateNetwork/relay';
 import { validateProductionConfig } from './backend/security/productionConfig';
 import { operationalLog } from './backend/operations/logger';
 import { startPrivateWakeWorker } from './backend/push/privateWake';
+import { startRoomCleanup } from './backend/security/roomCleanup';
 import { startSelfKeepAlive } from './backend/operations/selfKeepAlive';
 import { callRelayProvider } from './backend/socket.io/callRelayCredentials';
 
@@ -38,10 +39,12 @@ void (async () => {
   // Content-free push wake-ups. Returns a no-op unless K3NCRYPT_FCM_ENABLED=true and the credentials are present.
   const database = db.getDatabase();
   const stopWakes = database ? startPrivateWakeWorker(database) : () => undefined;
+  // K3-802: clears records of rooms nobody can enter any more. A no-op unless K3NCRYPT_ROOM_CLEANUP=on.
+  const stopCleanup = database ? startRoomCleanup(database) : () => undefined;
   // Keeps a free instance awake through its own public health URL; a no-op unless K3NCRYPT_SELF_KEEPALIVE_URL is set.
   const stopKeepAlive = startSelfKeepAlive();
   // Do NOT add SIGTERM/SIGINT listeners here: any listener replaces Node's default exit-on-signal.
-  server.once('close', () => { stopWakes(); stopKeepAlive(); });
+  server.once('close', () => { stopWakes(); stopCleanup(); stopKeepAlive(); });
 })().catch((error: unknown) => {
   operationalLog('error', 'startup_failed', { errorType: error instanceof Error ? error.name : 'unknown' });
   process.exitCode = 1;

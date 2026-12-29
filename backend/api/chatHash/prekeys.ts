@@ -61,6 +61,12 @@ const authorize = async (channel: unknown, capability: string | undefined): Prom
   return !!room && !room.deleted && !room.expired;
 };
 
+const expiredInvitation = async (channel: unknown, capability: string | undefined): Promise<boolean> => {
+  if (!isValidRoomId(channel) || !isValidControlCapability(capability)) return false;
+  const room = await authorizeRoomControl(channel, capability);
+  return !!room && room.expired && !room.deleted;
+};
+
 const ready = (): boolean => db.prekeyStorageReady();
 
 router.post('/', controlRateLimit, asyncHandler(async (req, res) => {
@@ -68,7 +74,11 @@ router.post('/', controlRateLimit, asyncHandler(async (req, res) => {
   db.cleanupExpiredPrekeyBundles();
   const channel = req.params.channel;
   const capability = readControlCapability(req);
-  if (!await authorize(channel, capability) || !validBundle(req.body)) return res.status(400).send({ error: 'Invalid pre-key bundle' });
+  if (!await authorize(channel, capability) || !validBundle(req.body)) {
+    // K3-802: a cleared invitation answers like any expired one, and only to a holder of the room capability.
+    if (await expiredInvitation(channel, capability)) return res.status(410).send({ error: 'Invitation expired or already accepted' });
+    return res.status(400).send({ error: 'Invalid pre-key bundle' });
+  }
   if (!await db.reserveInvitationPublication(channel)) return res.status(410).send({ error: 'Invitation expired or already accepted' });
   const address = randomUUID();
   const renewalProof = randomBytes(32).toString('base64url');
