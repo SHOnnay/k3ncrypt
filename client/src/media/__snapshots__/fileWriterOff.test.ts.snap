@@ -1,0 +1,539 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`writer flag off: requests are the ones sent before the flag existed a file of 1 bytes 1`] = `
+{
+  "failure": undefined,
+  "phase": "WaitingForRecipient",
+  "reference": "k3ncrypt-file-v2:{"version":2,"context":{"conversationId":"00000000-0000-4000-8000-000000000001","senderParticipantId":"00000000-0000-4000-8000-000000000002","recipientParticipantId":"00000000-0000-4000-8000-000000000003","senderIdentityReference":"K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA","recipientIdentityReference":"K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB","transferId":"00000000-0000-4000-8000-000000000004","fileSize":1,"chunkSize":262144,"chunkCount":1},"key":"HyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4","createdAt":1700000000000,"expiresAt":1700086400000}",
+  "requests": [
+    {
+      "body": "{"version":2,"binding":{"conversationId":"00000000-0000-4000-8000-000000000001","senderParticipantId":"00000000-0000-4000-8000-000000000002","recipientParticipantId":"00000000-0000-4000-8000-000000000003","senderIdentityReference":"K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA","recipientIdentityReference":"K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB"},"fileSize":1}",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:create",
+      },
+      "method": "POST",
+      "url": "https://relay.invalid/api/attachments/v2/create",
+    },
+    {
+      "body": null,
+      "headers": {
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:read",
+      },
+      "method": "GET",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004",
+    },
+    {
+      "body": "text a26150dc42fd540adb62ce41b6859e7544d20ccc246c742fab5b691423df2fbb",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/manifest",
+    },
+    {
+      "body": "17 bytes 612264d5847e45b6164e17e20b6be3da414ba480f8ef8b54639aa8f3febb59da",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "XV5fYGFiY2RlZmdo",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/0",
+    },
+    {
+      "body": null,
+      "headers": {
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "POST",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/complete",
+    },
+  ],
+}
+`;
+
+exports[`writer flag off: requests are the ones sent before the flag existed a file of 262151 bytes 1`] = `
+{
+  "failure": undefined,
+  "phase": "WaitingForRecipient",
+  "reference": "k3ncrypt-file-v2:{"version":2,"context":{"conversationId":"00000000-0000-4000-8000-000000000001","senderParticipantId":"00000000-0000-4000-8000-000000000002","recipientParticipantId":"00000000-0000-4000-8000-000000000003","senderIdentityReference":"K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA","recipientIdentityReference":"K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB","transferId":"00000000-0000-4000-8000-000000000004","fileSize":262151,"chunkSize":262144,"chunkCount":2},"key":"HyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4","createdAt":1700000000000,"expiresAt":1700086400000}",
+  "requests": [
+    {
+      "body": "{"version":2,"binding":{"conversationId":"00000000-0000-4000-8000-000000000001","senderParticipantId":"00000000-0000-4000-8000-000000000002","recipientParticipantId":"00000000-0000-4000-8000-000000000003","senderIdentityReference":"K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA","recipientIdentityReference":"K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB"},"fileSize":262151}",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:create",
+      },
+      "method": "POST",
+      "url": "https://relay.invalid/api/attachments/v2/create",
+    },
+    {
+      "body": null,
+      "headers": {
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:read",
+      },
+      "method": "GET",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004",
+    },
+    {
+      "body": "text 507bb7297ac5ed3eec52e5be79ea829818386fe28ef6867bbed69a3c82752dbb",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/manifest",
+    },
+    {
+      "body": "262160 bytes 58522733d0268e7d94afb1dd3a975ba65fc9b34f19cdb3341cb3ca7ebb09baca",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "XV5fYGFiY2RlZmdo",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/0",
+    },
+    {
+      "body": "23 bytes 4c9df70921fd68153cbf6cc6e3f9d69542cd6caadc3822108150b36a9fd029c0",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "fH1-f4CBgoOEhYaH",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/1",
+    },
+    {
+      "body": null,
+      "headers": {
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "POST",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/complete",
+    },
+  ],
+}
+`;
+
+exports[`writer flag off: requests are the ones sent before the flag existed a file of 8388608 bytes 1`] = `
+{
+  "failure": undefined,
+  "phase": "WaitingForRecipient",
+  "reference": "k3ncrypt-file-v2:{"version":2,"context":{"conversationId":"00000000-0000-4000-8000-000000000001","senderParticipantId":"00000000-0000-4000-8000-000000000002","recipientParticipantId":"00000000-0000-4000-8000-000000000003","senderIdentityReference":"K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA","recipientIdentityReference":"K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB","transferId":"00000000-0000-4000-8000-000000000004","fileSize":8388608,"chunkSize":262144,"chunkCount":32},"key":"HyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4","createdAt":1700000000000,"expiresAt":1700086400000}",
+  "requests": [
+    {
+      "body": "{"version":2,"binding":{"conversationId":"00000000-0000-4000-8000-000000000001","senderParticipantId":"00000000-0000-4000-8000-000000000002","recipientParticipantId":"00000000-0000-4000-8000-000000000003","senderIdentityReference":"K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA","recipientIdentityReference":"K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB"},"fileSize":8388608}",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:create",
+      },
+      "method": "POST",
+      "url": "https://relay.invalid/api/attachments/v2/create",
+    },
+    {
+      "body": null,
+      "headers": {
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:read",
+      },
+      "method": "GET",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004",
+    },
+    {
+      "body": "text 736cbcf65119c807fea0b6c86873b2f064bfd2ad39f88277116d3e01b40bbca1",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/manifest",
+    },
+    {
+      "body": "262160 bytes 87209a22e4aa41da2513a89364650ed7b73440d6974c019e4104667621c5a378",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "XV5fYGFiY2RlZmdo",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/0",
+    },
+    {
+      "body": "262160 bytes 7e0f48c663cb95a24d25d4134975546f99897ce228311095cd4f2b61a3cc5cae",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "fH1-f4CBgoOEhYaH",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/1",
+    },
+    {
+      "body": "262160 bytes ddc0a5630b61c7c1e24bb5364f971ab6dcb102882e200e01732cbceaa2651492",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "m5ydnp-goaKjpKWm",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/2",
+    },
+    {
+      "body": "262160 bytes 9d43b0292c24d4c66d1c2503c1490aada5436f739413714a155ef0c1276b27ba",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "uru8vb6_wMHCw8TF",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/3",
+    },
+    {
+      "body": "262160 bytes c00fcdce36775a584842043784488f90bc0637f73880c61155c92a06efc4330d",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "2drb3N3e3-Dh4uPk",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/4",
+    },
+    {
+      "body": "262160 bytes 08bdcef04be164f513a8d4892d89cf6bbc13c8051fefd21facc0ddf0a70c68bf",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "-Pn6-_z9_v8AAQID",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/5",
+    },
+    {
+      "body": "262160 bytes 2fc752b2134196b84242a5233a4cb2c16360aeb3162a7a04ce09b7d9297dce6b",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "FxgZGhscHR4fICEi",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/6",
+    },
+    {
+      "body": "262160 bytes 138c14f1fead3f91167f4172cabd5ac432cd680264da81a4fa6846b1b1322677",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "Njc4OTo7PD0-P0BB",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/7",
+    },
+    {
+      "body": "262160 bytes 13168ef95e44016770829c37630e6648718f111963420bf9ad442faee9a9d833",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "VVZXWFlaW1xdXl9g",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/8",
+    },
+    {
+      "body": "262160 bytes e2dc087a10fb6c1ea4b584e4da08d8aa6e01e1c34fe74f051c2395e426fcfee8",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "dHV2d3h5ent8fX5_",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/9",
+    },
+    {
+      "body": "262160 bytes 9150ece5b4c145b78a2cb9a9df481fb205fe8e9c7014b2e88380da01a4dbf11d",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "k5SVlpeYmZqbnJ2e",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/10",
+    },
+    {
+      "body": "262160 bytes 7578850b8520e80068123df4c248731cdc35b6f147e9f2301eb17f06369c947b",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "srO0tba3uLm6u7y9",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/11",
+    },
+    {
+      "body": "262160 bytes 6ca906c0f93eaf04cb88cc66bf6ba692682551dcd9a683884179c22ce0fa479f",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "0dLT1NXW19jZ2tvc",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/12",
+    },
+    {
+      "body": "262160 bytes 0183344354078219a32e31b3e2e6005b5e4ce4db14288eea555d5fd30f401173",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "8PHy8_T19vf4-fr7",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/13",
+    },
+    {
+      "body": "262160 bytes 4dd2567a0289aa750327f4660948110e334c97a0b407cd8796222e7f8e0ef2fc",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "DxAREhMUFRYXGBka",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/14",
+    },
+    {
+      "body": "262160 bytes aec000e355131d114ed10992b5cd780ccdeaf4fc020acb60f7f020d574a5c112",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "Li8wMTIzNDU2Nzg5",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/15",
+    },
+    {
+      "body": "262160 bytes d9416edbe985f593e4e79f6b6534a3bf5942070f2ee8c75fca76ead35745b978",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "TU5PUFFSU1RVVldY",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/16",
+    },
+    {
+      "body": "262160 bytes 9e5051d8df7c673eee5112293a9cc4e697e3e3574c78c1c834c800fb4f491668",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "bG1ub3BxcnN0dXZ3",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/17",
+    },
+    {
+      "body": "262160 bytes bbf935690737bb7a7316296b397e1a2315a08944709b99b4a6e21f1b8e01d280",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "i4yNjo-QkZKTlJWW",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/18",
+    },
+    {
+      "body": "262160 bytes 478ea69cf05b7860aaaae7cd34763f9fe0212ba8b1ddfc2011e151b04f8d25b5",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "qqusra6vsLGys7S1",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/19",
+    },
+    {
+      "body": "262160 bytes 54aec28c7963eff0ef8f9402714e88c7d4cf806bdfa603c81f7b271d03f69827",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "ycrLzM3Oz9DR0tPU",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/20",
+    },
+    {
+      "body": "262160 bytes 869e409c5c41c7183702a50e25b05ed640d1aceb33b4ee026965da747c2a3159",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "6Onq6-zt7u_w8fLz",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/21",
+    },
+    {
+      "body": "262160 bytes 6777ca19a445cd8f1512b9b2e7a7305edd948b95d0105ce3dc45630b12b3e583",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "BwgJCgsMDQ4PEBES",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/22",
+    },
+    {
+      "body": "262160 bytes 3de73f96a85c3f594e0ae4a9b5992f2491535bde1d46913d7ca3ee4c879f6eb7",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "JicoKSorLC0uLzAx",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/23",
+    },
+    {
+      "body": "262160 bytes f4ca29ca6244ca9b673699b492640f197c918867ea3f2e5aa259f09bcbc3c5c0",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "RUZHSElKS0xNTk9Q",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/24",
+    },
+    {
+      "body": "262160 bytes 69c7e7b9d06c0aed4123125c6e592619621208e37c9a7f6016345827377cd7e4",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "ZGVmZ2hpamtsbW5v",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/25",
+    },
+    {
+      "body": "262160 bytes b4beacf10603bf1e817eed7c5351f4afedb16afd75b493d6f91fa795d4db4bb5",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "g4SFhoeIiYqLjI2O",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/26",
+    },
+    {
+      "body": "262160 bytes 743d55db15bc55f1ed65599ee03eb101560492bb8188e23e6498ab82566dcde4",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "oqOkpaanqKmqq6yt",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/27",
+    },
+    {
+      "body": "262160 bytes f23780f5bfc6dc49975d874c0f241bff27fae78c1d4f01be5dc79e5da6adfc6e",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "wcLDxMXGx8jJysvM",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/28",
+    },
+    {
+      "body": "262160 bytes dd39aff7233808af458a770651ee2ff40fe53cd4541e8f8b4b74a0184e13025e",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "4OHi4-Tl5ufo6err",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/29",
+    },
+    {
+      "body": "262160 bytes 37ea88dee51d5236b8eafa626590824bf852462295e3753d1fb0ed18f6366235",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "_wABAgMEBQYHCAkK",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/30",
+    },
+    {
+      "body": "262160 bytes dbebf189492cfe18f406bd70328d501a5f038d89428ec9b50f08d7c2ef835f56",
+      "headers": {
+        "Content-Type": "application/octet-stream",
+        "X-K3ncrypt-File-Nonce": "Hh8gISIjJCUmJygp",
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "PUT",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/chunks/31",
+    },
+    {
+      "body": null,
+      "headers": {
+        "X-K3ncrypt-File-Version": "2",
+        "X-Proof": "attachment:write",
+      },
+      "method": "POST",
+      "url": "https://relay.invalid/api/attachments/v2/00000000-0000-4000-8000-000000000004/complete",
+    },
+  ],
+}
+`;
+
+exports[`writer flag off: requests are the ones sent before the flag existed a file over 8 MiB is refused before any request 1`] = `
+{
+  "failure": "File must be between 1 byte and 8 MiB.",
+  "phase": "Failed",
+  "reference": undefined,
+  "requests": [],
+}
+`;
