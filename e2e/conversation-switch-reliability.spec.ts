@@ -108,6 +108,7 @@ async function timed<T>(label: string, operation: () => Promise<T>): Promise<T> 
 }
 
 const passphrase = 'alpha-family-existing-account-2026';
+const MUX = process.env.PLAYWRIGHT_MUX_STAGE1 === 'true';
 const jpeg20KiB = (): Buffer => {
   const base = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCwAA//2Q==', 'base64');
   const targetSize = 20 * 1024;
@@ -227,7 +228,12 @@ test('three profiles preserve room ownership through 20 switch rounds, 20 KiB fi
   const openCaraCandidate = alice.locator('.conversation-row').filter({ hasText: 'Cara' }).click();
   await Promise.race([candidateRequested, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Candidate did not request a device proof within 30 seconds.')), 30000))]);
   console.log('MUX_CANDIDATE', 'proof-request-blocked');
-  await expect(alice.locator('.chat-header')).toContainText('Opening Cara');
+  if (MUX) {
+    // Cara's chat is already joined on the shared connection: it opens at once, with the proof request still blocked.
+    await expect(alice.locator('.chat-header')).toContainText('Cara');
+    await expect(alice.locator('.conversation-row.active')).toContainText('Cara');
+    await expect(alice.locator('.chat-header')).not.toContainText('Opening');
+  } else await expect(alice.locator('.chat-header')).toContainText('Opening Cara');
   await alice.locator('.conversation-row').filter({ hasText: 'Bob' }).click();
   await expect(alice.locator('.chat-header')).toContainText('Bob');
   await expect(alice.locator('.chat-header')).not.toContainText('Opening Cara');
