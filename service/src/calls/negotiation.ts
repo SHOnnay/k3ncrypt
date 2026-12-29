@@ -2,7 +2,7 @@ import { testDiagnosticsEnabled } from '../utils/testDiagnostics';
 import type { AuthenticatedCallComposition } from './composition';
 import type { CallSession, CallSignal } from './contracts';
 import { CallMediaController, type CaptureKind } from './media';
-import type { CallMediaConnection, CallTransport, WebRtcConfigProvider } from './webrtc';
+import type { CallMediaConnection, CallMediaState, CallTransport, WebRtcConfigProvider } from './webrtc';
 import { traceIceTiming } from './iceTiming';
 
 type Description = { type: 'offer' | 'answer'; sdp: string };
@@ -36,6 +36,14 @@ const callStabilityDiagnostic = (stage: 'failure-handler-entered' | 'cleanup-tri
   console.info(`k3ncrypt-call-stability:${stage}`, { reason });
 };
 
+/**
+ * K3-108: how long an ICE failure is held back while the call has never connected. The browser reports `failed` as soon
+ * as every candidate it has so far failed. With relay-only that takes milliseconds: TURN refuses the peer's private
+ * address, and the peer's relay candidate is still on its way. A late candidate restarts the checks on the same
+ * connection. Counted from the first failure and never extended; it fits inside CALL_SETUP_AFTER_ACCEPT_MS.
+ */
+const LATE_CANDIDATE_GRACE_MS = 10_000;
+
 /** Browser media adapter: authenticated signaling enters here only after call composition validation. */
 export class ProductionCallNegotiator {
   private readonly connections = new Map<string, CallMediaConnection>();
@@ -49,6 +57,9 @@ export class ProductionCallNegotiator {
   private readonly listenerCleanup = new Map<string, Array<() => void>>();
   private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly restartAttempted = new Set<string>();
+  private readonly everConnected = new Set<string>();
+  /** K3-108: one window per call, from its first early failure. `timer` is unset once the window has passed. */
+  private readonly failureGrace = new Map<string, { failed: boolean; timer?: ReturnType<typeof setTimeout> }>();
   private readonly pendingOffers = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
   private readonly generations = new Map<string, number>();
@@ -204,7 +215,9 @@ export class ProductionCallNegotiator {
       if (connection.onRemoteStream) cleanups.push(connection.onRemoteStream((remote) => { if (this.connections.get(session.callId) !== connection) return; this.remoteStreams.set(session.callId, remote); this.mediaListeners.forEach((listener) => listener({ callId: session.callId, local, remote })); }));
       cleanups.push(connection.onStateChange((state) => {
         if (this.connections.get(session.callId) !== connection) return;
-        this.mediaListeners.forEach((listener) => listener({ callId: session.callId, local, remote: this.remoteStreams.get(session.callId), state }));
+        const report = (): void => this.mediaListeners.forEach((listener) => listener({ callId: session.callId, local, remote: this.remoteStreams.get(session.callId), state }));
+        if (this.holdEarlyFailure(session.callId, state, () => { report(); void this.fail(session.callId); })) return;
+        report();
         if (state === 'reconnecting') {
           const localParticipant = session.participants[0]?.participantId;
           const remoteParticipant = session.participants[1]?.participantId;
@@ -239,6 +252,24 @@ export class ProductionCallNegotiator {
       if (this.pendingOffers.delete(session.callId)) void this.beginOffer(session.callId).catch(() => this.fail(session.callId));
     } catch (error) { await connection.close().catch(() => undefined); this.media.release(); throw error; }
   }
+  /**
+   * True when `state` is a failure that late remote candidates may still repair. Only before the first connection, and
+   * only once the remote description is applied (without it no candidate can help). The connection and its ICE policy
+   * are never replaced, so relay-only stays relay-only.
+   */
+  private holdEarlyFailure(callId: string, state: CallMediaState, giveUp: () => void): boolean {
+    const grace = this.failureGrace.get(callId);
+    if (state === 'connected') { this.everConnected.add(callId); this.clearFailureGrace(callId); return false; }
+    if (state !== 'failed') { if (grace) grace.failed = false; return false; }
+    if (this.everConnected.has(callId) || !this.remoteDescriptionReady.has(callId)) return false;
+    if (grace) { grace.failed = true; return grace.timer !== undefined; }
+    const started: { failed: boolean; timer?: ReturnType<typeof setTimeout> } = { failed: true };
+    // A check still running at the deadline may finish; if it fails, that failure is no longer held back.
+    started.timer = setTimeout(() => { started.timer = undefined; if (started.failed) giveUp(); }, LATE_CANDIDATE_GRACE_MS);
+    this.failureGrace.set(callId, started);
+    return true;
+  }
+  private clearFailureGrace(callId: string): void { const timer = this.failureGrace.get(callId)?.timer; if (timer) clearTimeout(timer); this.failureGrace.delete(callId); }
   private async connected(callId: string): Promise<void> { const session = await this.require(callId); if (session.state === 'connecting') await this.calls.service.event(callId, 'connected'); }
   private async fail(callId: string): Promise<void> { callStabilityDiagnostic('failure-handler-entered', 'peer-failed'); const session = await this.calls.service.get(callId); // Through the composition: it must learn the call is over, or it stays busy and rejects the next call.
     if (session && !['ended', 'failed', 'cancelled', 'rejected', 'expired'].includes(session.state)) await this.calls.terminateLocally(callId); callStabilityDiagnostic('cleanup-trigger', 'peer-failed'); await this.cleanup(callId); }
@@ -250,7 +281,7 @@ export class ProductionCallNegotiator {
     try { await cleaning; }
     finally { if (this.cleanups.get(callId) === cleaning) this.cleanups.delete(callId); }
   }
-  private async cleanupOnce(callId: string): Promise<void> { this.generations.set(callId, (this.generations.get(callId) ?? 0) + 1); const connection = this.connections.get(callId); this.connections.delete(callId); this.pendingOffers.delete(callId); this.restartAttempted.delete(callId); this.queued.delete(callId); this.remoteDescriptionReady.delete(callId); this.firstRemoteCandidateTimed.delete(callId); const timer = this.reconnectTimers.get(callId); if (timer) clearTimeout(timer); this.reconnectTimers.delete(callId); this.listenerCleanup.get(callId)?.forEach((cleanup) => cleanup()); this.listenerCleanup.delete(callId); await connection?.close(); this.localStreams.delete(callId); this.remoteStreams.delete(callId); this.media.release(); this.mediaListeners.forEach((listener) => listener({ callId })); }
+  private async cleanupOnce(callId: string): Promise<void> { this.generations.set(callId, (this.generations.get(callId) ?? 0) + 1); const connection = this.connections.get(callId); this.connections.delete(callId); this.pendingOffers.delete(callId); this.restartAttempted.delete(callId); this.everConnected.delete(callId); this.clearFailureGrace(callId); this.queued.delete(callId); this.remoteDescriptionReady.delete(callId); this.firstRemoteCandidateTimed.delete(callId); const timer = this.reconnectTimers.get(callId); if (timer) clearTimeout(timer); this.reconnectTimers.delete(callId); this.listenerCleanup.get(callId)?.forEach((cleanup) => cleanup()); this.listenerCleanup.delete(callId); await connection?.close(); this.localStreams.delete(callId); this.remoteStreams.delete(callId); this.media.release(); this.mediaListeners.forEach((listener) => listener({ callId })); }
   private async flush(callId: string, connection: CallMediaConnection): Promise<void> { const list = this.queued.get(callId) ?? []; this.queued.delete(callId); for (const item of list) await connection.addIceCandidate(item); }
   private async require(callId: string): Promise<CallSession> { const session = await this.calls.service.get(callId); if (!session || (session.expiresAt <= Date.now() && ['idle', 'inviting', 'ringing', 'accepted', 'connecting'].includes(session.state))) throw new Error('Call has expired.'); return session; }
 }
