@@ -1,12 +1,13 @@
 import { openAttachmentChunk, openAttachmentManifest, sealAttachmentChunk, sealAttachmentManifest } from '../attachments/portableAead';
 import { decodeAttachmentManifest, encodeAttachmentManifest, type AttachmentManifestV2 } from '../attachments/portableManifest';
-import { FILE_LIMITS as L, b64, unb64, wire, sealed, sameBinding, parseFileReference, serializeFileReference, type FileBinding, type FileReference, type FileStatus, type WireObject } from './protocol';
+import { FILE_LIMITS as L, LARGE_FILE_LIMITS, b64, fileLifetime, unb64, wire, sealed, sameBinding, parseFileReference, serializeFileReference, type FileBinding, type FileReference, type FileRetentionDays, type FileStatus, type WireObject } from './protocol';
 import { FileTransferState, type FileProgress } from './state';
 export interface FileSource { size: number; name: string; type: string; read(offset: number, length: number): Promise<Uint8Array>; }
 export interface SealedFileCache { get(index: string): Promise<WireObject | undefined>; put(index: string, value: WireObject): Promise<void>; clear(): Promise<void>; }
 export interface FileOutput<T> { write(bytes: Uint8Array): Promise<void>; finish(manifest: AttachmentManifestV2): Promise<T>; discard(): Promise<void>; }
 export interface FileGateway {
-    create(binding: FileBinding, size: number, signal: AbortSignal): Promise<FileStatus>;
+    /** retentionDays only for a 3 or 7-day choice: a relay without the files cluster refuses the field itself. */
+    create(binding: FileBinding, size: number, signal: AbortSignal, retentionDays?: FileRetentionDays): Promise<FileStatus>;
     status(id: string, signal: AbortSignal): Promise<FileStatus>;
     /** onBytes reports request bytes sent so far, so upload progress follows bytes (Part A2). */
     put(id: string, index: 'manifest' | number, value: WireObject, signal: AbortSignal, onBytes?: (sent: number) => void): Promise<FileStatus>;
@@ -16,6 +17,8 @@ export interface FileGateway {
     /** Sender: cancel. Recipient (K3-209): release the relay copy after a verified download; same DELETE request. */
     cancel(id: string): Promise<void>;
 }
+/** K3-209 D: without largeFiles a send is exactly the 8 MiB / 1 day one, whatever retentionDays says. */
+export interface FileSendOptions { largeFiles?: boolean; retentionDays?: FileRetentionDays; }
 interface Pending { source: FileSource; reference: FileReference; key: Uint8Array; cache: SealedFileCache; produced: Set<string>; }
 const checkStatus = (r: FileReference, s: FileStatus): void => {
     if (s.version !== 2 || (!sameBinding(s.context, r.context) || s.context.transferId !== r.context.transferId || s.context.fileSize !== r.context.fileSize || s.context.chunkSize !== r.context.chunkSize || s.context.chunkCount !== r.context.chunkCount) || s.createdAt !== r.createdAt || s.expiresAt !== r.expiresAt) throw new Error('File binding rejected.');
@@ -23,6 +26,7 @@ const checkStatus = (r: FileReference, s: FileStatus): void => {
     if (s.state === 'canceled') throw new Error('File canceled.');
     if (!Array.isArray(s.indices) || new Set(s.indices).size !== s.indices.length || s.indices.some(i => !Number.isInteger(i) || i < 0 || i >= r.context.chunkCount)) throw new Error('File state rejected.');
 };
+const tag = (e: unknown, name: string): unknown => e && typeof e === 'object' ? (e as Record<string, unknown>)[name] : undefined;
 /** Key remains in this process only; cache holds sealed objects only. Each retry queries authenticated server truth. */
 export class FileTransferWorkflow {
     readonly state: FileTransferState;
@@ -30,27 +34,28 @@ export class FileTransferWorkflow {
     private controller?: AbortController;
     private running = false;
     private failureStage = 'FILE_PREFLIGHT_FAILED';
-    constructor(private readonly gateway: FileGateway, private readonly authority: (verified: boolean, refresh?: boolean) => Promise<FileBinding>, private readonly cacheFactory: () => Promise<SealedFileCache>, private readonly publish: (reference: string, binding: FileBinding) => Promise<void>, changed: (progress: FileProgress) => void = () => {}) { this.state = new FileTransferState(changed); }
+    constructor(private readonly gateway: FileGateway, private readonly authority: (verified: boolean, refresh?: boolean) => Promise<FileBinding>, private readonly cacheFactory: (size: number) => Promise<SealedFileCache>, private readonly publish: (reference: string, binding: FileBinding) => Promise<void>, changed: (progress: FileProgress) => void = () => {}) { this.state = new FileTransferState(changed); }
     private fence(g: number): void { if (!this.state.live(g) || this.controller?.signal.aborted) throw new Error('File canceled.'); }
-    async send(source: FileSource): Promise<void> {
+    async send(source: FileSource, options: FileSendOptions = {}): Promise<void> {
         if (this.running) throw new Error('Another file operation is active.');
         this.failureStage = 'FILE_PREFLIGHT_FAILED';
         await this.forget();
         this.controller = new AbortController(); const g = this.state.begin(source.size, source.name); this.running = true;
         let allocatedCache: SealedFileCache | undefined; let createdId: string | undefined;
         try {
-            if (!Number.isSafeInteger(source.size) || source.size < 1 || source.size > L.MAX_FILE_SIZE) throw new Error('File must be between 1 byte and 8 MiB.');
+            const largest = options.largeFiles ? LARGE_FILE_LIMITS.MAX_FILE_SIZE : L.MAX_FILE_SIZE;
+            if (!Number.isSafeInteger(source.size) || source.size < 1 || source.size > largest) throw new Error(`File must be between 1 byte and ${largest / (1024 * 1024)} MiB.`);
             const binding = await this.authority(true, true); this.fence(g); // fresh from the server once per transfer
-            const cache = await this.cacheFactory(); allocatedCache = cache; this.fence(g);
+            const cache = await this.cacheFactory(source.size); allocatedCache = cache; this.fence(g);
             this.failureStage = 'FILE_CREATE_FAILED';
-            const created = await this.gateway.create(binding, source.size, this.controller.signal); createdId = created.context?.transferId; this.fence(g);
+            const { created, days, keptOneDay } = await this.create(g, binding, source.size, options.largeFiles ? options.retentionDays ?? 1 : 1); createdId = created.context?.transferId; this.fence(g);
             const key = crypto.getRandomValues(new Uint8Array(32));
             const reference: FileReference = { version: 2, context: created.context, key: b64(key), createdAt: created.createdAt, expiresAt: created.expiresAt };
             // Strict reference validation also verifies the server's geometry; sender identities must match local authority.
-            serializeFileReference(reference); if (!sameBinding(binding, created.context)) throw new Error('File binding rejected.');
+            serializeFileReference(reference); if (created.context.fileSize !== source.size || created.expiresAt !== created.createdAt + fileLifetime(days)) throw new Error('Invalid file reference.'); if (!sameBinding(binding, created.context)) throw new Error('File binding rejected.');
             this.pending = { source, reference, key, cache, produced: new Set() };
             const manifest = decodeAttachmentManifest(encodeAttachmentManifest({ filename: source.name, mimeType: source.type, fileSize: source.size, chunkSize: created.context.chunkSize, chunkCount: created.context.chunkCount, createdAt: created.createdAt, expiresAt: created.expiresAt }));
-            this.state.details(g, source.size, manifest.filename);
+            this.state.details(g, source.size, manifest.filename, keptOneDay);
             this.failureStage = 'FILE_PREFLIGHT_FAILED';
             this.pending.produced.add('manifest');
             await cache.put('manifest', wire(await sealAttachmentManifest(key, created.context, manifest))); this.fence(g);
@@ -59,6 +64,18 @@ export class FileTransferWorkflow {
             if (!this.pending && this.state.value.phase !== 'WaitingForRecipient') { await allocatedCache?.clear().catch(() => undefined); if (createdId) await this.gateway.cancel(createdId).catch(() => undefined); }
             this.failed(g, e);
         } finally { this.running = false; }
+    }
+    /**
+     * 1 day is asked for by leaving the field out, so the request suits every relay. When the relay refuses a 3 or 7-day
+     * choice (`limits`: the choice is off, or there is no files cluster), the file is sent once more for 1 day.
+     */
+    private async create(g: number, binding: FileBinding, size: number, days: FileRetentionDays): Promise<{ created: FileStatus; days: FileRetentionDays; keptOneDay: boolean }> {
+        const signal = this.controller!.signal;
+        if (days !== 1) {
+            try { return { created: await this.gateway.create(binding, size, signal, days), days, keptOneDay: false }; }
+            catch (e) { if (tag(e, 'safeDiagnosticCode') !== 'FILE_LIMITS_REFUSED' || size > L.MAX_FILE_SIZE) throw e; this.fence(g); }
+        }
+        return { created: await this.gateway.create(binding, size, signal), days: 1, keptOneDay: days !== 1 };
     }
     async retry(): Promise<void> {
         if (this.running || !this.pending || this.state.value.phase !== 'Failed' || !this.state.value.retryable) return;
@@ -140,7 +157,7 @@ export class FileTransferWorkflow {
                 this.failureStage = 'FILE_SAVE_FAILED';
                 this.fence(g); const result = await output.finish(manifest); this.fence(g); this.state.move(g, 'Complete', total);
                 // K3-209 option A: the verified file is saved, so release the relay copy (frees the sender's quota).
-                // Best effort and not awaited: an old relay refuses it and the file then expires after 24 h as before.
+                // Best effort and not awaited: an old relay refuses it and the file then expires on its own as before.
                 // The relay keeps the copy readable for a 10-minute grace window, so a save that fails later can fetch again.
                 void this.gateway.cancel(r.context.transferId).catch(() => undefined);
                 return result;
@@ -155,10 +172,10 @@ export class FileTransferWorkflow {
         const restart = reason.toLowerCase().includes('cache unavailable');
         const unsupported = reason === 'Secure file storage unavailable.';
         const retryable = !!this.pending && !expired && !unsupported && !restart && /network|fetch|temporarily|storage unavailable|rate limit/i.test(reason);
-        const failure = restart ? 'Sealed file cache was lost. Select the original file again to start a new transfer.' : unsupported ? 'This browser cannot safely stream attachments.' : /8 MiB/.test(reason) ? 'File must be between 1 byte and 8 MiB.' : expired ? 'File expired.' : /quota/i.test(reason) ? 'File storage quota reached.' : /space|full|quotaexceeded/i.test(reason) ? 'Not enough local storage.' : /verification|identity|contact|binding/i.test(reason) ? 'Verified unchanged contact required.' : retryable ? 'Network unavailable. Retry this transfer in this session.' : 'File transfer failed. Select the file again to restart.';
-        const tagged = e && typeof e === 'object' && 'safeDiagnosticCode' in e && typeof e.safeDiagnosticCode === 'string' ? e.safeDiagnosticCode : undefined;
+        const failure = restart ? 'Sealed file cache was lost. Select the original file again to start a new transfer.' : unsupported ? 'This browser cannot safely stream attachments.' : /^File must be between/.test(reason) ? reason : expired ? 'File expired.' : /quota/i.test(reason) ? 'File storage quota reached.' : /space|full|quotaexceeded/i.test(reason) ? 'Not enough local storage.' : /verification|identity|contact|binding/i.test(reason) ? 'Verified unchanged contact required.' : retryable ? 'Network unavailable. Retry this transfer in this session.' : 'File transfer failed. Select the file again to restart.';
+        const code = tag(e, 'safeDiagnosticCode'); const tagged = typeof code === 'string' ? code : undefined; const retryAt = tag(e, 'retryAt');
         const diagnosticCode = tagged ?? (expired ? 'FILE_TRANSFER_EXPIRED' : /canceled/i.test(reason) ? 'FILE_TRANSFER_CANCELED' : /identity|contact|binding|verification/i.test(reason) ? 'VERIFICATION_REQUIRED' : /rate limit/i.test(reason) ? 'FILE_RATE_LIMITED' : this.failureStage);
-        this.state.move(g, restart ? 'RestartRequired' : expired ? 'Expired' : 'Failed', undefined, failure, retryable, diagnosticCode);
+        this.state.move(g, restart ? 'RestartRequired' : expired ? 'Expired' : 'Failed', undefined, failure, retryable, diagnosticCode, typeof retryAt === 'number' ? retryAt : undefined);
         if (restart) void this.release(true).catch(() => undefined);
     }
     cancel(): void { this.state.cancel(); this.controller?.abort(); void this.release(true).catch(() => undefined); }
