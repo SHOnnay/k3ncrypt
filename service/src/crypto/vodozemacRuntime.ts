@@ -30,6 +30,8 @@ export interface OutboundSessionInitialization {
     conversationId: string;
     recipientIdentityKey: string;
     recipientOneTimeKey: string;
+    /** K3-308 honouring: the stored session this one replaces in the same commit (already retired in memory). */
+    replacesStoredSession?: ArrayBuffer;
 }
 export type OutboundAcceptanceUpdateBuilder = (
     envelope: import('../core/contracts').EncryptedEnvelope,
@@ -656,9 +658,12 @@ export class VodozemacRuntime {
                     }
                     expectedAccount = await this.storage.read('vodozemac-account', 'local');
                     expectedSession = await this.storage.read('vodozemac-session', conversationId);
-                    if (!expectedAccount || expectedSession) throw new Error('The initial outbound session state changed.');
+                    if (!expectedAccount || !equalBytes(expectedSession, initialization.replacesStoredSession)) throw new Error('The initial outbound session state changed.');
                     // Account session creation may consume or otherwise update pre-key state.
                     mayNeedRestore = true;
+                    // This runs without the person sending anything, possibly long after connect: start from the stored
+                    // account, so keys another open chat added meanwhile are not written over.
+                    if (initialization.replacesStoredSession) identity.lock();
                     const handle = await identity.withAccount(async (account) => {
                         if (!account.createOutboundSession) throw new VodozemacBoundaryError('UNSUPPORTED_PROTOCOL', 'Outbound modern sessions are unavailable.');
                         return account.createOutboundSession(initialization.recipientIdentityKey, initialization.recipientOneTimeKey);

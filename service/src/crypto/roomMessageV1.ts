@@ -13,7 +13,8 @@ export const ROOM_MESSAGE_V1_DOMAIN = 'K3NCRYPT/ROOM-MESSAGE';
 
 /**
  * K3-308 (ADR 0010 Amendment A, accepted 2026-12-07): 'session-start' (kind 4) is the content-free first message of a
- * renewed session. Release N reads it (empty body only); only release N+1 writes it, so the encoder refuses it here.
+ * renewed session, with an empty body. Release N reads it and N+1 writes it, only to a peer device that advertised
+ * `session-repair-auth-v1` (`mayWriteSessionStart`): an older reader would hold it and block the chat.
  */
 export type RoomMessageKind = 'text' | 'attachment-reference' | 'join-introduction' | 'session-start';
 export type RoomMessageDecodeFailure = 'legacy-forbidden' | 'unsupported-version' | 'unsupported-kind' | 'binding-mismatch' | 'authenticated-invalid';
@@ -104,8 +105,6 @@ export const encodeRoomMessageV1 = (message: RoomMessageV1): Uint8Array => {
     const sender = identityBytes(message.senderIdentityReference, 'sender');
     const recipient = identityBytes(message.recipientIdentityReference, 'recipient');
     const event = roomUuidBytes(exactUuid(message.eventId, 'event ID'));
-    // No writer in release N (ADR 0010 A2): N+1 enables it together with the raised minimum version.
-    if (message.kind === 'session-start') throw new RoomMessageDecodeError('unsupported-kind', 'Room message session start is not written by this release.');
     const kind = kindByte(message.kind);
     validateKindPayload(message.kind, message.payload);
     if (sender.byteLength !== CANONICAL_IDENTITY_REFERENCE_BYTES || recipient.byteLength !== CANONICAL_IDENTITY_REFERENCE_BYTES) throw new Error('Room message identity reference is not canonical.');

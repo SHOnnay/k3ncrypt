@@ -99,7 +99,7 @@ export interface ChatContextType {
   profileDisplayName: string;
   accountState: 'checking' | 'new' | 'locked' | 'ready';
   sessionError?: string;
-  /** K3-307: a quiet note in the open chat ("Secure session renewed"). Never a trust change. */
+  /** K3-307/K3-308: a quiet note in the open chat ("Secure session renewed", or "Ask … to update"). Never a trust change. */
   sessionNote?: string;
   /** True once the relay has handed out a real TURN server; "Always relay calls" is hidden until then. */
   turnConfigured?: boolean;
