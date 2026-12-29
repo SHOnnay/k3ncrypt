@@ -96,7 +96,9 @@ suite('signup limit through the real app on real Mongo', () => {
     const stored: unknown[] = []; for (const { name: c } of await database.listCollections().toArray()) stored.push(c, await database.collection(c).find().toArray());
     const { addressKey, addressPrefix } = await import('./addressKey'); const text = JSON.stringify([stored, lines]);
     expect(text).not.toContain('198.51.100'); expect(text).not.toContain(addressKey(addressPrefix('198.51.100.7')));
-    expect(lines).toEqual([]);
+    // The only line allowed is the numbers-only proxy shape (once per process), with exactly these fields.
+    const shape = /^\{"timestamp":"[^"]+","level":"info","event":"proxy_shape","entries":\d+,"clientFromEnd":\d+\}$/;
+    expect(lines.filter((line) => !(Array.isArray(line) && line.length === 1 && shape.test(String(line[0]))))).toEqual([]);
     const metrics = await request(app).get('/api/metrics').set('Authorization', `Bearer ${'m'.repeat(32)}`);
     expect(metrics.body.events).toMatchObject({ signup_accepted: 2, signup_refused_address: 1, signup_refused_global: 1 });
   });
