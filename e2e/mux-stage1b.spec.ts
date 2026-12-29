@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'crypto';
 import { readFile } from 'fs/promises';
-import { connectedPair, create, invite } from './usabilityHelpers';
+import { connectedPair, create, expectFileSent, invite } from './usabilityHelpers';
 
 const verify = async (page: Page): Promise<void> => {
   await page.getByRole('button', { name: 'Open settings' }).click();
@@ -57,15 +57,7 @@ const sendMuxFile = async (sender: Page, name: string, bytes: Buffer): Promise<v
   // 1238e7cf (fix(files): require explicit send for attachments): selection is only a draft until Send file.
   await sender.getByRole('button', { name: 'Send file', exact: true }).click();
   await expect(sender.locator('.media-transfer-status')).toContainText(name, { timeout: 30_000 });
-  const status = sender.locator('.media-transfer-status');
-  try { await expect(status).toContainText('Sent', { timeout: 30_000 }); }
-  catch (error) {
-    const retry = sender.getByRole('button', { name: 'Retry', exact: true });
-    if (!await retry.isVisible().catch(() => false)) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 5_000));
-    await retry.click();
-    await expect(status).toContainText('Sent', { timeout: 30_000 });
-  }
+  await expectFileSent(sender);
 };
 
 const downloadMuxFile = async (recipient: Page, name: string, bytes: Buffer, output: string): Promise<void> => {

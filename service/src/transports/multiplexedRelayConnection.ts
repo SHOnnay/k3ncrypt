@@ -16,7 +16,7 @@ export const MUX_RELAY_MAX_ROOMS = 128;
 const RENEWAL_EARLY_REFRESH_MS = 60_000;
 export type MuxDeviceProofProvider = { acquire(operation: DeviceProofOperation, resource?: DeviceResourceContext): Promise<DeviceProofCarrier> };
 type RoomConfig = { roomId: string; localRoutingAddress: string; peerRoutingAddress: string; controlCapability: string; routingProof: string; protocolFeatures: string[] };
-type RoomState = RoomConfig & { manager: MultiplexedRoomTransportManager; handler?: TransportEnvelopeHandler; nonce?: string; expiresAt?: number; peerFeatures: Set<string>; renewalTimer?: ReturnType<typeof setTimeout>; joining?: Promise<void>; renewalFailures: number; renewalBlocked: boolean; nextRenewalAt?: number; waitingForNetwork: boolean; closed: boolean };
+type RoomState = RoomConfig & { manager: MultiplexedRoomTransportManager; handler?: TransportEnvelopeHandler; nonce?: string; expiresAt?: number; peerFeatures: Set<string>; renewalTimer?: ReturnType<typeof setTimeout>; joining?: Promise<void>; renewalFailures: number; renewalBlocked: boolean; nextRenewalAt?: number; retryAfterUntil?: number; waitingForNetwork: boolean; closed: boolean };
 type Ack = Record<string, unknown> & { error?: string };
 type TestAckInterceptor = (response: Record<string, unknown>, acknowledge?: (response: Record<string, unknown>) => void) => boolean;
 
@@ -38,24 +38,37 @@ export class MultiplexedRelayConnection {
   private readonly onVisibilityChange = (): void => { if (document.visibilityState === 'visible') void this.refreshRooms(); };
   private readonly onOnline = (): void => { void this.refreshRooms(true); };
   private authenticatedGeneration?: string;
-  private authenticating?: Promise<void>;
+  private authenticating?: { generation: string; promise: Promise<void> };
+  /** Requests waiting for an answer. The Socket.IO client never settles them when the connection is lost. */
+  private readonly pendingAcks = new Set<(error: Error) => void>();
+  /** The relay refused this device's authentication and closed the connection; Socket.IO does not reconnect by itself then. */
+  private refusedAuthentications = 0;
+  private authenticationRefused = false;
+  private reopenTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private lastMessageRequestForTest?: { event: string; payload: Record<string, unknown> };
   private readonly diagnostics = { sendAttempts: 0, storedMessages: 0, receivedFrames: 0, acceptedFrames: 0, retryableFrames: 0, acceptedStatuses: 0, rejectedStatuses: 0, subscriptionProofAcquisitions: 0, subscriptionRenewals: 0 };
 
   constructor(socket?: Socket) {
     this.socket = socket ?? socketIOClient(`${configContext().baseUrl}/`, RELAY_SOCKET_OPTIONS);
-    this.socket.on('disconnect', () => {
+    this.socket.on('disconnect', (reason?: unknown) => {
       this.authenticatedGeneration = undefined;
+      this.authenticating = undefined;
       for (const room of this.rooms.values()) {
         if (room.renewalTimer) clearTimeout(room.renewalTimer);
         room.renewalTimer = undefined;
         room.nonce = undefined;
         room.expiresAt = undefined;
         room.peerFeatures.clear();
+        // Work started on the lost connection cannot finish; the next connection starts every chat again. Only a wait
+        // the server asked for is kept.
+        room.joining = undefined;
+        room.nextRenewalAt = room.retryAfterUntil && room.retryAfterUntil > Date.now() ? room.retryAfterUntil : undefined;
       }
+      for (const reject of [...this.pendingAcks]) reject(new MuxConnectionChangedError('Mux relay connection was lost.'));
+      if (reason === 'io server disconnect' && this.authenticationRefused) this.reopenLater();
     });
-    this.socket.on('connect', () => { relayConnected(); void this.restoreRooms(); });
+    this.socket.on('connect', () => { relayConnected(); this.authenticationRefused = false; void this.restoreRooms(); });
     this.socket.on('mux-envelope', (frame: unknown, ack?: (response: Record<string, unknown>) => void) => { void this.acceptEnvelope(frame, ack); });
     this.socket.on('mux-call-signal', (frame: unknown) => { void this.acceptCallSignal(frame); });
     this.socket.on('mux-peer-subscription', (payload: unknown) => this.acceptPeerSubscription(payload));
@@ -80,6 +93,7 @@ export class MultiplexedRelayConnection {
     this.disposed = true;
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
+    if (this.reopenTimer) clearTimeout(this.reopenTimer);
     for (const roomId of [...this.rooms.keys()]) await this.unsubscribe(roomId).catch(() => undefined);
     this.socket.disconnect();
   }
@@ -182,8 +196,26 @@ export class MultiplexedRelayConnection {
     room.nextRenewalAt = undefined;
     room.waitingForNetwork = false;
     if (room.joining) return room.joining;
-    room.joining = this.subscribeState(room);
-    try { await room.joining; } finally { room.joining = undefined; }
+    const operation = this.subscribeState(room);
+    room.joining = operation;
+    try { await operation; }
+    catch (error) {
+      if (!(error instanceof MuxConnectionChangedError) || this.disposed || room.closed) throw error;
+      // The connection was replaced while this chat was joining: go on with the new one, once.
+      await this.ensureSubscribed(room);
+      if (!this.isSubscribed(room)) throw error;
+    } finally { if (room.joining === operation) room.joining = undefined; }
+  }
+
+  private isSubscribed(room: RoomState): boolean {
+    return this.currentGeneration() !== undefined && !!room.nonce && !!room.expiresAt && room.expiresAt > Date.now();
+  }
+
+  /** Waits for this chat's own resubscription (after a drop), as the one-chat transport waits for its rejoin. */
+  private async ensureSubscribed(room: RoomState): Promise<void> {
+    if (this.isSubscribed(room)) return;
+    await this.ensureAuthenticated();
+    if (!this.isSubscribed(room)) await this.renewRoom(room, true);
   }
 
   public async unsubscribe(roomId: string): Promise<void> {
@@ -196,7 +228,9 @@ export class MultiplexedRelayConnection {
     room.waitingForNetwork = false;
     const generation = this.socket.id;
     if (this.socket.connected && generation && this.authenticatedGeneration === generation && room.nonce) {
-      await this.emitAck('mux-unsubscribe', { roomId, connectionGeneration: generation, subscriptionNonce: room.nonce });
+      // A connection lost here ends the subscription too; the chat must still be free to open again.
+      await this.emitAck('mux-unsubscribe', { roomId, connectionGeneration: generation, subscriptionNonce: room.nonce })
+        .catch((error: unknown) => { if (!(error instanceof MuxConnectionChangedError)) { this.rooms.delete(roomId); throw error; } });
     }
     this.rooms.delete(roomId);
   }
@@ -209,26 +243,31 @@ export class MultiplexedRelayConnection {
     const generation = this.socket.id;
     if (!generation) throw new Error('Mux connection generation is unavailable.');
     if (this.authenticatedGeneration === generation) return;
-    if (this.authenticating) { await this.authenticating; if (this.authenticatedGeneration === this.socket.id) return; }
+    // Only an attempt for this same connection is worth waiting for.
+    if (this.authenticating?.generation === generation) return this.authenticating.promise;
     const operation = (async () => {
       const proof = await this.proofProvider!.acquire('relay:connect', { connectionGeneration: generation });
+      // The proof names one connection. Sent on a later one, the relay refuses it and closes that connection.
+      if (this.socket.id !== generation) throw new MuxConnectionChangedError('Mux connection generation changed.');
       const response = await this.emitAck('mux-authenticate', { connectionGeneration: generation, ...proof, proofOperation: 'relay:connect' });
       if (response.status !== 'authenticated' || response.connectionGeneration !== generation || this.socket.id !== generation) throw new Error('Mux device authentication rejected.');
       this.authenticatedGeneration = generation;
+      this.refusedAuthentications = 0;
     })();
-    this.authenticating = operation;
-    try { await operation; } finally { if (this.authenticating === operation) this.authenticating = undefined; }
+    this.authenticating = { generation, promise: operation };
+    try { await operation; } finally { if (this.authenticating?.promise === operation) this.authenticating = undefined; }
   }
 
   private async subscribeState(room: RoomState): Promise<void> {
     if (this.disposed || room.closed || this.rooms.get(room.roomId) !== room) throw new Error('Mux room handle is closed.');
     await this.ensureAuthenticated();
     const generation = this.socket.id;
-    if (!generation || this.authenticatedGeneration !== generation) throw new Error('Mux connection generation changed.');
+    if (!generation || this.authenticatedGeneration !== generation) throw new MuxConnectionChangedError('Mux connection generation changed.');
     const resource = { conversationId: room.roomId, routingAddress: room.localRoutingAddress, peerRoutingAddress: room.peerRoutingAddress, connectionGeneration: generation };
     this.diagnostics.subscriptionProofAcquisitions += 1;
     const proof = await this.proofProvider!.acquire('relay:subscribe', resource);
-    if (this.disposed || room.closed || this.rooms.get(room.roomId) !== room || this.socket.id !== generation) throw new Error('Mux room authorization changed during renewal.');
+    if (this.disposed || room.closed || this.rooms.get(room.roomId) !== room) throw new Error('Mux room authorization changed during renewal.');
+    if (this.socket.id !== generation) throw new MuxConnectionChangedError('Mux connection generation changed.');
     const response = await this.emitAck('mux-subscribe', {
       version: MUX_RELAY_PROTOCOL_VERSION,
       roomId: room.roomId,
@@ -258,6 +297,7 @@ export class MultiplexedRelayConnection {
     if (!wasPresent && room.peerFeatures.size > 0) for (const waiter of [...(this.peerJoinWaiters.get(room.roomId) ?? [])]) waiter();
     room.renewalFailures = 0;
     room.nextRenewalAt = undefined;
+    room.retryAfterUntil = undefined;
     room.waitingForNetwork = false;
     this.scheduleRenewal(room);
     await this.emitAck('mux-mailbox-replay', { version: MUX_RELAY_PROTOCOL_VERSION, roomId: room.roomId, connectionGeneration: generation, subscriptionNonce: room.nonce });
@@ -271,6 +311,8 @@ export class MultiplexedRelayConnection {
   }
 
   private async sendCallSignal(room: RoomState, envelope: EncryptedEnvelope): Promise<TransportSendResult> {
+    // Signals are never stored, so one made during a drop waits for the chat to be back instead of being lost.
+    await this.ensureSubscribed(room);
     if (!room.peerFeatures.has(ROOM_CALL_SIGNAL_V2_FEATURE)) throw new Error('The peer has not negotiated authenticated room call signaling over the multiplexed relay.');
     await this.ensureAuthenticated();
     const generation = this.socket.id;
@@ -537,24 +579,42 @@ export class MultiplexedRelayConnection {
       room.waitingForNetwork = true;
       return;
     }
-    if (room.joining) return room.joining;
-    const operation = this.subscribeState(room).catch((error: unknown) => {
-      if (isTerminalRenewalFailure(error)) {
-        room.renewalBlocked = true;
-        room.nextRenewalAt = undefined;
-        room.waitingForNetwork = false;
-        if (room.renewalTimer) clearTimeout(room.renewalTimer);
-        room.renewalTimer = undefined;
-        room.nonce = undefined;
-        room.expiresAt = undefined;
-        room.peerFeatures.clear();
-        return;
-      }
-      room.renewalFailures += 1;
-      this.scheduleRetry(room, retryDelay(room.renewalFailures, error));
-    }).finally(() => { if (room.joining === operation) room.joining = undefined; });
+    // A first join reports its failure to its own caller; it must not stop the other chats from coming back.
+    if (room.joining) return room.joining.catch(() => undefined);
+    const operation = this.subscribeState(room).catch((error: unknown) => this.renewalFailed(room, error)).finally(() => { if (room.joining === operation) room.joining = undefined; });
     room.joining = operation;
     return operation;
+  }
+
+  private renewalFailed(room: RoomState, error: unknown): void {
+    // The next connection starts this chat again; nothing to schedule here.
+    if (error instanceof MuxConnectionChangedError || room.closed) return;
+    if (isTerminalRenewalFailure(error)) {
+      room.renewalBlocked = true;
+      room.nextRenewalAt = undefined;
+      room.waitingForNetwork = false;
+      if (room.renewalTimer) clearTimeout(room.renewalTimer);
+      room.renewalTimer = undefined;
+      room.nonce = undefined;
+      room.expiresAt = undefined;
+      room.peerFeatures.clear();
+      return;
+    }
+    room.renewalFailures += 1;
+    const retryAfterMs = (error as { retryAfterMs?: number } | undefined)?.retryAfterMs;
+    room.retryAfterUntil = Number.isFinite(retryAfterMs) ? Date.now() + retryAfterMs! : undefined;
+    this.scheduleRetry(room, retryDelay(room.renewalFailures, error));
+  }
+
+  /** After a refused authentication: open a new connection, more slowly each time, and with a new proof. */
+  private reopenLater(): void {
+    if (this.disposed || this.reopenTimer) return;
+    this.refusedAuthentications += 1;
+    this.reopenTimer = setTimeout(() => {
+      this.reopenTimer = undefined;
+      // `active` means a connection attempt is already running: asking again would greet the relay twice.
+      if (!this.disposed && !this.socket.active) this.socket.connect();
+    }, retryDelay(this.refusedAuthentications, undefined));
   }
 
   private scheduleRetry(room: RoomState, delay: number): void {
@@ -570,15 +630,20 @@ export class MultiplexedRelayConnection {
   private async restoreRooms(): Promise<void> {
     this.authenticatedGeneration = undefined;
     if (this.disposed || this.rooms.size === 0 || !this.proofProvider) return;
-    try {
-      await this.ensureAuthenticated();
-      // Serial resubscription avoids bursting the shared device-proof API and
-      // keeps each room's membership/control checks independent.
-      for (const room of this.rooms.values()) {
-        if (!room.localRoutingAddress || !room.controlCapability || !room.routingProof) continue;
-        await this.renewRoom(room, true);
-      }
-    } catch { /* A later socket reconnect or explicit room connect retries. */ }
+    const generation = this.socket.id;
+    const known = () => [...this.rooms.values()].filter((room) => room.localRoutingAddress && room.controlCapability && room.routingProof && !room.renewalBlocked);
+    try { await this.ensureAuthenticated(); }
+    catch (error) {
+      // No connection event will follow while this connection stays up, so every chat gets its own later retry.
+      if (this.socket.id === generation) for (const room of known()) if (!room.joining && !this.isSubscribed(room)) this.renewalFailed(room, error);
+      return;
+    }
+    // Serial resubscription avoids bursting the shared device-proof API and
+    // keeps each room's membership/control checks independent.
+    for (const room of known()) {
+      if (this.socket.id !== generation) return; // A newer connection has its own round.
+      if (!this.isSubscribed(room)) await this.renewRoom(room, true);
+    }
   }
 
   private requireRoom(roomId: string): RoomState {
@@ -607,21 +672,32 @@ export class MultiplexedRelayConnection {
 
   private emitAck(event: string, payload: unknown): Promise<Ack> {
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Mux relay acknowledgement timed out.')), 15_000);
+      // Every request is bound to the current connection. Socket.IO would keep it and send it first on the next one.
+      if (!this.socket.connected) { reject(new MuxConnectionChangedError('Mux relay connection was lost.')); return; }
+      const settle = (): void => { clearTimeout(timeout); this.pendingAcks.delete(lost); };
+      const lost = (error: Error): void => { settle(); reject(error); };
+      const timeout = setTimeout(() => lost(new Error('Mux relay acknowledgement timed out.')), 15_000);
+      this.pendingAcks.add(lost);
       this.socket.emit(event, payload, (response: Ack) => {
-        clearTimeout(timeout);
+        settle();
+        // Noted here, not after the promise: the relay closes the connection right behind this answer.
+        if (event === 'mux-authenticate' && response?.error && response.retryable !== true) this.authenticationRefused = true;
         if (!response || typeof response !== 'object') reject(new Error('Mux relay operation rejected.'));
-        else if (response.error) reject(new MuxRelayOperationError(typeof response.error === 'string' ? response.error : 'Mux relay operation rejected.'));
+        else if (response.error) reject(new MuxRelayOperationError(typeof response.error === 'string' ? response.error : 'Mux relay operation rejected.', response.retryable === true));
         else resolve(response);
       });
     });
   }
 }
 
-class MuxRelayOperationError extends Error {}
+class MuxRelayOperationError extends Error {
+  constructor(message: string, readonly retryable = false) { super(message); }
+}
+/** The connection this work belonged to is gone. Never a refusal: the next connection starts again. */
+class MuxConnectionChangedError extends Error {}
 
 const isTerminalRenewalFailure = (error: unknown): boolean => {
-  if (error instanceof MuxRelayOperationError && error.message === 'Room subscription rejected.') return true;
+  if (error instanceof MuxRelayOperationError && error.message === 'Room subscription rejected.') return !error.retryable;
   const status = (error as ApiError | undefined)?.status;
   // Authentication, authority, or conflict responses indicate stale/revoked
   // device identity. Keep the room fail-closed until explicit fresh authority.
