@@ -350,6 +350,46 @@ it('retries a recoverably stalled FIFO head before delivering later mailbox entr
   }
 });
 
+// K3-601: the message on its way when the shared connection drops. The relay used to keep it, and everything behind it in
+// that chat, until its 30 s lease ended, although the same device was back within a second.
+it('delivers a message whose answer was lost in a drop as soon as the device is back, then the ones behind it', async () => {
+  process.env.NODE_ENV = 'development'; process.env.K3NCRYPT_MUX_MESSAGE_DELIVERY = 'true';
+  const r = await room(); const sender = await peer(); const first = await peer();
+  for (const p of [sender, first]) expect(await authenticate(p)).toMatchObject({ status: 'authenticated' });
+  expect(await subscribe(sender, r, 0)).toMatchObject({ status: 'subscribed' });
+  expect(await subscribe(first, r, 1)).toMatchObject({ status: 'subscribed' });
+  const statuses: string[] = [];
+  sender.socket.on('mux-delivery-status', status => { statuses.push(status.id); });
+  const send = (opaque: string) => ack(sender.socket, 'mux-send-message', { version: 1, roomId: r.roomId,
+    envelope: { ...envelope, data: { opaque } },
+    ...sender.proof('relay:message', { conversationId: r.roomId, routingAddress: r.routes[0], peerRoutingAddress: r.routes[1], connectionGeneration: sender.socket.id }) });
+  const lost = new Promise<RecordResponse>(resolve => first.socket.once('mux-envelope', frame => { first.socket.disconnect(); resolve(frame); }));
+  const one = await send('in-flight'); const two = await send('behind-it');
+  expect(await lost).toMatchObject({ id: one.id });
+
+  const back = await peer(first);
+  expect(await authenticate(back)).toMatchObject({ status: 'authenticated' });
+  const subscribed = await subscribe(back, r, 1);
+  const startedAt = Date.now(); const delivered: string[] = [];
+  const complete = new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`Only ${delivered.length} of 2 messages came back.`)), 3_000);
+    back.socket.on('mux-envelope', (frame, accept) => {
+      delivered.push(frame.id);
+      accept({ outcome: 'accepted', roomId: frame.roomId, id: frame.id, claimId: frame.claimId,
+        connectionGeneration: frame.connectionGeneration, subscriptionNonce: frame.subscriptionNonce });
+      if (delivered.length === 2) { clearTimeout(timeout); resolve(); }
+    });
+  });
+  expect(await ack(back.socket, 'mux-mailbox-replay', { version: 1, roomId: r.roomId,
+    connectionGeneration: back.socket.id, subscriptionNonce: subscribed.subscriptionNonce })).toMatchObject({ status: 'accepted' });
+  await complete;
+  expect(Date.now() - startedAt).toBeLessThan(3_000);
+  expect(delivered).toEqual([one.id, two.id]);
+  for (let i = 0; i < 100 && statuses.length < 2; i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  expect(statuses).toEqual([one.id, two.id]);
+  expect(await db.countOfflineMessages({ mailbox: r.routes[1], channel: r.roomId })).toBe(0);
+});
+
 it('retries after losing the FIFO-head claim race when another pending row remains', async () => {
   process.env.NODE_ENV = 'development'; process.env.K3NCRYPT_MUX_MESSAGE_DELIVERY = 'true';
   const r = await room(); const sender = await peer(); const recipient = await peer();

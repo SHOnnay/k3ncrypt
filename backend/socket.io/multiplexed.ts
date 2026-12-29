@@ -345,12 +345,15 @@ const deliverMuxMailboxBatch = async (socket: CustomSocket, subscription: MuxRoo
         : { status: 'inactive' };
     }
     const response = await new Promise<Record<string, unknown> | undefined>((resolve) => {
-      const timeout = setTimeout(() => resolve(undefined), MUX_DELIVERY_ACK_MS);
+      const finish = (value: Record<string, unknown> | undefined): void => { clearTimeout(timeout); socket.off('disconnect', lost); resolve(value); };
+      const lost = (): void => finish(undefined);
+      const timeout = setTimeout(lost, MUX_DELIVERY_ACK_MS);
+      socket.once('disconnect', lost); // No answer can come any more; do not hold the chat for the full wait.
       socket.emit('mux-envelope', {
         version: MUX_PROTOCOL_VERSION, roomId: current.roomId, id: message.id, timestamp: message.timestamp,
         senderRoutingAddress: message.sender, recipientRoutingAddress: current.routingAddress, envelope: message.envelope,
         claimId: message.claimId, connectionGeneration: current.connectionGeneration, subscriptionNonce: current.nonce,
-      }, (ack: unknown) => { clearTimeout(timeout); resolve(ack && typeof ack === 'object' && !Array.isArray(ack) ? ack as Record<string, unknown> : undefined); });
+      }, (ack: unknown) => finish(ack && typeof ack === 'object' && !Array.isArray(ack) ? ack as Record<string, unknown> : undefined));
     });
     const accepted = response?.outcome === 'accepted' && response.roomId === current.roomId && response.id === message.id &&
       response.claimId === message.claimId && response.connectionGeneration === current.connectionGeneration && response.subscriptionNonce === current.nonce;
@@ -373,6 +376,12 @@ const deliverMuxMailboxBatch = async (socket: CustomSocket, subscription: MuxRoo
         });
       }
       continue;
+    }
+    if (socket.connected === false) {
+      // The connection dropped before the outcome could be recorded. The device may be back already, so the message and
+      // everything behind it must not wait for the lease; if it did store the message, it drops the copy as a duplicate.
+      await db.releaseOfflineMessageClaim(message.id, current.routingAddress, current.roomId, message.claimId);
+      return { status: 'inactive' };
     }
     if (!accepted) return { status: 'retry', retryAt: leaseUntil + MUX_MAILBOX_RETRY_MARGIN_MS };
     if (!await currentSubscription(socket, current.roomId)) {

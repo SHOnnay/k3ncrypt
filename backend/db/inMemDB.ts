@@ -114,6 +114,13 @@ export const offlineMessageClaimUntil = (condition: Record<string, unknown>, col
   return message?.claimedUntil instanceof Date && message.claimedUntil.getTime() > Date.now() ? message.claimedUntil : undefined;
 };
 
+export const releaseOfflineMessageClaim = (condition: Record<string, unknown>, collectionName: string): boolean => {
+  const message = (storage[collectionName] || []).find((entry) => entry.state !== 'rejected' && Object.keys(condition).every((key) => entry[key] === condition[key]));
+  if (!message) return false;
+  message.claimedUntil = new Date();
+  return true;
+};
+
 export const ackOfflineMessage = (condition: Record<string, unknown>, collectionName: string): boolean => {
   const collection = storage[collectionName] || [];
   const index = collection.findIndex((entry) => Object.keys(condition).every((key) => entry[key] === condition[key]) &&

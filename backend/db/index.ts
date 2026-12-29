@@ -4,7 +4,7 @@ import { randomInt } from 'crypto';
 
 import {
     findOneFromDB as _findOneFromDB, insertInDb as _insertInDb, updateOneFromDb as _updateOneFromDb, claimOneTimeKey as _claimOneTimeKey, deleteExpiredPrekeyBundles as _deleteExpiredPrekeyBundles
-    , insertOfflineMessage as _insertOfflineMessage, claimOfflineMessage as _claimOfflineMessage, offlineMessageClaimUntil as _offlineMessageClaimUntil, ackOfflineMessage as _ackOfflineMessage, rejectOfflineMessage as _rejectOfflineMessage, recordOfflineRejection as _recordOfflineRejection, deleteExpiredOfflineMessages as _deleteExpiredOfflineMessages, countOfflineMessages as _countOfflineMessages
+    , insertOfflineMessage as _insertOfflineMessage, claimOfflineMessage as _claimOfflineMessage, offlineMessageClaimUntil as _offlineMessageClaimUntil, releaseOfflineMessageClaim as _releaseOfflineMessageClaim, ackOfflineMessage as _ackOfflineMessage, rejectOfflineMessage as _rejectOfflineMessage, recordOfflineRejection as _recordOfflineRejection, deleteExpiredOfflineMessages as _deleteExpiredOfflineMessages, countOfflineMessages as _countOfflineMessages
 } from './inMemDB';
 import { LINK_COLLECTION, PREKEY_COLLECTION, OFFLINE_MESSAGE_COLLECTION } from './const';
 import { applyMigrations } from './migrations';
@@ -216,6 +216,14 @@ export const offlineMessageClaimUntil = async (mailbox: string, channel: string)
   return head?.claimedUntil instanceof Date && head.claimedUntil.getTime() > Date.now() ? head.claimedUntil : undefined;
 };
 
+/** Ends one delivery claim early, so the same message can be delivered again at once. Only the named claim is touched. */
+export const releaseOfflineMessageClaim = async (id: string, mailbox: string, channel: string, claimId: string): Promise<boolean> => {
+  if (inMem) return _releaseOfflineMessageClaim({ id, mailbox, channel, claimId }, OFFLINE_MESSAGE_COLLECTION);
+  const result = await db.collection(OFFLINE_MESSAGE_COLLECTION).updateOne(
+    { id, mailbox, channel, state: 'active', claimId }, { $set: { claimedUntil: new Date() } });
+  return result.modifiedCount === 1;
+};
+
 export const ackOfflineMessage = async (id: string, mailbox: string, channel: string, claimId?: string): Promise<boolean> => {
   if (inMem) return _ackOfflineMessage({ id, mailbox, channel, ...(claimId !== undefined ? { claimId } : {}) }, OFFLINE_MESSAGE_COLLECTION);
   const condition = { id, mailbox, channel, claimId: claimId ?? { $exists: false } };
@@ -286,6 +294,7 @@ export default {
   storeOfflineMessage,
   claimOfflineMessage,
   offlineMessageClaimUntil,
+  releaseOfflineMessageClaim,
   ackOfflineMessage,
   rejectOfflineMessage,
   recordOfflineRejection,

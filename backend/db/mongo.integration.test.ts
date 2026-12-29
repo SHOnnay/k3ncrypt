@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { MongoClient, type Db } from 'mongodb';
-import db, { ackOfflineMessage, claimOfflineMessage, countOfflineMessages, rejectOfflineMessage, storeOfflineMessage } from './index';
+import db, { ackOfflineMessage, claimOfflineMessage, countOfflineMessages, offlineMessageClaimUntil, rejectOfflineMessage, releaseOfflineMessageClaim, storeOfflineMessage } from './index';
 import { applyMigrations } from './migrations';
 import { storeRoomEnvelope } from '../socket.io/roomEnvelopeStore';
 
@@ -243,6 +243,22 @@ suite('MongoDB mailbox terminal-rejection integration', () => {
     const tombstone = await database.collection('offline_messages').findOne({ id: items[0].id });
     expect(tombstone?.expiresAt).toEqual(items[0].expiresAt);
     expect(tombstone?.claimedUntil).toEqual(items[0].expiresAt);
+  });
+  it('K3-601: a released claim makes the head deliverable at once; an old claim id changes nothing', async () => {
+    const row = message(); const behind = { ...message(row.channel, row.mailbox), timestamp: row.timestamp + 1 };
+    await storeOfflineMessage(row); await storeOfflineMessage(behind);
+    const oldClaim = randomUUID(); const newClaim = randomUUID();
+    const lease = () => new Date(Date.now() + 30_000);
+    expect(await claimOfflineMessage(row.mailbox, row.channel, lease(), oldClaim)).toMatchObject({ id: row.id });
+    expect(await claimOfflineMessage(row.mailbox, row.channel, lease(), newClaim)).toBeUndefined();
+    expect(await releaseOfflineMessageClaim(row.id, row.mailbox, row.channel, oldClaim)).toBe(true);
+    expect(await claimOfflineMessage(row.mailbox, row.channel, lease(), newClaim)).toMatchObject({ id: row.id });
+    // A late release or answer for the first delivery must not touch the second one.
+    expect(await releaseOfflineMessageClaim(row.id, row.mailbox, row.channel, oldClaim)).toBe(false);
+    expect(await ackOfflineMessage(row.id, row.mailbox, row.channel, oldClaim)).toBe(false);
+    expect(await offlineMessageClaimUntil(row.mailbox, row.channel)).toBeInstanceOf(Date);
+    expect(await ackOfflineMessage(row.id, row.mailbox, row.channel, newClaim)).toBe(true);
+    expect(await claimOfflineMessage(row.mailbox, row.channel, lease(), randomUUID())).toMatchObject({ id: behind.id });
   });
   it('deduplicates concurrent exact-envelope transport retries through the real unique index', async () => {
     const row = message();
