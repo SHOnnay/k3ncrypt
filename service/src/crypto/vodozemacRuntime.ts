@@ -612,13 +612,12 @@ export class VodozemacRuntime {
         return this.sessionMutex.runExclusive(async () => {
             this.requireState('active', 'persisted');
             if (!this.session) throw new VodozemacBoundaryError('MISSING_SESSION', 'No active conversation session.');
-            await this.prepareMutation();
             let envelope;
             try { envelope = await this.session.encrypt(channel, plaintext); }
             catch { this.quarantineSession(); throw new VodozemacBoundaryError('INVALID_CIPHERTEXT', 'The message could not be encrypted.'); }
             try {
+                // No commit marker: the result leaves only after this one write, so either stored state is safe after a crash.
                 await this.persistSessionUnsafe();
-                await this.storage.delete(TRANSACTION_RECORD_TYPE, 'local');
                 return envelope;
             } catch {
                 this.quarantineSession();
@@ -815,13 +814,12 @@ export class VodozemacRuntime {
         return this.sessionMutex.runExclusive(async () => {
             this.requireState('active', 'persisted');
             if (!this.session) throw new VodozemacBoundaryError('MISSING_SESSION', 'No active conversation session.');
-            await this.prepareMutation();
             let plaintext: ArrayBuffer | undefined;
             try { plaintext = await this.session.decrypt(channel, envelope); }
             catch { this.quarantineSession(); throw new VodozemacBoundaryError('INVALID_CIPHERTEXT', 'The message could not be decrypted.'); }
             try {
+                // No commit marker: the result leaves only after this one write, so either stored state is safe after a crash.
                 await this.persistSessionUnsafe();
-                await this.storage.delete(TRANSACTION_RECORD_TYPE, 'local');
                 return plaintext;
             } catch {
                 new Uint8Array(plaintext).fill(0);
@@ -833,11 +831,6 @@ export class VodozemacRuntime {
 
     public async persistSession(): Promise<void> {
         await this.sessionMutex.runExclusive(() => this.persistSessionUnsafe(true));
-    }
-    private async prepareMutation(): Promise<void> {
-        if (!this.conversationId || !this.session) throw new Error('Session unavailable.');
-        const marker: CommitMarker = { version: 1, conversationId: this.conversationId, sessionId: this.session.sessionId(), phase: 'prepared' };
-        await this.storage.write(TRANSACTION_RECORD_TYPE, 'local', new TextEncoder().encode(JSON.stringify(marker)).buffer as ArrayBuffer);
     }
 
     public close(): void {
@@ -901,8 +894,10 @@ export class VodozemacRuntime {
     /**
      * Commits an account mutation and its newly-created session with an
      * encrypted metadata marker. The marker never contains a pickle, key, or
-     * plaintext. Recovery treats an incomplete commit as unsafe and discards
-     * only the session record; the account mutation is never rolled back.
+     * plaintext. Recovery treats a commit that stopped after the account write
+     * as unsafe and discards only the session record; the account mutation is
+     * never rolled back. In `prepared` no session was written yet, so a stored
+     * one is an earlier, valid session and stays.
      */
     private async commitAccountAndSession(): Promise<void> {
         if (!this.identity || !this.session || !this.conversationId || !this.sessionStore) {
@@ -937,7 +932,7 @@ export class VodozemacRuntime {
             await this.storage.delete(TRANSACTION_RECORD_TYPE, 'local');
             throw new VodozemacBoundaryError('CORRUPTED_SESSION', 'Modern crypto recovery metadata is invalid.');
         }
-        if (marker.phase !== 'committed' && this.sessionStore) {
+        if (marker.phase === 'account-written' && this.sessionStore) {
             await this.sessionStore.delete(marker.conversationId);
         }
         await this.storage.delete(TRANSACTION_RECORD_TYPE, 'local');
