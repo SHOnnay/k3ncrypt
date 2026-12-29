@@ -37,6 +37,7 @@ run 'attachments' k3ncrypt_playwright_attachments backend/attachments/attachment
 run 'retention TTL' k3ncrypt_playwright_retention backend/db/retention.mongo
 run 'storage caps' k3ncrypt_playwright_caps backend/db/storageCaps.mongo
 run 'signup limit' k3ncrypt_playwright_signup backend/security/signupLimit.mongo
+run 'driver contract' k3ncrypt_playwright_contract backend/db/driverContract.mongo
 
 [ "${1:-}" = "--keep" ] || docker rm -f "$RS" "$FILE" >/dev/null 2>&1
 exit "$status"
