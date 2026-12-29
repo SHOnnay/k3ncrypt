@@ -8,7 +8,7 @@ import { RETENTION_DAYS, SPLIT_LIMITS, splitGeometryAllowed, splitReservationByt
 /**
  * releasedAt (K3-209): server-only; set once by the recipient's release, never part of the status answer.
  * K3-209 D, server-only and on the files cluster only: retentionDays, the sender's choice (readers see it as expiresAt);
- * activeAt, create or last new chunk of an upload, removed when it completes; young, reserved by an account under 7 days old.
+ * activeAt, create or last new chunk of an upload, removed when it completes; young, reserved by an account under 30 days old.
  */
 export interface StoredFile extends FileStatus { reserved: number; chunks: Record<string, { nonce: string; bytes: number }>; releasedAt?: number; retentionDays?: number; activeAt?: number; young?: boolean; }
 /**
@@ -101,8 +101,10 @@ export class FileLedgerService {
         const snapshot = structuredClone(ledger); this.expire(snapshot); return snapshot.transfers.filter(f => f.reserved > 0);
     }
     /** An account whose start is unknown gets the smaller quota. */
-    private async isNew(files: FilesStore, account: string): Promise<boolean> {
-        const createdAt = await files.accountCreatedAt(account); return createdAt === undefined || this.now() - createdAt < SPLIT_LIMITS.NEW_ACCOUNT_AGE;
+    /** Two ages: `fresh` accounts have the small quota, `young` ones share the smaller pool. An unknown age is both. */
+    private async ageOf(files: FilesStore, account: string): Promise<{ fresh: boolean; young: boolean }> {
+        const createdAt = await files.accountCreatedAt(account); const age = createdAt === undefined ? 0 : this.now() - createdAt;
+        return { fresh: age < SPLIT_LIMITS.NEW_ACCOUNT_AGE, young: age < SPLIT_LIMITS.YOUNG_ACCOUNT_AGE };
     }
     async create(auth: AuthenticatedContext, input: CreateFileInput): Promise<FileStatus> {
         await this.trusted(auth, 'attachment:create');
@@ -118,7 +120,7 @@ export class FileLedgerService {
         if (context.conversationId !== auth.conversationId || context.senderParticipantId !== auth.participantId || context.senderIdentityReference !== auth.identityReference || await this.identity(context.conversationId, context.recipientParticipantId) !== context.recipientIdentityReference) deny();
         const limits = split ? SPLIT_LIMITS : L;
         const reserved = (split ? splitReservationBytes : reservationBytes)(context.fileSize, context.chunkCount);
-        const elsewhere = split ? await this.draining(account) : []; const young = !!split && await this.isNew(split, account);
+        const elsewhere = split ? await this.draining(account) : []; const { fresh, young } = split ? await this.ageOf(split, account) : { fresh: false, young: false };
         let hold: { commit(): void; release(): void } | undefined;
         let replaced: string | undefined;
         const fits = (ledger: FileLedger): void => {
@@ -131,7 +133,7 @@ export class FileLedgerService {
                 const over = active.reduce((s, f) => s + f.reserved, 0) + reserved - limits.MAX_INCOMPLETE_BYTES_PER_USER;
                 if (over > 0) throw new FileError('quota', storedSpaceFreesAt(active, over));
             } else if (ledger.transfers.length >= limits.MAX_RECORDS || active.length >= limits.MAX_ACTIVE_TRANSFERS || active.reduce((s, f) => s + f.reserved, 0) + reserved > limits.MAX_INCOMPLETE_BYTES_PER_USER) throw new FileError('quota');
-            const quota = young ? SPLIT_LIMITS.NEW_ACCOUNT_STORED_BYTES : limits.MAX_STORED_BYTES_PER_USER;
+            const quota = fresh ? SPLIT_LIMITS.NEW_ACCOUNT_STORED_BYTES : limits.MAX_STORED_BYTES_PER_USER;
             if (stored + reserved > quota) throw new FileError('quota', storedSpaceFreesAt(held, stored + reserved - quota));
         };
         const result = await this.atomic(split ? split.persistence : this.persistence, account, async ledger => {

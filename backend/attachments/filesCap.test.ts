@@ -17,7 +17,7 @@ test('400 MiB reserved by all senders is the limit; the refusal says when enough
     await expect(cap.reserve(20 * MiB, false, randomUUID())).rejects.toMatchObject({ category: 'quota', retryAt: now + 2_000_000 });
     expect(refused).toHaveBeenCalledTimes(2);
 });
-test('accounts under 7 days old may hold 200 of the 400 MiB together; older ones still have room', async () => {
+test('accounts under 30 days old may hold 200 of the 400 MiB together; older ones still have room', async () => {
     usage = { reserved: 190 * MiB, young: 190 * MiB + YOUNG_OVERHEAD, frees: [free(now + 1_000_000, 50 * MiB, 0), free(now + 2_000_000, 50 * MiB, 50 * MiB)] };
     await cap.reserve(10 * MiB, true, randomUUID());
     await expect(cap.reserve(1, true, randomUUID())).rejects.toMatchObject({ category: 'quota', retryAt: now + 2_000_000 });
@@ -60,4 +60,10 @@ test('what can never fit is refused without a time', async () => {
 });
 test('freed bytes no longer count at once', async () => {
     (await cap.reserve(400 * MiB, false, 'a')).commit(); await expect(cap.reserve(1, false, 'b')).rejects.toThrow('quota'); cap.freed('a'); await expect(cap.reserve(400 * MiB, false, 'b')).resolves.toBeDefined();
+});
+test('when both the pool and the whole are full, a young sender is told the later of the two times', async () => {
+    usage = { reserved: 400 * MiB, young: 200 * MiB + YOUNG_OVERHEAD, frees: [free(now + 1_000_000, 50 * MiB, 0), free(now + 2_000_000, 50 * MiB, 50 * MiB)] };
+    await expect(cap.reserve(10 * MiB, true, randomUUID())).rejects.toMatchObject({ category: 'quota', retryAt: now + 2_000_000 });
+    await expect(cap.reserve(10 * MiB, false, randomUUID())).rejects.toMatchObject({ category: 'quota', retryAt: now + 1_000_000 });
+    expect(refused).toHaveBeenCalledTimes(2);
 });

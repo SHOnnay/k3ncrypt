@@ -28,14 +28,12 @@ export class GlobalFileCap {
     private async readSize(): Promise<void> { const at = this.now(); this.size = { at, value: await this.source.dataSize() }; }
     private async freshUsage(): Promise<void> { if (!this.usage || this.now() - this.usage.at > USAGE_AGE) await (this.readingUsage ??= this.readUsage().finally(() => { this.readingUsage = undefined; })); }
     private async freshSize(): Promise<void> { if (!this.size || this.now() - this.size.at > SIZE_AGE) await (this.readingSize ??= this.readSize().finally(() => { this.readingSize = undefined; })); }
-    /** When `short` bytes are free again. Bytes that are due already go with the next cleanup pass. */
-    private refuse(short: number, bytes: (free: LedgerUsage['frees'][number]) => number): never {
-        this.refused();
-        const free = this.usage?.value.frees.find(f => (short -= bytes(f)) <= 0);
-        throw new FileError('quota', Math.max(free?.at ?? 0, this.now() + CLEANUP_PASS));
-    }
+    /** When `short` bytes are free again. */
+    private freeAt(short: number, bytes: (free: LedgerUsage['frees'][number]) => number): number { return this.usage?.value.frees.find(f => (short -= bytes(f)) <= 0)?.at ?? 0; }
+    /** Bytes that are due already go with the next cleanup pass. */
+    private refuse(...times: number[]): never { this.refused(); throw new FileError('quota', Math.max(...times, this.now() + CLEANUP_PASS)); }
     /** Hard stop on what the cluster really holds, for creates and for new chunks. */
-    async checkSize(): Promise<void> { await this.freshSize(); if (this.size!.value > SPLIT_LIMITS.GLOBAL_DATA_BYTES) this.refuse(0, f => f.bytes); }
+    async checkSize(): Promise<void> { await this.freshSize(); if (this.size!.value > SPLIT_LIMITS.GLOBAL_DATA_BYTES) this.refuse(this.freeAt(0, f => f.bytes)); }
     async reserve(bytes: number, young: boolean, transferId: string): Promise<Reservation> {
         await this.checkSize(); await this.freshUsage();
         const limit = young ? SPLIT_LIMITS.GLOBAL_YOUNG_BYTES : SPLIT_LIMITS.GLOBAL_RESERVED_BYTES;
@@ -44,8 +42,8 @@ export class GlobalFileCap {
         // No await from here on: the check and the reservation are one step.
         const { value } = this.usage!; let all = value.reserved + bytes, fresh = value.young + bytes;
         for (const h of this.held.values()) { all += h.bytes; if (h.young) fresh += h.bytes; }
-        if (all > SPLIT_LIMITS.GLOBAL_RESERVED_BYTES) this.refuse(all - SPLIT_LIMITS.GLOBAL_RESERVED_BYTES, f => f.bytes);
-        if (young && fresh > SPLIT_LIMITS.GLOBAL_YOUNG_BYTES) this.refuse(fresh - SPLIT_LIMITS.GLOBAL_YOUNG_BYTES, f => f.young);
+        const over = all - SPLIT_LIMITS.GLOBAL_RESERVED_BYTES, youngOver = young ? fresh - SPLIT_LIMITS.GLOBAL_YOUNG_BYTES : 0;
+        if (over > 0 || youngOver > 0) this.refuse(over > 0 ? this.freeAt(over, f => f.bytes) : 0, youngOver > 0 ? this.freeAt(youngOver, f => f.young) : 0);
         const held: Held = { bytes, young, committed: 0 }; this.held.set(transferId, held);
         return { commit: () => { held.committed = ++this.commits; }, release: () => { this.freed(transferId); } };
     }

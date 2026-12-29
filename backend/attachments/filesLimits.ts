@@ -16,8 +16,11 @@ export const SPLIT_LIMITS = Object.freeze({
     MAX_STORED_BYTES_PER_USER: quotaFor(STORED, Math.ceil(STORED / MAX_FILE_SIZE)),
     MAX_INCOMPLETE_BYTES_PER_USER: quotaFor(MAX_ACTIVE_TRANSFERS * MAX_FILE_SIZE, MAX_ACTIVE_TRANSFERS),
     NEW_ACCOUNT_AGE: 7 * DAY_MS, NEW_ACCOUNT_STORED_BYTES: quotaFor(NEW_STORED, Math.ceil(NEW_STORED / MAX_FILE_SIZE)),
-    /** Of the 400 MiB, what accounts younger than 7 days may hold together: signups cannot close file sending for the others. */
-    GLOBAL_YOUNG_BYTES: quotaFor(YOUNG_POOL, Math.ceil(YOUNG_POOL / MAX_FILE_SIZE)), GLOBAL_RESERVED_BYTES: 400 * MiB, GLOBAL_DATA_BYTES: 450 * MiB,
+    /**
+     * Of the 400 MiB, what accounts younger than YOUNG_ACCOUNT_AGE may hold together: signups cannot close file sending for
+     * the others. Longer than the quota age, because a few week-old accounts with the full quota would fill the whole space.
+     */
+    YOUNG_ACCOUNT_AGE: 30 * DAY_MS, GLOBAL_YOUNG_BYTES: quotaFor(YOUNG_POOL, Math.ceil(YOUNG_POOL / MAX_FILE_SIZE)), GLOBAL_RESERVED_BYTES: 400 * MiB, GLOBAL_DATA_BYTES: 450 * MiB,
 });
 export const RETENTION_DAYS: readonly unknown[] = Object.freeze([1, 3, 7]);
 export const splitGeometryAllowed = (c: { fileSize: number; chunkSize: number; chunkCount: number }): boolean => c.fileSize <= SPLIT_LIMITS.MAX_FILE_SIZE && c.chunkSize === FILE_LIMITS.MAX_CHUNK_SIZE && c.chunkCount <= SPLIT_LIMITS.MAX_CHUNK_COUNT;

@@ -219,6 +219,16 @@ describe('file service with two stores', () => {
     await expect(create(make(), 15 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
     accountCreatedAt.mockClear(); await create(make(false), MiB / 2); expect(accountCreatedAt).not.toHaveBeenCalled();
   });
+  test.each([['7 days', 7 * DAY_MS, true], ['just under 30 days', 30 * DAY_MS - 1, true], ['30 days', 30 * DAY_MS, false], ['unknown', undefined, true]] as const)('an account aged %s shares the young pool: %s ms, %s', async (_name, age, shares) => {
+    accountCreatedAt.mockResolvedValue(age === undefined ? undefined : now - age); const service = make();
+    jest.spyOn(records, 'usage').mockResolvedValue({ reserved: SPLIT_LIMITS.GLOBAL_YOUNG_BYTES, young: SPLIT_LIMITS.GLOBAL_YOUNG_BYTES, frees: [{ at: now + HOUR, bytes: 30 * MiB, young: 30 * MiB }] });
+    if (shares) await expect(create(service, MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
+    else { await create(service, MiB); expect(v3().transfers[0]).not.toHaveProperty('young'); }
+  });
+  test('between 7 and 30 days an account has the 60 MiB quota and its files count for the young pool', async () => {
+    accountCreatedAt.mockResolvedValue(now - 7 * DAY_MS); const service = make(); await create(service, 25 * MiB); await create(service, 25 * MiB);
+    expect(v3().transfers.map(f => f.young)).toEqual([true, true]);
+  });
   test('global cap: 400 MiB over all senders refuses the next create with a time; the main store is not capped', async () => {
     jest.spyOn(records, 'usage').mockResolvedValue({ reserved: 399 * MiB, young: 0, frees: [{ at: now + HOUR, bytes: 30 * MiB, young: 0 }] });
     await expect(create(make(), 2 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR }); expect(records.rows.size).toBe(0);
