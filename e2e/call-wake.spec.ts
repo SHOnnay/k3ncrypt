@@ -5,7 +5,7 @@ import { connectedPair } from './usabilityHelpers';
  * Calling someone whose app is closed [two-browser E2E]. No push is sent here (the relay switch is off in tests):
  * this covers the caller side — the content-free wake request, waiting, cancel, and the invite after the contact returns.
  */
-test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] } });
+test.use({ launchOptions: { args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] } });
 const passphrase = 'alpha-family-existing-account-2026';
 // Production runs the multiplexed relay for checked contacts, so this spec must pass on both transports:
 //   PLAYWRIGHT_MUX_STAGE1=true npx playwright test e2e/call-wake.spec.ts
@@ -104,10 +104,13 @@ test('an invite sent while the contact was away is re-sent when they come back, 
 
     await startAudioCall(alice);
     await expect.poll(() => swallowed, { timeout: 15_000 }).toBeGreaterThan(0);
-    // Unknown presence never delays a call: the invite goes out now, and nobody receives it.
-    await expect.poll(() => events.filter(([name]) => SIGNAL.includes(name)).length, { timeout: 15_000 }).toBeGreaterThan(0);
-    const firstSends = events.filter(([name]) => SIGNAL.includes(name)).length;
+    // Unknown presence never delays a call: the invite is tried now, and nobody receives it. The multiplexed client knows
+    // from its subscription that the contact is away and keeps the invite back itself; either way the caller keeps ringing.
+    await expect(alice.locator('#call-status')).toHaveText('Ringing...', { timeout: 15_000 });
+    if (!MUX) await expect.poll(() => events.filter(([name]) => SIGNAL.includes(name)).length, { timeout: 15_000 }).toBeGreaterThan(0);
     await alice.waitForTimeout(3_000);
+    const firstSends = events.filter(([name]) => SIGNAL.includes(name)).length;
+    await expect(alice.locator('#call-status')).toHaveText('Ringing...');
 
     if (process.env.CALL_WAKE_DEBUG) console.log('BEFORE BOB', await alice.locator('#call-status').innerText().catch(() => 'none'), firstSends);
     await comeBack(bob);
@@ -151,5 +154,77 @@ test('cancelling while waiting sends no invite and withdraws the wake request wi
     await expect(bob.getByRole('button', { name: 'Accept call', exact: true })).toHaveCount(0);
     await alice.getByRole('button', { name: 'Calls', exact: true }).click();
     await expect(alice.getByRole('button', { name: 'Start audio call', exact: true })).toBeEnabled();
+  } finally { await a.close(); await b.close(); }
+});
+
+// The caller's own connection dropped and the chat is not back on it yet. Without the wake request a closed phone never
+// rings, however long the caller waits.
+test('a call started while the caller is still reconnecting asks the relay to wake the contact', async ({ browser }) => {
+  test.skip(!MUX, 'The multiplexed relay only.');
+  test.setTimeout(180_000);
+  const { a, b, alice, bob } = await connectedPair(browser);
+  try {
+    await warmUp(alice, bob);
+    let current: import('@playwright/test').WebSocketRoute | undefined; let holding = false; const held: (() => void)[] = [];
+    await alice.routeWebSocket(/\/socket\.io\//, (ws) => {
+      const server = ws.connectToServer(); current = ws;
+      ws.onMessage((message) => {
+        if (holding && typeof message === 'string' && /^42\d*\["mux-subscribe"/.test(message)) { held.push(() => server.send(message)); return; }
+        server.send(message);
+      });
+      server.onMessage((message) => ws.send(message));
+    });
+    const events = sentEvents(alice);
+    await comeBack(alice);
+    await expect(alice.locator('.chat-header')).toContainText('Bob', { timeout: 30_000 });
+    await expect.poll(() => events.some(([name]) => name === 'mux-mailbox-replay'), { timeout: 30_000 }).toBe(true);
+    await bob.goto('about:blank');
+    await alice.waitForTimeout(1_500);
+
+    holding = true; await current!.close({ code: 1001 });
+    await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await startAudioCall(alice);
+    await alice.waitForTimeout(2_000);
+    holding = false; held.splice(0).forEach((send) => send());
+
+    await expect.poll(() => events.filter(([name]) => name === 'mux-call-wake').length, { timeout: 20_000 }).toBe(1);
+    await expect(alice.locator('#call-status')).toHaveText('Calling… their phone may need to wake', { timeout: 15_000 });
+    await comeBack(bob);
+    await bob.getByRole('button', { name: 'Accept call', exact: true }).waitFor({ state: 'visible', timeout: 60_000 });
+    await bob.getByRole('button', { name: 'Accept call', exact: true }).click();
+    await expect(alice.locator('#call-status')).toHaveText('Connected', { timeout: 60_000 });
+  } finally { await a.close(); await b.close(); }
+});
+
+// Messages waited too, so the contact's chat is still catching up when the invite arrives: nothing on their screen listens
+// for calls yet. The call must ring once it does.
+test('an invite that arrives while the returning contact is still catching up rings', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const { a, b, alice, bob } = await connectedPair(browser);
+  try {
+    await warmUp(alice, bob);
+    const events = sentEvents(alice);
+    await comeBack(alice);
+    await expect(alice.locator('.chat-header')).toContainText('Bob', { timeout: 30_000 });
+    await bob.goto('about:blank');
+    await expect.poll(() => events.some(([name]) => JOIN.includes(name)), { timeout: 30_000 }).toBe(true);
+    await alice.waitForTimeout(1_500);
+    let slowed = 0;
+    await bob.routeWebSocket(/\/socket\.io\//, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (typeof message === 'string' && /^42\d*\["(mux-)?mailbox-replay"/.test(message)) { slowed += 1; setTimeout(() => server.send(message), 4_000); return; }
+        server.send(message);
+      });
+      server.onMessage((message) => ws.send(message));
+    });
+
+    await startAudioCall(alice);
+    await expect(alice.locator('#call-status')).toHaveText('Calling… their phone may need to wake', { timeout: 15_000 });
+    await comeBack(bob);
+    await bob.getByRole('button', { name: 'Accept call', exact: true }).waitFor({ state: 'visible', timeout: 45_000 });
+    expect(slowed).toBeGreaterThan(0);
+    await bob.getByRole('button', { name: 'Accept call', exact: true }).click();
+    await expect(alice.locator('#call-status')).toHaveText('Connected', { timeout: 60_000 });
   } finally { await a.close(); await b.close(); }
 });

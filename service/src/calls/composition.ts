@@ -135,6 +135,8 @@ export const createAuthenticatedCallComposition = (input: AuthenticatedCallCompo
     if (timer) clearTimeout(timer);
     expiryTimers.delete(callId);
   };
+  /** A live call nobody listened for yet: an invite held since before unlock is handled before the screen attaches. */
+  let unheard: CallSession | undefined;
   const notify = (session: CallSession): void => {
     if (!['inviting', 'ringing', 'accepted', 'connecting'].includes(session.state)) clearExpiry(session.callId);
     else if (session.state === 'accepted') scheduleExpiry(session);
@@ -142,6 +144,7 @@ export const createAuthenticatedCallComposition = (input: AuthenticatedCallCompo
     if (coolTimer) clearTimeout(coolTimer);
     // Not at once: the end signal that follows this notification still needs a ready proof.
     if (activeCallId) input.signalProofs?.warm(); else coolTimer = setTimeout(() => input.signalProofs?.cool(), TERMINAL_SIGNAL_WAIT_MS + 500);
+    unheard = !listeners.size && activeCallId === session.callId ? session : undefined;
     listeners.forEach((listener) => listener(session));
   };
   const scheduleExpiry = (session: CallSession): void => {
@@ -341,7 +344,13 @@ export const createAuthenticatedCallComposition = (input: AuthenticatedCallCompo
       return failed;
     } catch { return service.get(callId); }
   };
-  const onCallUpdate = (listener: (session: CallSession) => void): (() => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+  const onCallUpdate = (listener: (session: CallSession) => void): (() => void) => {
+    listeners.add(listener);
+    const missed = unheard;
+    // After the caller has its unsubscribe function; not when a newer update came first.
+    if (missed) queueMicrotask(() => { if (unheard === missed && listeners.has(listener)) { unheard = undefined; listener(missed); } });
+    return () => listeners.delete(listener);
+  };
   const onProtocolIssue = (listener: (issue: CallProtocolIssue) => void): (() => void) => { protocolIssueListeners.add(listener); return () => protocolIssueListeners.delete(listener); };
   const watchVerification = (onInvalid: () => void | Promise<void>, intervalMs = 500): (() => void) => {
     let active = true;

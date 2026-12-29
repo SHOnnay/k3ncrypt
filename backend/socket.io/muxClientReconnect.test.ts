@@ -20,7 +20,7 @@ type Answer = (payload: Payload, ack: (response: Payload) => void, socket: Serve
 let http: HttpServer; let relay: Server; let client: Socket; let connection: MultiplexedRelayConnection;
 let connects: number; let subscribed: Array<{ generation: string; roomId: string }>;
 let onAuthenticate: Answer; let onSubscribe: Answer; let live: ServerSocket[];
-let nonce = 0; let signals: string[];
+let nonce = 0; let signals: string[]; let wakes: string[]; let onWake: Answer;
 let acquire: jest.Mock;
 let managers: ReturnType<MultiplexedRelayConnection['forRoom']>[];
 const carrier = () => { nonce += 1; return { proofNonce: `nonce-${nonce}`, deviceAuthorizationProof: { nonce: `nonce-${nonce}` } }; };
@@ -35,6 +35,7 @@ const authenticate: Answer = (payload, ack, socket) => {
   if (payload.connectionGeneration !== socket.id) { ack({ error: 'Relay authentication rejected.' }); socket.disconnect(true); return; }
   ack({ version: 1, status: 'authenticated', connectionGeneration: socket.id });
 };
+const wake: Answer = (payload, ack) => { wakes.push(`${payload.kind}:${payload.wakeId}`); ack({ version: 1, status: 'accepted', roomId: payload.roomId, peer: 'absent' }); };
 const until = async (condition: () => boolean, timeoutMs: number): Promise<number> => {
   const startedAt = Date.now();
   while (!condition()) {
@@ -49,7 +50,7 @@ const active = (): number => rooms.filter(({ roomId }) => connection.currentGene
 const drop = (): void => { live[live.length - 1].conn.close(true); };
 
 beforeEach(async () => {
-  connects = 0; signals = []; managers = []; subscribed = []; live = []; onAuthenticate = authenticate; onSubscribe = accept;
+  connects = 0; signals = []; wakes = []; onWake = wake; managers = []; subscribed = []; live = []; onAuthenticate = authenticate; onSubscribe = accept;
   acquire = jest.fn(async (_operation: DeviceProofOperation) => carrier());
   http = createServer(); relay = new Server(http);
   relay.on('connection', (socket) => {
@@ -58,6 +59,7 @@ beforeEach(async () => {
     socket.on('mux-subscribe', (payload, ack) => onSubscribe(payload, ack, socket));
     socket.on('mux-mailbox-replay', (payload, ack) => ack({ version: 1, status: 'accepted', roomId: payload.roomId }));
     socket.on('mux-send-signal', (payload, ack) => { signals.push(payload.envelope.data.name); ack({ version: 1, status: 'routed', roomId: payload.roomId }); });
+    socket.on('mux-call-wake', (payload, ack) => onWake(payload, ack, socket));
     socket.on('mux-unsubscribe', (payload, ack) => ack({ status: 'unsubscribed', roomId: payload.roomId, connectionGeneration: socket.id }));
   });
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
@@ -162,6 +164,29 @@ describe('K3-601 the shared connection drops and returns', () => {
     await managers[2].sendEnvelope('signaling', { version: 2, strategy: 'vodozemac-olm-v1', data: { name: 'hang-up' } }, rooms[2].peer);
     expect(connects).toBe(2);
     expect(signals).toEqual(['hang-up']);
+  });
+
+  it('a call started during the drop still asks the relay to wake the contact, once', async () => {
+    drop();
+    await until(() => !client.connected, 2_000);
+    // The last chat to come back: its own subscription is what the relay needs to know whom to wake.
+    expect(await connection.requestCallWake(rooms[2].roomId, 'ring', 'wake-1')).toBe('absent');
+    expect(wakes).toEqual(['ring:wake-1']);
+  });
+
+  it('a wake request lost with the connection is asked again with the same id', async () => {
+    onWake = () => { onWake = wake; drop(); };
+    expect(await connection.requestCallWake(rooms[2].roomId, 'ring', 'wake-1')).toBe('absent');
+    expect(wakes).toEqual(['ring:wake-1']);
+    expect(connects).toBe(2);
+  });
+
+  it('a wake request the relay refuses or never answers is not repeated', async () => {
+    onWake = (payload, ack) => { wakes.push(payload.wakeId); ack({ error: 'Multiplexed call wake rejected.' }); };
+    expect(await connection.requestCallWake(rooms[2].roomId, 'ring', 'wake-1')).toBe('unknown');
+    onWake = (payload) => { wakes.push(payload.wakeId); };
+    expect(await connection.requestCallWake(rooms[2].roomId, 'ring', 'wake-2', 100)).toBe('unknown');
+    expect(wakes).toEqual(['wake-1', 'wake-2']);
   });
 
   it('a chat closed while the connection drops can be opened again', async () => {
