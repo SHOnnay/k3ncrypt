@@ -59,11 +59,11 @@
     "vite": {
       "esbuild": "0.28.2"
     },
-    "engine.io": "6.6.10",
-    "engine.io-client": "6.6.6",
-    "socket.io-adapter": "2.5.8",
+    "engine.io": "6.6.13",
+    "engine.io-client": "6.6.9",
+    "socket.io-adapter": "2.5.9",
     "socket.io-parser": "4.2.7",
-    "ws": "8.21.3",
+    "ws": "8.23.4",
     "proxy-addr": "2.0.8"
   },
   "husky": {
