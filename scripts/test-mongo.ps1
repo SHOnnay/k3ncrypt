@@ -26,6 +26,7 @@ Run 'routing ownership and clock skew' 'k3ncrypt_playwright_routing' @('backend/
 Run 'attachments (without the Docker-restart suite)' 'k3ncrypt_playwright_attachments' @('backend/attachments/attachmentRevocation.mongo', 'backend/attachments/fileRead.mongo')
 Run 'retention TTL' 'k3ncrypt_playwright_retention' @('backend/db/retention.mongo')
 Run 'storage caps' 'k3ncrypt_playwright_caps' @('backend/db/storageCaps.mongo')
+Run 'signup limit' 'k3ncrypt_playwright_signup' @('backend/security/signupLimit.mongo')
 Run 'push wake (Mongo integration)' 'k3ncrypt_playwright_push' @('backend/push/privateWake.mongo.integration', 'backend/push/durableWake.mongo.integration', 'backend/push/callWake.mongo.integration')
 if ($Stop) { & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'local-mongo.ps1') stop -Port $Port }
 exit $status

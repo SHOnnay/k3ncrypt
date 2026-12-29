@@ -1,3 +1,5 @@
+import { signupLimits } from './signupLimit';
+
 export const validateProductionConfig = (env: NodeJS.ProcessEnv = process.env): void => {
   if (env.NODE_ENV !== 'production') return;
   if (!env.MONGO_URI || !env.MONGO_DB_NAME) {
@@ -19,6 +21,7 @@ export const validateProductionConfig = (env: NodeJS.ProcessEnv = process.env): 
   if (instances > 1) throw new Error('Multiple production instances are unsupported until a reviewed Socket.IO adapter is configured.');
   if (env.CHATE2EE_ENABLE_DEBUG_LOGS === 'true') throw new Error('Debug logging must be disabled in production.');
   if (!env.CHAT_LINK_DOMAIN) throw new Error('Production requires an explicit chat link domain.');
+  signupLimits(env); // Throws on an unusable value, so a typo cannot open or close signup unnoticed.
   const proofSecret = env.K3NCRYPT_DEVICE_TRUST_PROOF_SECRET?.trim() ?? '';
   if (proofSecret.length < 32 || isPlaceholderSecret(proofSecret)) throw new Error('Production requires a generated device trust proof secret.');
   try {

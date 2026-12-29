@@ -14,6 +14,11 @@ describe('production safety validation', () => {
     expect(() => validateProductionConfig({ ...base, K3NCRYPT_DURABLE_ROUTING: 'false' })).not.toThrow();
   });
 
+  it('refuses to start with an unusable signup limit', () => {
+    expect(() => validateProductionConfig({ ...base, K3NCRYPT_SIGNUP_ADDRESS_PER_DAY: 'many' })).toThrow('K3NCRYPT_SIGNUP_ADDRESS_PER_DAY');
+    expect(() => validateProductionConfig({ ...base, K3NCRYPT_SIGNUP_ADDRESS_PER_DAY: '24' })).not.toThrow();
+  });
+
   it('rejects volatile or unreviewed multi-instance production', () => {
     expect(() => validateProductionConfig({ NODE_ENV: 'production' })).toThrow('shared persistent storage');
     expect(() => validateProductionConfig({ ...base, K3NCRYPT_INSTANCE_COUNT: '2' })).toThrow('Socket.IO adapter');
