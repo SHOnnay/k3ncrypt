@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { FileError, FileLedgerService, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, type FileObjectWrite, type StoredFile } from './fileLedger';
 import { GlobalFileCap } from './filesCap';
 import { SPLIT_LIMITS, splitReservationBytes } from './filesLimits';
-import { ORPHAN_AGE, SplitFileLedgerPersistence, chunkKey, type ChunkStore, type ChunkWrite, type LedgerRecords, type LedgerUsage } from './filesStore';
+import { BACK_OFF, ORPHAN_AGE, SplitFileLedgerPersistence, chunkKey, type ChunkStore, type ChunkWrite, type LedgerRecords, type LedgerUsage } from './filesStore';
 import { FILE_LIMITS as L, reservationBytes, type FileBinding, type WireObject } from '../../service/src/files/protocol';
 import type { AuthenticatedContext } from '../security/authorizationContext';
 import { DAY_MS } from '../db/retention';
@@ -157,11 +157,31 @@ describe('file service with two stores', () => {
     const service = make(); const f = await create(service, 25 * MiB);
     expect(f.context.chunkCount).toBe(100); expect(v3().transfers[0].reserved).toBe(25 * MiB + 100 * 16 + 100 * 256 + 16384);
     await expect(create(service, 25 * MiB + 1)).rejects.toThrow('limits');
-    // The overhead counts too, so two full 25 MiB uploads are just over 50 MiB in flight.
-    await expect(create(service, 25 * MiB)).rejects.toThrow('quota');
-    await create(service, 24 * MiB); await expect(create(service)).rejects.toThrow('quota');
+    await create(service, 25 * MiB); await expect(create(service)).rejects.toThrow('quota');
     records.rows.set('account-a', ledger(1, ...Array.from({ length: SPLIT_LIMITS.MAX_RECORDS }, () => file(randomUUID(), { state: 'canceled', reserved: 0 }))));
     await expect(create(service)).rejects.toThrow('quota');
+  });
+  test('byte quotas are file sizes plus the overhead of the full files that fit in them', () => {
+    const overhead = splitReservationBytes(25 * MiB, 100) - 25 * MiB;
+    expect(SPLIT_LIMITS).toMatchObject({ MAX_INCOMPLETE_BYTES_PER_USER: 50 * MiB + 2 * overhead, MAX_STORED_BYTES_PER_USER: 60 * MiB + 3 * overhead, NEW_ACCOUNT_STORED_BYTES: 25 * MiB + overhead, GLOBAL_RESERVED_BYTES: 400 * MiB });
+  });
+  test('in flight: two full 25 MiB uploads fit exactly; one byte over does not', async () => {
+    const full = splitReservationBytes(25 * MiB, 100), service = make(); const uploading = (reserved: number) => ledger(1, file(randomUUID(), { reserved }));
+    records.rows.set('account-a', uploading(full)); await expect(create(service, 25 * MiB)).resolves.toBeDefined();
+    records.rows.set('account-a', uploading(full + 1)); await expect(create(service, 25 * MiB)).rejects.toThrow('quota');
+  });
+  test('new account: one full 25 MiB file fits exactly; one byte over does not', async () => {
+    accountCreatedAt.mockImplementation(async () => now); const service = make();
+    await expect(create(service, 25 * MiB)).resolves.toBeDefined(); await expect(create(service, 1)).rejects.toThrow('quota');
+    records.rows.set('account-a', ledger(1, held(1, now + HOUR, 1))); await expect(create(service, 25 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
+    records.rows.clear(); await expect(create(service, 25 * MiB + 1)).rejects.toThrow('limits');
+  });
+  test('60 MiB live: 25 + 25 + 10 MiB fit; one byte over does not', async () => {
+    const service = make(); const most = [held(25 * MiB, now + HOUR), held(25 * MiB, now + 2 * HOUR)];
+    records.rows.set('account-a', ledger(1, ...most)); await expect(create(service, 10 * MiB)).resolves.toBeDefined();
+    const spare = SPLIT_LIMITS.MAX_STORED_BYTES_PER_USER - most[0].reserved - most[1].reserved - splitReservationBytes(10 * MiB, 40);
+    records.rows.set('account-a', ledger(1, ...most, held(1, now + 3 * HOUR, spare))); await expect(create(service, 10 * MiB)).resolves.toBeDefined();
+    records.rows.set('account-a', ledger(1, ...most, held(1, now + 3 * HOUR, spare + 1))); await expect(create(service, 10 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
   });
   test('60 MiB live per sender; the refusal says when enough frees', async () => {
     const service = make(); records.rows.set('account-a', ledger(1, held(20 * MiB, now + 3 * HOUR), held(20 * MiB, now + HOUR), held(10 * MiB, now + 2 * HOUR)));
@@ -223,4 +243,47 @@ describe('file service with two stores', () => {
     const service = make(); jest.spyOn(records, 'locate').mockRejectedValue(new Error('down')); jest.spyOn(records, 'read').mockRejectedValue(new Error('down'));
     await expect(create(service)).rejects.toMatchObject({ category: 'storage' }); await expect(service.status(auth(), randomUUID())).rejects.toMatchObject({ category: 'storage' });
   });
+
+  describe('files cluster outage', () => {
+    const outage = () => { const spies = (['read', 'locate', 'replace', 'listedChunks', 'usage'] as const).map(name => jest.spyOn(records, name).mockRejectedValue(new Error('down'))); jest.spyOn(records, 'accounts').mockImplementation(() => { throw new Error('down'); }); return spies; };
+    test('a transfer of the main store works to the end', async () => {
+      const id = (await create(make(false))).context.transferId; const service = make(); outage();
+      await service.put(auth(), id, 'manifest', wire(1, 80)); await service.put(auth(), id, 0, wire(2)); await service.complete(auth(), id);
+      await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2)); await expect(service.status(auth(mallory), id)).rejects.toThrow('authorization');
+      await service.cancel(auth(bob), id); expect(v2().transfers[0].releasedAt).toBe(now); await expect(service.cancel(auth(), id)).resolves.toMatchObject({ state: 'canceled' });
+    });
+    test('a transfer the main store does not have answers storage for every call, and nothing is written or deleted', async () => {
+      const service = make(); const id = await upload(service); const unlisted = { account: 'account-a', transferId: randomUUID(), index: 0, object: wire(1), purgeAt: new Date(now) }; await chunks.put(unlisted); now += ORPHAN_AGE + 1;
+      const stored = () => JSON.stringify([[...records.rows], [...chunks.rows]]), before = stored(); outage(); const write = jest.spyOn(main, 'replace'), remove = jest.spyOn(chunks, 'deleteKeys'), drop = jest.spyOn(chunks, 'deleteTransfer');
+      for (const run of [() => service.status(auth(bob), id), () => service.chunk(auth(bob), id, 0), () => service.put(auth(), id, 0, wire(2)), () => service.complete(auth(), id), () => service.cancel(auth(), id), () => service.cancel(auth(bob), id), () => create(service), () => service.cleanup()]) { await expect(run()).rejects.toMatchObject({ category: 'storage' }); now += 60_000; }
+      expect(stored()).toBe(before); for (const spy of [write, remove, drop]) expect(spy).not.toHaveBeenCalled();
+    });
+    test('store = main: creates do not touch the files cluster', async () => { const spies = outage(); await expect(create(make(false))).resolves.toBeDefined(); for (const spy of spies) expect(spy).not.toHaveBeenCalled(); });
+    test('after a failure calls skip the cluster for a short time; then it is used again', async () => {
+      const service = make(); const recent = await upload(service); const old = (await create(make(false))).context.transferId; const spies = outage(), locate = spies[1];
+      for (let n = 0; n < 5; n++) await service.status(auth(), old); expect(locate).toHaveBeenCalledTimes(1);
+      await expect(service.status(auth(), recent)).rejects.toMatchObject({ category: 'storage' }); expect(locate).toHaveBeenCalledTimes(1);
+      jest.restoreAllMocks(); await expect(service.status(auth(), recent)).rejects.toMatchObject({ category: 'storage' });
+      now += BACK_OFF.first; await expect(service.status(auth(), recent)).resolves.toMatchObject({ state: 'available' }); await expect(create(service)).resolves.toBeDefined();
+    });
+  });
+});
+
+describe('back-off after a files cluster failure', () => {
+  let store: SplitFileLedgerPersistence, records: MemoryRecords, locate: jest.SpyInstance;
+  beforeEach(() => { now = 1_000_000; records = new MemoryRecords(); store = new SplitFileLedgerPersistence(records, new MemoryChunks(), undefined, () => now); locate = jest.spyOn(records, 'locate').mockRejectedValue(new Error('down')); });
+  const refused = () => expect(store.locate('x')).rejects.toMatchObject({ category: 'storage' });
+  test('the pause doubles while the cluster stays down, is bounded, and starts small again after a success', async () => {
+    let calls = 0;
+    for (const pause of [2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) { await refused(); expect(locate).toHaveBeenCalledTimes(++calls); now += pause - 1; await refused(); expect(locate).toHaveBeenCalledTimes(calls); now += 1; }
+    locate.mockResolvedValueOnce(undefined); await expect(store.locate('x')).resolves.toBeUndefined();
+    await refused(); now += BACK_OFF.first; locate.mockResolvedValueOnce(undefined); await expect(store.locate('x')).resolves.toBeUndefined();
+  });
+  test('failures that were already under way count once', async () => { await Promise.all([refused(), refused(), refused()]); expect(locate).toHaveBeenCalledTimes(3); now += BACK_OFF.first; await refused(); expect(locate).toHaveBeenCalledTimes(4); });
+  test('after the pause one call tries the cluster; the others do not wait for it', async () => {
+    await refused(); now += BACK_OFF.first; let answer!: () => void; locate.mockImplementationOnce(() => new Promise(resolve => { answer = () => resolve(undefined); }));
+    const trial = store.locate('x'); await refused(); expect(locate).toHaveBeenCalledTimes(2); answer(); await expect(trial).resolves.toBeUndefined();
+    locate.mockResolvedValue(undefined); await expect(store.locate('x')).resolves.toBeUndefined();
+  });
+  test('a conflict is an answer, not a failure', async () => { locate.mockRejectedValue(new FileError('conflict')); for (let n = 0; n < 2; n++) await expect(store.locate('x')).rejects.toMatchObject({ category: 'conflict' }); expect(locate).toHaveBeenCalledTimes(2); });
 });

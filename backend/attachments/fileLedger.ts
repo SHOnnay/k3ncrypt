@@ -118,9 +118,18 @@ export class FileLedgerService {
         await this.revalidate(auth);
         return result;
     }
-    /** A transfer lives in exactly one store; the files cluster is asked first (K3-209 D). */
+    /**
+     * A transfer lives in exactly one store; the files cluster is asked first (K3-209 D). While that is unavailable, a
+     * transfer the main store holds still works there. Any other id stays 'storage': it may live on the files cluster.
+     */
     private async find(id: string): Promise<{ store: FileLedgerPersistence; ledger: FileLedger } | undefined> {
-        for (const store of this.files ? [this.files.persistence, this.persistence] : [this.persistence]) { const ledger = await store.locate(id); if (ledger) return { store, ledger }; }
+        let outage: unknown;
+        if (this.files) {
+            const store = this.files.persistence;
+            try { const ledger = await store.locate(id); if (ledger) return { store, ledger }; } catch (e) { if (!(e instanceof FileError) || e.category !== 'storage') throw e; outage = e; }
+        }
+        const ledger = await this.persistence.locate(id); if (ledger) return { store: this.persistence, ledger };
+        if (outage) throw outage;
         return undefined;
     }
     private async access<T>(auth: AuthenticatedContext, id: string, permission: 'attachment:read' | 'attachment:write' | 'attachment:delete', action: (f: StoredFile, account: string, store: FileLedgerPersistence) => T | Promise<T>, object?: FileObjectWrite, refreshReadResult = false): Promise<T> {

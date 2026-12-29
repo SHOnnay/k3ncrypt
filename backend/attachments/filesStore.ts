@@ -7,6 +7,8 @@ import { FileError, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, 
 export const FILES_COLLECTIONS = Object.freeze({ ledgers: 'file_ledgers_v3', chunks: 'file_chunks_v3' });
 /** A chunk the ledger never listed (its commit failed) is deleted once it is this old. */
 export const ORPHAN_AGE = 10 * 60 * 1000;
+/** After a failure of the files cluster it is left alone this long (ms), doubling up to `most` while it stays down. */
+export const BACK_OFF = Object.freeze({ first: 2_000, most: 30_000 });
 const FREES_STEP = 10 * 60 * 1000;
 export const chunkKey = (transferId: string, index: number): string => `${transferId}:${index}`;
 
@@ -40,9 +42,25 @@ export interface LedgerRecords {
  */
 export class SplitFileLedgerPersistence implements FileLedgerPersistence {
     constructor(private readonly records: LedgerRecords, private readonly chunks: ChunkStore, private readonly unavailable: () => void = () => undefined, private readonly now: () => number = Date.now) {}
-    /** A failure of the files cluster becomes one content-free 'storage' refusal; the driver error is dropped. */
+    private pause = 0;
+    private pausedUntil = 0;
+    private trying = false;
+    /**
+     * A failure of the files cluster becomes one content-free 'storage' refusal; the driver error is dropped. A cluster that
+     * is down costs 5 s per call, so after a failure calls are refused at once until the pause ends. Then one call tries
+     * the cluster while the others are still refused.
+     */
     private async guard<T>(run: () => Promise<T>): Promise<T> {
-        try { return await run(); } catch (e) { if (e instanceof FileError) throw e; this.unavailable(); throw new FileError('storage'); }
+        const trial = this.pause > 0;
+        if (trial && (this.trying || this.now() < this.pausedUntil)) { this.unavailable(); throw new FileError('storage'); }
+        if (trial) this.trying = true;
+        try { const value = await run(); this.pause = 0; return value; } catch (e) {
+            // A FileError is a decision about the request: the cluster answered.
+            if (e instanceof FileError) { this.pause = 0; throw e; }
+            // Calls already under way when the pause began do not lengthen it.
+            if (trial || !this.pause) { this.pause = Math.min(BACK_OFF.most, this.pause * 2 || BACK_OFF.first); this.pausedUntil = this.now() + this.pause; }
+            this.unavailable(); throw new FileError('storage');
+        } finally { if (trial) this.trying = false; }
     }
     read(account: string): Promise<FileLedger | undefined> { return this.guard(() => this.records.read(account)); }
     locate(id: string): Promise<FileLedger | undefined> { return this.guard(() => this.records.locate(id)); }
@@ -59,7 +77,9 @@ export class SplitFileLedgerPersistence implements FileLedgerPersistence {
             return true;
         });
     }
-    async *accounts(): AsyncIterable<string> { try { yield* this.records.accounts(); } catch { this.unavailable(); throw new FileError('storage'); } }
+    async *accounts(): AsyncIterable<string> {
+        yield* await this.guard(async () => { const all: string[] = []; for await (const account of this.records.accounts()) all.push(account); return all; });
+    }
     usage(): Promise<LedgerUsage> { return this.guard(() => this.records.usage()); }
     dataSize(): Promise<number> { return this.guard(() => this.records.dataSize()); }
     /** Chunk keys are read before the ledgers, so a chunk listed in between is never taken for an orphan. */
