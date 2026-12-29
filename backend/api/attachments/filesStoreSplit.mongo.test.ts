@@ -58,4 +58,21 @@ suite('production file router with K3NCRYPT_FILES_STORE=split', () => {
     expect((await main.collection<FileLedger>('file_ledgers_v2').findOne({ _id: 'account-a' }))!.transfers[0]).toMatchObject({ state: 'canceled', reserved: 0 });
     expect((await files.collection<FileLedger>('file_ledgers_v3').findOne({ _id: 'account-a' }))!.transfers.map(f => f.state)).toEqual(['canceled', 'incomplete']);
   });
+  test('parallel creates of many old accounts on real Mongo never pass the 400 MiB cap', async () => {
+    await files.collection('file_ledgers_v3').deleteMany({});
+    await main.collection('device_lifecycle').insertMany(Array.from({ length: 40 }, (_, n) => ({ accountIdentityReference: `parallel-${n}`, deviceId: `parallel-${n}`, createdAt: Date.now() - 30 * DAY_MS })));
+    require('./production').authenticateAttachment.mockImplementation(async (req: express.Request) => ({ ...context(alice), accountIdentityReference: req.get('X-Test-Account') ?? 'account-a' }));
+    // The cached usage is up to 10 s old, so wait until it no longer holds the files of the tests above.
+    await new Promise(resolve => setTimeout(resolve, 10_100));
+    const answers = await Promise.all(Array.from({ length: 40 }, (_, n) => create(25 * MiB).set('X-Test-Account', `parallel-${n}`)));
+    const count = (status: number) => answers.filter(a => a.status === status).length; expect([count(200), count(429)]).toEqual([15, 25]);
+    for (const a of answers) if (a.status === 429) expect(a.body).toEqual({ failure: 'quota', retryAt: expect.any(Number) });
+    const [sum] = await files.collection('file_ledgers_v3').aggregate([{ $unwind: '$transfers' }, { $group: { _id: null, bytes: { $sum: '$transfers.reserved' } } }]).toArray(); expect(sum.bytes).toBeLessThanOrEqual(400 * MiB); expect(sum.bytes).toBeGreaterThan(375 * MiB);
+  }, 40_000);
+  test('without the lookup index the files cluster counts as unavailable: main-store files work, the rest answers 503', async () => {
+    require('./production').authenticateAttachment.mockImplementation(async () => context(alice));
+    const old = (await new FileLedgerService(new MongoFileLedgerPersistence(main), async (_c, p) => identity(p)).create(context(alice), { version: 2, binding, fileSize: 1 })).context.transferId;
+    await files.collection('file_ledgers_v3').dropIndex('transfers.context.transferId_1');
+    expect((await call('get', `/${old}`)).status).toBe(200); expect((await call('get', `/${randomUUID()}`)).status).toBe(503); expect((await call('delete', `/${old}`)).status).toBe(200);
+  });
 });

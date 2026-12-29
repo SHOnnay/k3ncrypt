@@ -3,7 +3,7 @@ import { Binary, MongoClient, type Db } from 'mongodb';
 import { applyFilesMigrations } from '../db/filesMigrations';
 import { DAY_MS } from '../db/retention';
 import { FILES_COLLECTIONS, MongoChunkStore, MongoLedgerRecords, chunkKey } from './filesStore';
-import { RELEASE_GRACE, type StoredFile } from './fileLedger';
+import { IDLE_UPLOAD, RELEASE_GRACE, type StoredFile } from './fileLedger';
 
 // Real, disposable loopback Mongo only. Never Atlas.
 const uri = process.env.K3NCRYPT_FILE_READ_MONGO_URI;
@@ -57,12 +57,29 @@ suite('files store on real Mongo', () => {
     const accounts: string[] = []; for await (const a of records.accounts()) accounts.push(a); expect(accounts).toEqual(['account-a']);
   });
   test('usage: reserved bytes of every sender with the times they free, and the measured data size', async () => {
-    await expect(records.usage()).resolves.toEqual({ reserved: 0, frees: [] });
-    const early = file({ reserved: 300, releasedAt: Date.now() }), late = file({ reserved: 500 });
+    await expect(records.usage()).resolves.toEqual({ reserved: 0, young: 0, frees: [] });
+    const early = file({ reserved: 300, releasedAt: Date.now() }), late = file({ reserved: 500, young: true }), idle = file({ state: 'incomplete', reserved: 40, activeAt: Date.now() });
     await records.replace(undefined, { _id: 'account-a', revision: 1, transfers: [late, file({ reserved: 0, state: 'canceled' })] });
-    await records.replace(undefined, { _id: 'account-b', revision: 1, transfers: [early] });
-    const usage = await records.usage(); expect(usage.reserved).toBe(800); expect(usage.frees.map(f => f.bytes)).toEqual([300, 500]);
-    for (const [free, exact] of [[usage.frees[0], early.releasedAt! + RELEASE_GRACE], [usage.frees[1], late.expiresAt]] as const) { expect(free.at).toBeGreaterThanOrEqual(exact); expect(free.at - exact).toBeLessThan(10 * 60_000); }
+    await records.replace(undefined, { _id: 'account-b', revision: 1, transfers: [early, idle] });
+    const usage = await records.usage(); expect(usage).toMatchObject({ reserved: 840, young: 500 }); expect(usage.frees.map(f => [f.bytes, f.young])).toEqual([[300, 0], [40, 0], [500, 500]]);
+    for (const [free, exact] of [[usage.frees[0], early.releasedAt! + RELEASE_GRACE], [usage.frees[1], idle.activeAt! + IDLE_UPLOAD], [usage.frees[2], late.expiresAt]] as const) { expect(free.at).toBeGreaterThanOrEqual(exact); expect(free.at - exact).toBeLessThan(10 * 60_000); }
     await chunks.put(write(randomUUID())); expect(await records.dataSize()).toBeGreaterThan(262_160);
+  });
+  test('a missing index fails lookups and the size check that every create needs', async () => {
+    const bare = client.db(`${name}_bare`); const other = new MongoLedgerRecords(bare);
+    try {
+      await expect(other.dataSize()).rejects.toThrow(); await applyFilesMigrations(bare); await expect(other.dataSize()).resolves.toEqual(expect.any(Number));
+      await bare.collection(FILES_COLLECTIONS.chunks).dropIndex('purgeAt_1'); await expect(other.dataSize()).rejects.toThrow();
+      await other.replace(undefined, { _id: 'account-a', revision: 1, transfers: [file()] }); await bare.collection(FILES_COLLECTIONS.ledgers).dropIndex('transfers.context.transferId_1'); await expect(other.locate(randomUUID())).rejects.toThrow();
+    } finally { await bare.dropDatabase(); }
+  });
+  test('every write carries a server time limit', async () => {
+    const watched = await new MongoClient(uri!, { monitorCommands: true }).connect(); const limits: unknown[] = [];
+    watched.on('commandStarted', e => { if (['insert', 'update', 'delete'].includes(e.commandName)) limits.push(e.command.maxTimeMS); });
+    try {
+      const c = new MongoChunkStore(watched.db(name)), l = new MongoLedgerRecords(watched.db(name)), id = randomUUID(), first = { _id: 'account-t', revision: 1, transfers: [] };
+      await c.put(write(id)); await c.put(write(id)); await l.replace(undefined, first); await l.replace(first, { ...first, revision: 2 }); await c.deleteKeys([chunkKey(id, 0)], new Date(0)); await c.deleteTransfer('account-a', id);
+      expect(limits).toEqual(Array(7).fill(5000));
+    } finally { await watched.close(); }
   });
 });

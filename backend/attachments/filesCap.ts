@@ -3,25 +3,47 @@ import { SPLIT_LIMITS } from './filesLimits';
 import type { LedgerUsage } from './filesStore';
 
 const USAGE_AGE = 10_000, SIZE_AGE = 60_000, CLEANUP_PASS = 60_000;
+/** Bytes held for one create. commit(): they are (or may be) in a ledger now. release(): nothing was written. */
+export interface Reservation { commit(): void; release(): void; }
+interface Held { bytes: number; young: boolean; committed: number; }
 /**
- * K3-209 D: one cap for all senders together, so open signup cannot fill the files cluster. Refuses the create (fails
- * closed), like the caps in db/storageCaps.ts. Both figures are cached; concurrent creates can overshoot a little.
+ * K3-209 D: caps for all senders together, so open signup cannot fill the files cluster: 400 MiB reserved, of which young
+ * accounts may hold half. Refuses the create (fails closed), like the caps in db/storageCaps.ts. The ledger figures are
+ * cached; what this process reserved since is added to them, so parallel creates cannot pass the cap (production runs one
+ * instance).
  */
 export class GlobalFileCap {
     private usage?: { at: number; value: LedgerUsage };
     private size?: { at: number; value: number };
+    private readingUsage?: Promise<void>;
+    private readingSize?: Promise<void>;
+    private readonly held = new Set<Held>();
+    private commits = 0;
     constructor(private readonly source: { usage(): Promise<LedgerUsage>; dataSize(): Promise<number> }, private readonly refused: () => void = () => undefined, private readonly now: () => number = Date.now) {}
-    async check(needed: number): Promise<void> {
-        const at = this.now();
-        if (!this.usage || at - this.usage.at > USAGE_AGE) this.usage = { at, value: await this.source.usage() };
-        if (!this.size || at - this.size.at > SIZE_AGE) this.size = { at, value: await this.source.dataSize() };
-        const { reserved, frees } = this.usage.value; let short = reserved + needed - SPLIT_LIMITS.GLOBAL_RESERVED_BYTES;
-        if (short <= 0 && this.size.value <= SPLIT_LIMITS.GLOBAL_DATA_BYTES) return;
-        this.refused();
-        const free = frees.find(f => (short -= f.bytes) <= 0);
-        // Bytes that are due already go with the next cleanup pass.
-        throw new FileError('quota', Math.max(free?.at ?? 0, at + CLEANUP_PASS));
+    private async readUsage(): Promise<void> {
+        const at = this.now(), seen = this.commits; const value = await this.source.usage(); this.usage = { at, value };
+        // Only what was committed before the read began is surely part of its answer.
+        for (const h of this.held) if (h.committed && h.committed <= seen) this.held.delete(h);
     }
-    /** Counts a create of this process at once instead of at the next refresh. */
-    add(bytes: number): void { if (this.usage) this.usage.value.reserved += bytes; }
+    private async readSize(): Promise<void> { const at = this.now(); this.size = { at, value: await this.source.dataSize() }; }
+    private async freshUsage(): Promise<void> { if (!this.usage || this.now() - this.usage.at > USAGE_AGE) await (this.readingUsage ??= this.readUsage().finally(() => { this.readingUsage = undefined; })); }
+    private async freshSize(): Promise<void> { if (!this.size || this.now() - this.size.at > SIZE_AGE) await (this.readingSize ??= this.readSize().finally(() => { this.readingSize = undefined; })); }
+    /** When `short` bytes are free again. Bytes that are due already go with the next cleanup pass. */
+    private refuse(short: number, bytes: (free: LedgerUsage['frees'][number]) => number): never {
+        this.refused();
+        const free = this.usage?.value.frees.find(f => (short -= bytes(f)) <= 0);
+        throw new FileError('quota', Math.max(free?.at ?? 0, this.now() + CLEANUP_PASS));
+    }
+    /** Hard stop on what the cluster really holds, for creates and for new chunks. */
+    async checkSize(): Promise<void> { await this.freshSize(); if (this.size!.value > SPLIT_LIMITS.GLOBAL_DATA_BYTES) this.refuse(0, f => f.bytes); }
+    async reserve(bytes: number, young: boolean): Promise<Reservation> {
+        await this.checkSize(); await this.freshUsage();
+        // No await from here on: the check and the reservation are one step.
+        const { value } = this.usage!; let all = value.reserved + bytes, fresh = value.young + bytes;
+        for (const h of this.held) { all += h.bytes; if (h.young) fresh += h.bytes; }
+        if (all > SPLIT_LIMITS.GLOBAL_RESERVED_BYTES) this.refuse(all - SPLIT_LIMITS.GLOBAL_RESERVED_BYTES, f => f.bytes);
+        if (young && fresh > SPLIT_LIMITS.GLOBAL_YOUNG_BYTES) this.refuse(fresh - SPLIT_LIMITS.GLOBAL_YOUNG_BYTES, f => f.young);
+        const held: Held = { bytes, young, committed: 0 }; this.held.add(held);
+        return { commit: () => { held.committed = ++this.commits; }, release: () => { this.held.delete(held); } };
+    }
 }

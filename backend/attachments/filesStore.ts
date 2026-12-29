@@ -1,7 +1,7 @@
 import { Binary, type Collection, type Db } from 'mongodb';
 import { b64, type WireObject } from '../../service/src/files/protocol';
 import { DAY_MS, FILES_LEDGER_MAX_MS, ledgerPurgeAt } from '../db/retention';
-import { FileError, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, type FileObjectWrite } from './fileLedger';
+import { FileError, IDLE_UPLOAD, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, type FileObjectWrite } from './fileLedger';
 
 /** K3-209 D (ADR 0011): the separate files cluster. Ledgers and ciphertext chunks live in their own collections. */
 export const FILES_COLLECTIONS = Object.freeze({ ledgers: 'file_ledgers_v3', chunks: 'file_chunks_v3' });
@@ -22,8 +22,8 @@ export interface ChunkStore {
     keys(): Promise<string[]>;
     deleteKeys(keys: readonly string[], storedBefore: Date): Promise<number>;
 }
-/** Reserved bytes of all senders, and when they free (times rounded up, oldest first). */
-export interface LedgerUsage { reserved: number; frees: Array<{ at: number; bytes: number }>; }
+/** Reserved bytes of all senders and of young accounts among them, and when they free (times rounded up, oldest first). */
+export interface LedgerUsage { reserved: number; young: number; frees: Array<{ at: number; bytes: number; young: number }>; }
 export interface LedgerRecords {
     read(account: string): Promise<FileLedger | undefined>;
     locate(id: string): Promise<FileLedger | undefined>;
@@ -42,6 +42,8 @@ export interface LedgerRecords {
  */
 export class SplitFileLedgerPersistence implements FileLedgerPersistence {
     constructor(private readonly records: LedgerRecords, private readonly chunks: ChunkStore, private readonly unavailable: () => void = () => undefined, private readonly now: () => number = Date.now) {}
+    /** Chunks already sent in this request: a compare-and-swap retry need not send the bytes again. */
+    private readonly sent = new WeakSet<FileObjectWrite>();
     private pause = 0;
     private pausedUntil = 0;
     private trying = false;
@@ -69,7 +71,10 @@ export class SplitFileLedgerPersistence implements FileLedgerPersistence {
         return this.guard(async () => {
             const target = object && after.transfers.find(f => f.context.transferId === object.transferId);
             if (object && !target) throw new FileError('storage');
-            if (object) await this.chunks.put({ account: after._id, transferId: object.transferId, index: object.index, object: object.value, purgeAt: new Date(target!.expiresAt + DAY_MS) });
+            if (object && !this.sent.has(object)) {
+                await this.chunks.put({ account: after._id, transferId: object.transferId, index: object.index, object: object.value, purgeAt: new Date(target!.expiresAt + DAY_MS) });
+                this.sent.add(object);
+            }
             if (!await this.records.replace(before, after)) return false;
             const freed = (before?.transfers ?? []).filter(old => old.reserved > 0 && !after.transfers.some(f => f.context.transferId === old.context.transferId && f.reserved > 0));
             // The commit already happened: a failed delete must not turn it into an error.
@@ -93,7 +98,7 @@ export class SplitFileLedgerPersistence implements FileLedgerPersistence {
 }
 
 interface ChunkDocument { _id: string; transferId: string; account: string; index: number; nonce: string; data: Binary; storedAt: Date; purgeAt: Date; }
-const durable = { writeConcern: { w: 'majority' as const, j: true } };
+const durable = { writeConcern: { w: 'majority' as const, j: true }, maxTimeMS: 5000 };
 const duplicate = (e: unknown): boolean => !!e && typeof e === 'object' && 'code' in e && e.code === 11000;
 export class MongoChunkStore implements ChunkStore {
     private readonly collection: Collection<ChunkDocument>;
@@ -104,7 +109,7 @@ export class MongoChunkStore implements ChunkStore {
             const storedAt = new Date();
             try { await this.collection.insertOne({ _id, transferId, account, index, nonce: object.nonce, data, storedAt, purgeAt }, durable); return; } catch (e) { if (!duplicate(e)) throw e; }
             // Making a retried chunk young again keeps the orphan cleanup away until the ledger lists it.
-            if ((await this.collection.updateOne({ _id, account, nonce: object.nonce, data }, { $set: { storedAt } }, { ...durable, maxTimeMS: 5000 })).matchedCount === 1) return;
+            if ((await this.collection.updateOne({ _id, account, nonce: object.nonce, data }, { $set: { storedAt } }, durable)).matchedCount === 1) return;
             if (await this.collection.findOne({ _id }, { projection: { _id: 1 }, maxTimeMS: 5000 })) throw new FileError('conflict');
         }
         throw new FileError('storage');
@@ -115,10 +120,10 @@ export class MongoChunkStore implements ChunkStore {
         if (!(row.data instanceof Binary) || typeof row.nonce !== 'string') throw new FileError('storage');
         return { nonce: row.nonce, ciphertext: b64(row.data.buffer.subarray(0, row.data.length())) };
     }
-    async deleteTransfer(account: string, transferId: string): Promise<void> { await this.collection.deleteMany({ account, transferId }, { ...durable, maxTimeMS: 5000 }); }
+    async deleteTransfer(account: string, transferId: string): Promise<void> { await this.collection.deleteMany({ account, transferId }, durable); }
     /** Answered from the _id index alone: the ciphertext is not read. */
     async keys(): Promise<string[]> { return (await this.collection.find({}, { projection: { _id: 1 }, hint: '_id_', maxTimeMS: 5000 }).toArray()).map(row => row._id); }
-    async deleteKeys(keys: readonly string[], storedBefore: Date): Promise<number> { return (await this.collection.deleteMany({ _id: { $in: [...keys] }, storedAt: { $lt: storedBefore } }, { ...durable, maxTimeMS: 5000 })).deletedCount; }
+    async deleteKeys(keys: readonly string[], storedBefore: Date): Promise<number> { return (await this.collection.deleteMany({ _id: { $in: [...keys] }, storedAt: { $lt: storedBefore } }, durable)).deletedCount; }
 }
 
 interface LedgerDocument extends FileLedger { purgeAt?: Date; }
@@ -129,23 +134,31 @@ export class MongoLedgerRecords implements LedgerRecords {
     async locate(id: string): Promise<FileLedger | undefined> { return await this.collection.findOne({ 'transfers.context.transferId': id, 'transfers.0': { $exists: true } }, { hint: 'transfers.context.transferId_1', maxTimeMS: 5000 }) ?? undefined; }
     async replace(before: FileLedger | undefined, after: FileLedger): Promise<boolean> {
         const purgeAt = ledgerPurgeAt(after.transfers, Date.now(), FILES_LEDGER_MAX_MS);
-        if (before) return (await this.collection.updateOne({ _id: before._id, revision: before.revision }, { $set: { revision: after.revision, transfers: after.transfers, purgeAt } }, { ...durable, maxTimeMS: 5000 })).modifiedCount === 1;
+        if (before) return (await this.collection.updateOne({ _id: before._id, revision: before.revision }, { $set: { revision: after.revision, transfers: after.transfers, purgeAt } }, durable)).modifiedCount === 1;
         try { await this.collection.insertOne({ ...after, purgeAt }, durable); return true; } catch (e) { if (duplicate(e)) return false; throw e; }
     }
-    async *accounts(): AsyncIterable<string> { for await (const row of this.collection.find({}, { projection: { _id: 1 } })) yield row._id; }
+    async *accounts(): AsyncIterable<string> { for await (const row of this.collection.find({}, { projection: { _id: 1 }, maxTimeMS: 5000 })) yield row._id; }
     async listedChunks(): Promise<Set<string>> {
         const listed = new Set<string>();
         for await (const row of this.collection.find({}, { projection: { 'transfers.context.transferId': 1, 'transfers.chunks': 1 }, maxTimeMS: 5000 })) for (const f of row.transfers) for (const index of Object.keys(f.chunks)) listed.add(chunkKey(f.context.transferId, Number(index)));
         return listed;
     }
     async usage(): Promise<LedgerUsage> {
-        // $min skips the missing releasedAt of a file nobody released yet.
-        const frees = await this.collection.aggregate<{ _id: number; bytes: number }>([
+        // The same end as goneAt() in fileLedger.ts; $min skips what is null or missing.
+        const idle = { $cond: [{ $eq: ['$transfers.state', 'incomplete'] }, { $add: ['$transfers.activeAt', IDLE_UPLOAD] }, null] };
+        const frees = await this.collection.aggregate<{ _id: number; bytes: number; young: number }>([
             { $unwind: '$transfers' }, { $match: { 'transfers.reserved': { $gt: 0 } } },
-            { $project: { _id: 0, bytes: '$transfers.reserved', at: { $min: ['$transfers.expiresAt', { $add: ['$transfers.releasedAt', RELEASE_GRACE] }] } } },
-            { $group: { _id: { $multiply: [{ $ceil: { $divide: ['$at', FREES_STEP] } }, FREES_STEP] }, bytes: { $sum: '$bytes' } } }, { $sort: { _id: 1 } },
+            { $project: { _id: 0, bytes: '$transfers.reserved', young: { $cond: [{ $eq: ['$transfers.young', true] }, '$transfers.reserved', 0] }, at: { $min: ['$transfers.expiresAt', { $add: ['$transfers.releasedAt', RELEASE_GRACE] }, idle] } } },
+            { $group: { _id: { $multiply: [{ $ceil: { $divide: ['$at', FREES_STEP] } }, FREES_STEP] }, bytes: { $sum: '$bytes' }, young: { $sum: '$young' } } }, { $sort: { _id: 1 } },
         ], { maxTimeMS: 5000 }).toArray();
-        return { reserved: frees.reduce((sum, f) => sum + f.bytes, 0), frees: frees.map(f => ({ at: f._id, bytes: f.bytes })) };
+        return { reserved: frees.reduce((sum, f) => sum + f.bytes, 0), young: frees.reduce((sum, f) => sum + f.young, 0), frees: frees.map(f => ({ at: f._id, bytes: f.bytes, young: f.young })) };
     }
-    async dataSize(): Promise<number> { return (await this.database.command({ dbStats: 1, maxTimeMS: 5000 })).dataSize as number; }
+    /** Every create needs this figure, so nothing is stored on a cluster whose TTL or lookup index is missing. */
+    async dataSize(): Promise<number> {
+        for (const [name, needed] of [[FILES_COLLECTIONS.ledgers, ['purgeAt_1', 'transfers.context.transferId_1']], [FILES_COLLECTIONS.chunks, ['purgeAt_1']]] as const) {
+            const present = (await this.database.collection(name).indexes({ maxTimeMS: 5000 })).map(index => index.name);
+            if (needed.some(index => !present.includes(index))) throw new Error('Files store migration is missing.');
+        }
+        return (await this.database.command({ dbStats: 1, maxTimeMS: 5000 })).dataSize as number;
+    }
 }

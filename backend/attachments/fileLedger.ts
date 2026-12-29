@@ -7,15 +7,21 @@ import { encodeAttachmentContext } from '../../service/src/attachments/portableC
 import { RETENTION_DAYS, SPLIT_LIMITS, splitGeometryAllowed, splitReservationBytes } from './filesLimits';
 /**
  * releasedAt (K3-209): server-only; set once by the recipient's release, never part of the status answer.
- * retentionDays (K3-209 D): server-only; the sender's choice, on the files cluster only. Readers see it as expiresAt.
+ * K3-209 D, server-only and on the files cluster only: retentionDays, the sender's choice (readers see it as expiresAt);
+ * activeAt, create or last new chunk of an upload, removed when it completes; young, reserved by an account under 7 days old.
  */
-export interface StoredFile extends FileStatus { reserved: number; chunks: Record<string, { nonce: string; bytes: number }>; releasedAt?: number; retentionDays?: number; }
+export interface StoredFile extends FileStatus { reserved: number; chunks: Record<string, { nonce: string; bytes: number }>; releasedAt?: number; retentionDays?: number; activeAt?: number; young?: boolean; }
 /**
  * K3-209 option A: after the recipient's release the ciphertext stays readable this long, so a save that fails after the
  * release (or the recipient's retry) can still fetch it. Then reads see 'expired' and the next commit frees quota and bytes.
  */
 export const RELEASE_GRACE = 10 * 60 * 1000;
-const goneAt = (f: StoredFile): number => f.releasedAt === undefined ? f.expiresAt : Math.min(f.expiresAt, f.releasedAt + RELEASE_GRACE);
+/** K3-209 D: an upload to the files cluster that gets no new chunk for this long is abandoned, whatever its retention. */
+export const IDLE_UPLOAD = 2 * 60 * 60 * 1000;
+const endsAt = (f: StoredFile): number => f.releasedAt === undefined ? f.expiresAt : Math.min(f.expiresAt, f.releasedAt + RELEASE_GRACE);
+const goneAt = (f: StoredFile): number => f.state === 'incomplete' && f.activeAt !== undefined ? Math.min(endsAt(f), f.activeAt + IDLE_UPLOAD) : endsAt(f);
+const finished = (f: StoredFile): boolean => f.state === 'expired' || f.state === 'canceled';
+const soonest = (transfers: readonly StoredFile[]): number | undefined => transfers.length ? Math.min(...transfers.map(goneAt)) : undefined;
 export interface FileObjectWrite { transferId: string; index: number; value: WireObject; }
 export interface FileLedger { _id: string; revision: number; transfers: StoredFile[]; }
 export interface FileLedgerPersistence { read(account: string): Promise<FileLedger | undefined>; locate(id: string): Promise<FileLedger | undefined>; replace(before: FileLedger | undefined, after: FileLedger, object?: FileObjectWrite): Promise<boolean>; object(account: string, transferId: string, index: number): Promise<WireObject | undefined>; accounts(): AsyncIterable<string>; }
@@ -27,7 +33,7 @@ export interface FilesStore {
     /** Senders may keep a file 3 or 7 days instead of 1. */
     retentionChoice: boolean;
     accountCreatedAt(account: string): Promise<number | undefined>;
-    cap: { check(needed: number): Promise<void>; add(bytes: number): void };
+    cap: { reserve(bytes: number, young: boolean): Promise<{ commit(): void; release(): void }>; checkSize(): Promise<void> };
     orphansDeleted(count: number): void;
 }
 export interface CreateFileInput { version: 2; binding: FileBinding; fileSize: number; retentionDays?: unknown; }
@@ -45,6 +51,13 @@ const storedSpaceFreesAt = (transfers: readonly StoredFile[], needed: number): n
         if (freed >= needed) return goneAt(f);
     }
     return undefined;
+};
+/** Keeps the ledger bounded. First to go are records no recipient waits for: uploads never finished, then files released after a save. */
+const pruneFinished = (ledger: FileLedger): void => {
+    const rank = (f: StoredFile): number => f.activeAt !== undefined ? 0 : f.releasedAt !== undefined ? 1 : 2;
+    const done = ledger.transfers.filter(finished).sort((a, b) => rank(a) - rank(b) || a.expiresAt - b.expiresAt);
+    const drop = new Set(done.slice(0, Math.max(0, done.length - SPLIT_LIMITS.MAX_FINISHED_RECORDS)));
+    if (drop.size) ledger.transfers = ledger.transfers.filter(f => !drop.has(f));
 };
 /** Each account is ONE bounded Mongo document: quota reservation, state and bytes commit together, even without replica-set transactions. */
 export class FileLedgerService {
@@ -103,18 +116,31 @@ export class FileLedgerService {
         if (context.conversationId !== auth.conversationId || context.senderParticipantId !== auth.participantId || context.senderIdentityReference !== auth.identityReference || await this.identity(context.conversationId, context.recipientParticipantId) !== context.recipientIdentityReference) deny();
         const limits = split ? SPLIT_LIMITS : L;
         const reserved = (split ? splitReservationBytes : reservationBytes)(context.fileSize, context.chunkCount);
-        const elsewhere = split ? await this.draining(account) : [];
+        const elsewhere = split ? await this.draining(account) : []; const young = !!split && await this.isNew(split, account);
+        let hold: { commit(): void; release(): void } | undefined;
         const result = await this.atomic(split ? split.persistence : this.persistence, account, async ledger => {
             const held = [...elsewhere, ...ledger.transfers]; const stored = held.reduce((s, f) => s + f.reserved, 0);
             const active = ledger.transfers.filter(f => f.state === 'incomplete');
-            if (ledger.transfers.length >= limits.MAX_RECORDS || active.length >= limits.MAX_ACTIVE_TRANSFERS || active.reduce((s, f) => s + f.reserved, 0) + reserved > limits.MAX_INCOMPLETE_BYTES_PER_USER) throw new FileError('quota');
-            const quota = split && stored + reserved > SPLIT_LIMITS.NEW_ACCOUNT_STORED_BYTES && await this.isNew(split, account) ? SPLIT_LIMITS.NEW_ACCOUNT_STORED_BYTES : limits.MAX_STORED_BYTES_PER_USER;
+            if (split) {
+                const live = ledger.transfers.filter(f => !finished(f));
+                if (live.length >= limits.MAX_RECORDS) throw new FileError('quota', soonest(live));
+                if (active.length >= limits.MAX_ACTIVE_TRANSFERS) throw new FileError('quota', soonest(active));
+                const over = active.reduce((s, f) => s + f.reserved, 0) + reserved - limits.MAX_INCOMPLETE_BYTES_PER_USER;
+                if (over > 0) throw new FileError('quota', storedSpaceFreesAt(active, over));
+            } else if (ledger.transfers.length >= limits.MAX_RECORDS || active.length >= limits.MAX_ACTIVE_TRANSFERS || active.reduce((s, f) => s + f.reserved, 0) + reserved > limits.MAX_INCOMPLETE_BYTES_PER_USER) throw new FileError('quota');
+            const quota = young ? SPLIT_LIMITS.NEW_ACCOUNT_STORED_BYTES : limits.MAX_STORED_BYTES_PER_USER;
             if (stored + reserved > quota) throw new FileError('quota', storedSpaceFreesAt(held, stored + reserved - quota));
-            await split?.cap.check(reserved);
-            const createdAt = this.now(); const f: StoredFile = { version: 2, context, createdAt, expiresAt: createdAt + (days as number) * DAY_MS, state: 'incomplete', indices: [], reserved, chunks: {}, ...(split ? { retentionDays: days as number } : {}) };
+            // Once per create, whatever the number of compare-and-swap retries.
+            if (split) hold ??= await split.cap.reserve(reserved, young);
+            const createdAt = this.now(); const f: StoredFile = { version: 2, context, createdAt, expiresAt: createdAt + (days as number) * DAY_MS, state: 'incomplete', indices: [], reserved, chunks: {}, ...(split ? { retentionDays: days as number, activeAt: createdAt, ...(young ? { young } : {}) } : {}) };
+            if (split) pruneFinished(ledger);
             ledger.transfers.push(f); return view(f);
-        }, undefined, () => this.revalidate(auth));
-        split?.cap.add(reserved);
+        }, undefined, () => this.revalidate(auth)).catch((e: unknown) => {
+            // After a storage failure the commit may still have happened: the next refresh of the cap decides.
+            if (e instanceof FileError && e.category === 'storage') hold?.commit(); else hold?.release();
+            throw e;
+        });
+        hold?.commit();
         await this.revalidate(auth);
         return result;
     }
@@ -160,17 +186,18 @@ export class FileLedgerService {
             // Project it from the final authorized snapshot without refetching ciphertext.
             return !refreshReadResult && current.state === f.state ? result : action(current, ledger._id, store);
         }
-        const checkWriteExpiry = (): void => {
+        // Before the commit the idle deadline counts too; a committed chunk has just moved it.
+        const checkWriteExpiry = (end: (f: StoredFile) => number): void => {
             const f = ledger.transfers.find(t => t.context.transferId === id);
-            if (permission === 'attachment:write' && f) this.live(f);
+            if (permission === 'attachment:write' && f) this.live(f, end);
         };
         // K3-209: a delete may also come from the bound recipient (release after download); cancel() narrows it by role.
-        const result = await this.atomic(store, ledger._id, current => { const f = current.transfers.find(t => t.context.transferId === id); if (!f) deny(); this.authorize(auth, f, permission !== 'attachment:delete'); return action(f, ledger._id, store); }, object, async () => { await this.revalidate(auth); checkWriteExpiry(); });
+        const result = await this.atomic(store, ledger._id, current => { const f = current.transfers.find(t => t.context.transferId === id); if (!f) deny(); this.authorize(auth, f, permission !== 'attachment:delete'); return action(f, ledger._id, store); }, object, async () => { await this.revalidate(auth); checkWriteExpiry(goneAt); });
         await this.revalidate(auth);
-        checkWriteExpiry();
+        checkWriteExpiry(endsAt);
         return result;
     }
-    private live(f: StoredFile): void { if (f.state === 'expired' || goneAt(f) <= this.now()) throw new FileError('expired'); if (f.state === 'canceled') throw new FileError('canceled'); }
+    private live(f: StoredFile, end = goneAt): void { if (f.state === 'expired' || end(f) <= this.now()) throw new FileError('expired'); if (f.state === 'canceled') throw new FileError('canceled'); }
     status(auth: AuthenticatedContext, id: string): Promise<FileStatus> { return this.access(auth, id, 'attachment:read', f => { const result = view(f); if (auth.participantId !== f.context.senderParticipantId && f.state !== 'available') delete result.manifest; return result; }, undefined, true); }
     put(auth: AuthenticatedContext, id: string, index: 'manifest' | number, object: WireObject): Promise<FileStatus> {
         return this.access(auth, id, 'attachment:write', async (f, account, store) => {
@@ -184,10 +211,12 @@ export class FileLedgerService {
             if (f.state !== 'incomplete') throw new FileError('conflict');
             // A repeated nonce for distinct objects is never accepted, including manifest/chunk overlap.
             if ([...(f.manifest ? [f.manifest] : []), ...Object.values(f.chunks)].some(v => v.nonce === object.nonce)) throw new FileError('conflict');
-            if (index === 'manifest') f.manifest = { ...object }; else f.chunks[String(index)] = { nonce: object.nonce, bytes: size }; return view(f);
+            if (index === 'manifest') { f.manifest = { ...object }; return view(f); }
+            if (store !== this.persistence) await this.files!.cap.checkSize();
+            f.chunks[String(index)] = { nonce: object.nonce, bytes: size }; if (f.activeAt !== undefined) f.activeAt = this.now(); return view(f);
         }, index === 'manifest' ? undefined : { transferId: id, index, value: object });
     }
-    complete(auth: AuthenticatedContext, id: string): Promise<FileStatus> { return this.access(auth, id, 'attachment:write', f => { this.live(f); if (!f.manifest || Object.keys(f.chunks).length !== f.context.chunkCount || Array.from({ length: f.context.chunkCount }, (_, i) => f.chunks[String(i)]).some(v => !v)) throw new FileError('incomplete'); f.state = 'available'; return view(f); }); }
+    complete(auth: AuthenticatedContext, id: string): Promise<FileStatus> { return this.access(auth, id, 'attachment:write', f => { this.live(f); if (!f.manifest || Object.keys(f.chunks).length !== f.context.chunkCount || Array.from({ length: f.context.chunkCount }, (_, i) => f.chunks[String(i)]).some(v => !v)) throw new FileError('incomplete'); f.state = 'available'; delete f.activeAt; return view(f); }); }
     chunk(auth: AuthenticatedContext, id: string, index: number): Promise<WireObject> { return this.access(auth, id, 'attachment:read', async (f, account, store) => { this.live(f); if (auth.participantId !== f.context.recipientParticipantId) deny(); if (f.state !== 'available') throw new FileError('incomplete'); if (!Number.isInteger(index) || index < 0 || index >= f.context.chunkCount || !f.chunks[String(index)]) throw new FileError('limits'); const object = await store.object(account, id, index); if (!object || (store !== this.persistence && object.nonce !== f.chunks[String(index)].nonce)) throw new FileError('storage'); return object; }); }
     /**
      * Sender: cancel (any state). K3-209 option A: the bound recipient (same conversation, participant and identity,
@@ -208,7 +237,12 @@ export class FileLedgerService {
             f.reserved = 0; f.chunks = {}; delete f.manifest; return view(f);
         });
     }
-    private async clean(store: FileLedgerPersistence): Promise<void> { for await (const account of store.accounts()) await this.atomic(store, account, () => undefined); }
+    /** False when a commit would change nothing. */
+    private async due(store: FileLedgerPersistence, account: string): Promise<boolean> {
+        const ledger = await store.read(account); if (!ledger) return false;
+        const after = structuredClone(ledger); this.expire(after); return JSON.stringify(ledger) !== JSON.stringify(after);
+    }
+    private async clean(store: FileLedgerPersistence): Promise<void> { for await (const account of store.accounts()) if (store === this.persistence || await this.due(store, account)) await this.atomic(store, account, () => undefined); }
     async cleanup(): Promise<void> {
         // One store that is down must not stop the cleanup of the other.
         try { await this.clean(this.persistence); } finally { if (this.files) { await this.clean(this.files.persistence); const orphans = await this.files.persistence.deleteOrphanChunks(); if (orphans) this.files.orphansDeleted(orphans); } }
