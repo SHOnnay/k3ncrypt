@@ -119,6 +119,9 @@ suite('remove contact: route revocation, mailbox purge and silent discard', () =
     const owners = (await database.collection('links').findOne({ hash: s.r.channel }))!.routingOwners as { address: string; state: string }[];
     expect(owners.find(owner => owner.address === s.q.address)!.state).toBe('revoked');
     expect(owners.find(owner => owner.address === s.p.address)!.state).toBe('active');
+    // K3-802: only what is still read stays; when the chat began does not.
+    expect(Object.keys(owners.find(owner => owner.address === s.q.address)!).sort()).toEqual(
+      ['accountIdentityReference', 'address', 'deviceId', 'identity', 'renewalProofHash', 'revokedAt', 'state']);
 
     const before = await database.collection('offline_messages').countDocuments({});
     const ack = await send(s.peer, s.r, s.peerSocket, s.q.address);

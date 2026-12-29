@@ -9,9 +9,23 @@ export const durableRoutingEnabled = (): boolean => process.env.K3NCRYPT_DURABLE
 export interface RoutingOwner {
   address: string; identity: VodozemacPublicIdentity; identityReference: string; renewalProofHash: string;
   accountIdentityReference: string; deviceId: string; deviceEpoch: number; verificationKeyReference: string;
-  state: 'active' | 'revoked'; generation: number; establishedAt: Date; revokedAt?: Date;
+  state: 'active'; generation: number; establishedAt: Date;
 }
-interface RoutingRoom { hash: string; deleted?: boolean; expired?: boolean; routingOwnershipVersion?: number; routingOwnershipRevision?: number; routingOwners?: RoutingOwner[]; }
+/**
+ * K3-802: what is left of an owner that removed the contact, and why each field stays. `address` and `state` keep the
+ * address closed for good; `identity` is still served to the other participant; the proof hash, account and device let
+ * the same device repeat its removal; `revokedAt` dates the record. When the chat began and the device's epoch are dropped.
+ */
+export interface RemovedOwner {
+  address: string; identity: VodozemacPublicIdentity; renewalProofHash: string;
+  accountIdentityReference: string; deviceId: string; state: 'revoked'; revokedAt?: Date;
+}
+export type RoutingSlot = RoutingOwner | RemovedOwner;
+export const removedOwnerRecord = (owner: RoutingOwner, revokedAt: Date): RemovedOwner => ({
+  address: owner.address, identity: owner.identity, renewalProofHash: owner.renewalProofHash,
+  accountIdentityReference: owner.accountIdentityReference, deviceId: owner.deviceId, state: 'revoked', revokedAt,
+});
+interface RoutingRoom { hash: string; deleted?: boolean; expired?: boolean; routingOwnershipVersion?: number; routingOwnershipRevision?: number; routingOwners?: RoutingSlot[]; }
 export class RoutingAuthorizationError extends Error { constructor() { super('Routing authorization unavailable.'); } }
 const deny = (): never => { throw new RoutingAuthorizationError(); };
 const live = (room: RoutingRoom | null | undefined): room is RoutingRoom => !!room && room.deleted !== true && room.expired !== true;
@@ -133,14 +147,14 @@ export class RoutingOwnershipStore {
       }
       if (!matchesDevice(owner, admitted)) return deny();
       await this.fenceDevice(owner, session); this.deadline(until);
-      const owners = room.routingOwners!.map(o => o.address === address ? { ...o, state: 'revoked' as const, generation: o.generation + 1, revokedAt: new Date(this.now()) } : o);
+      const owners = room.routingOwners!.map(o => o.address === address ? removedOwnerRecord(owner, new Date(this.now())) : o);
       await this.database.collection(LINK_COLLECTION).updateOne({ hash: channel }, { $set: { routingOwners: owners }, $inc: { routingOwnershipRevision: 1 } }, { session });
     });
   }
   /** The tombstone left by an explicit self-revocation (contact removal). A revoked DEVICE keeps state 'active' here and is not matched. */
-  async removedOwner(channel: string, address: string): Promise<RoutingOwner | undefined> {
+  async removedOwner(channel: string, address: string): Promise<RemovedOwner | undefined> {
     const room = await this.room(channel);
-    return live(room) ? room.routingOwners?.find(o => o.address === address && o.state === 'revoked') : undefined;
+    return live(room) ? room.routingOwners?.find((o): o is RemovedOwner => o.address === address && o.state === 'revoked') : undefined;
   }
 }
 
