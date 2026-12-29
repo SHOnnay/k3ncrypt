@@ -57,7 +57,21 @@ describe('writer flag off: requests are the ones sent before the flag existed', 
   it.each([1, CHUNK + 7, 8 * 1024 * 1024])('a file of %s bytes', async size => {
     expect(await run(size, (workflow, source) => workflow.send(source))).toMatchSnapshot();
   }, 30_000);
+  it('a retention choice that slips through changes nothing', async () => {
+    const plain = await run(CHUNK + 7, (workflow, source) => workflow.send(source));
+    expect(await run(CHUNK + 7, (workflow, source) => workflow.send(source, { largeFiles: false, retentionDays: 7 }))).toEqual(plain);
+  });
   it('a file over 8 MiB is refused before any request', async () => {
     expect(await run(8 * 1024 * 1024 + 1, (workflow, source) => workflow.send(source))).toMatchSnapshot();
+  });
+});
+
+describe('writer flag on', () => {
+  const create = async (retentionDays: 1 | 3 | 7) => (await run(1, (workflow, source) => workflow.send(source, { largeFiles: true, retentionDays }))).requests[0].body!;
+  it('1 day sends the same create as with the flag off', async () => {
+    expect(await create(1)).toBe((await run(1, (workflow, source) => workflow.send(source))).requests[0].body);
+  });
+  it.each([3, 7] as const)('%s days adds only retentionDays', async days => {
+    expect(JSON.parse(await create(days))).toEqual({ version: 2, binding, fileSize: 1, retentionDays: days });
   });
 });

@@ -30,6 +30,7 @@ describe('safe diagnostics', () => {
     ['NETWORK_FAILURE', Object.assign(new Error('Authenticated routing recovery unavailable'), { status: 503 }), 'conversation-open'],
     ['CONVERSATION_PREKEY_UNAVAILABLE', Object.assign(new Error('Pre-key bundle unavailable'), { status: 404 }), 'conversation-open'],
     ['VERIFICATION_REQUIRED', new Error('Verification required.'), 'contact-authority'],
+    ['FILE_LIMITS_REFUSED', Object.assign(new Error('File limits refused.'), { safeDiagnosticCode: 'FILE_LIMITS_REFUSED' }), 'file-send'],
     ['UNKNOWN_SAFE_FAILURE', new Error('opaque private detail'), 'file-send'],
   ] as const)('maps to %s', (expected, error, context) => {
     expect(classifySafeDiagnostic(context, error)).toBe(expected);

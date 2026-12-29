@@ -2,6 +2,8 @@ import { DEFAULT_CONNECTION_HELPER } from '../calls/connectionHelper';
 export interface ClientRuntimeConfig {
   baseUrl: string;
   settings: { disableLog: boolean };
+  /** K3-209 D (ADR 0011): this build may send files up to 25 MiB and offer 1, 3 or 7 days. Receiving them needs no flag. */
+  largeFiles: boolean;
   webrtc: {
     iceServers: RTCIceServer[];
     iceTransportPolicy: RTCIceTransportPolicy;
@@ -46,6 +48,7 @@ export const getRuntimeConfig = (): ClientRuntimeConfig => {
     settings: {
       disableLog: !developmentBuild || process.env.CHATE2EE_ENABLE_DEBUG_LOGS !== 'true',
     },
+    largeFiles: process.env.K3NCRYPT_FILES_RETENTION_CHOICE === 'on',
     webrtc,
   };
 };

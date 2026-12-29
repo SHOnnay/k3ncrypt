@@ -74,3 +74,16 @@ it('also bounds a device-proof header request that never answers', async () => {
   const gateway = new HttpFileGateway('http://relay.test', () => new Promise(() => undefined), 50);
   await expect(gateway.status('id', new AbortController().signal)).rejects.toThrow('Network unavailable.');
 });
+
+// K3-209 D: 'limits' decides the 1-day retry, so only the relay's explicit category counts.
+it('names a limits refusal, and only that one, apart from other conflicts', async () => {
+  expect(await fileHttpFailure(new Response('{"failure":"limits"}', { status: 409 }))).toMatchObject({ message: 'File limits refused.', safeDiagnosticCode: 'FILE_LIMITS_REFUSED' });
+  for (const body of ['{"failure":"conflict"}', '{"failure":"incomplete"}', 'not-json', '', 'x'.repeat(2048)]) expect(await fileHttpFailure(new Response(body, { status: 409 }))).toMatchObject({ message: 'File request rejected.', safeDiagnosticCode: 'FILE_SERVER_STATE_CONFLICT' });
+  expect(await fileHttpFailure(new Response('{"failure":"limits"}', { status: 429 }))).toMatchObject({ safeDiagnosticCode: 'FILE_RATE_LIMITED' });
+});
+it('carries the time a full quota frees, only when it is a real time', async () => {
+  const at = async (retryAt: unknown) => (await fileHttpFailure(new Response(JSON.stringify({ failure: 'quota', retryAt }), { status: 429 })) as Error & { retryAt?: number }).retryAt;
+  expect(await at(1_700_000_000_000)).toBe(1_700_000_000_000);
+  for (const bad of [undefined, null, '1700000000000', -1, 1.5, 9e15]) expect(await at(bad)).toBeUndefined();
+  expect(await fileHttpFailure(new Response('{"failure":"limits","retryAt":1700000000000}', { status: 409 }))).not.toHaveProperty('retryAt');
+});

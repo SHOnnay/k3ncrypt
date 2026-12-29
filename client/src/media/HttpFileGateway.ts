@@ -1,7 +1,7 @@
 import { fileHttpFailure } from './fileHttpFailure';
 import { PrefetchedHeaders } from './prefetchedHeaders';
 import { rateLimitedRequest } from '../../../service/src/api/rateLimitedRequest';
-import { unb64, type FileBinding, type FileGateway, type FileStatus, type WireObject } from '@chat-e2ee/service';
+import { unb64, type FileBinding, type FileGateway, type FileRetentionDays, type FileStatus, type WireObject } from '@chat-e2ee/service';
 /**
  * Part A2: fetch() reports no upload progress, so a chunk upload uses XMLHttpRequest for its
  * upload.onprogress events. The result is wrapped as a Response so the caller's status handling
@@ -56,7 +56,7 @@ export class HttpFileGateway implements FileGateway {
             throw error;
         } finally { clearTimeout(timer); signal?.removeEventListener('abort', relay); }
     }
-    create(binding: FileBinding, fileSize: number, signal: AbortSignal): Promise<FileStatus> { return this.request('/create', 'attachment:create', signal, 'POST', { version: 2, binding, fileSize }); }
+    create(binding: FileBinding, fileSize: number, signal: AbortSignal, retentionDays?: FileRetentionDays): Promise<FileStatus> { return this.request('/create', 'attachment:create', signal, 'POST', { version: 2, binding, fileSize, ...(retentionDays === undefined ? {} : { retentionDays }) }); }
     status(id: string, signal: AbortSignal): Promise<FileStatus> { return this.request(`/${id}`, 'attachment:read', signal); }
     put(id: string, index: 'manifest' | number, object: WireObject, signal: AbortSignal, onBytes?: (sent: number) => void): Promise<FileStatus> { return index === 'manifest' ? this.request(`/${id}/manifest`, 'attachment:write', signal, 'PUT', object) : this.request(`/${id}/chunks/${index}`, 'attachment:write', signal, 'PUT', undefined, object, undefined, onBytes); }
     complete(id: string, signal: AbortSignal): Promise<FileStatus> { return this.request(`/${id}/complete`, 'attachment:write', signal, 'POST'); }

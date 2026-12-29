@@ -45,3 +45,21 @@ it('keeps fixed service and authorization failures distinct from storage and ver
   expect(fileTransferCopy({ phase: 'Failed', bytes: 0, total: 0, diagnosticCode: 'FILE_SERVICE_UNAVAILABLE' })).toMatchObject({ label: 'The file service is temporarily unavailable. Try again later.', active: false });
   expect(fileTransferCopy({ phase: 'Failed', bytes: 0, total: 0, diagnosticCode: 'FILE_AUTHORIZATION_FAILED' })).toMatchObject({ label: 'This file request is not authorized. Reopen the conversation before retrying.', active: false });
 });
+
+// K3-209 D: what the sender reads when the relay answers quota or limits.
+describe('quota and limits wording', () => {
+  const failed = (extra: object) => fileTransferCopy({ phase: 'Failed', bytes: 0, total: 1, ...extra }).label;
+  it('says when file space frees, when the relay told us', () => {
+    const retryAt = Date.UTC(2026, 11, 30, 9, 5);
+    const time = new Date(retryAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    expect(failed({ diagnosticCode: 'FILE_QUOTA_EXCEEDED', retryAt })).toBe(`File space is full right now. Try again after ${time}.`);
+  });
+  it('says what to do when the relay refuses the size, and does not blame the size of a small file', () => {
+    expect(failed({ diagnosticCode: 'FILE_LIMITS_REFUSED', total: 8 * 1024 * 1024 + 1 })).toBe('Files over 8 MiB can’t be sent right now. Choose a smaller file.');
+    expect(failed({ diagnosticCode: 'FILE_LIMITS_REFUSED', total: 8 * 1024 * 1024 })).toBe('The file service did not accept this file. Try again later.');
+  });
+  it('names the limit in force', () => {
+    expect(failed({ failure: 'File must be between 1 byte and 8 MiB.' })).toBe('Files must be 8 MiB or smaller.');
+    expect(failed({ failure: 'File must be between 1 byte and 25 MiB.' })).toBe('Files must be 25 MiB or smaller.');
+  });
+});
