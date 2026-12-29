@@ -1,11 +1,13 @@
 import { createHash, createPublicKey, randomUUID, verify } from 'crypto';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync } from 'fs';
 import type { Db, MongoClient, Filter } from 'mongodb';
 import { diagnose } from '../operations/eventCounters';
+import { operationalLog } from '../operations/logger';
 import { wakeSchemaReady } from './durableWakeStore';
 import type { DeviceAuthorizationProof, DeviceLifecycleRecord } from '../security/deviceTrust';
 import { DurableDeviceTrustAuthority, MongoDeviceTrustStore } from '../security/durableDeviceTrust';
 import { captureAdmittedWakeRoute, type AdmittedWakeRoute } from './authenticatedWakeRoutes';
+import { FcmClient, PushProviderError, readServiceAccount } from './fcmClient';
 import { DurableWakeRuntime } from './durableWakeRuntime';
 import { WakeDispatcher, emptyWakeCounters, type WakeCounters } from './wakeDispatcher';
 
@@ -118,7 +120,7 @@ export class PrivatePushRegistry {
   }
 }
 
-/** No SDK initialization, credentials read, token mutation or network request unless explicitly configured. */
+/** No credentials read, token mutation or network request unless explicitly configured. */
 export const pushConfigured = (): boolean => process.env.K3NCRYPT_FCM_ENABLED === 'true' &&
   !!process.env.K3NCRYPT_FCM_SERVICE_ACCOUNT_PATH && existsSync(process.env.K3NCRYPT_FCM_SERVICE_ACCOUNT_PATH) && !!process.env.K3NCRYPT_FCM_PROJECT_ID;
 const registries = new WeakMap<Db, { secret: string; registry: PrivatePushRegistry }>();
@@ -133,16 +135,21 @@ export const createPushRegistry = (db: Db, client?: MongoClient): PrivatePushReg
 
 let pending = 0;
 const dispatchers = new WeakMap<Db, WakeDispatcher>();
+let fcm: { path: string; projectId: string; client: FcmClient } | undefined;
+const fcmClient = (): FcmClient => {
+  const path = process.env.K3NCRYPT_FCM_SERVICE_ACCOUNT_PATH!; const projectId = process.env.K3NCRYPT_FCM_PROJECT_ID!;
+  if (fcm?.path !== path || fcm.projectId !== projectId) fcm = { path, projectId, client: new FcmClient(readServiceAccount(path), projectId) };
+  return fcm.client;
+};
 /** The only place that talks to Firebase. No provider/configuration access until the disabled-by-default gate has passed. */
 export const sendFcm = async (token: string, data: WakePayload, ttl: number, collapseKey?: string): Promise<void> => {
-  const { initializeApp, getApps, cert } = await import('firebase-admin/app');
-  const { getMessaging } = await import('firebase-admin/messaging');
   if (!pushConfigured()) throw new Error('PUSH_DISABLED');
-  const app = getApps().find((value) => value.name === 'k3ncrypt-private-push') ?? initializeApp({
-    credential: cert(JSON.parse(readFileSync(process.env.K3NCRYPT_FCM_SERVICE_ACCOUNT_PATH!, 'utf8'))), projectId: process.env.K3NCRYPT_FCM_PROJECT_ID,
-  }, 'k3ncrypt-private-push');
-  if (!pushConfigured()) throw new Error('PUSH_DISABLED');
-  await getMessaging(app).send({ token, data, android: { priority: 'high', ttl, ...(collapseKey ? { collapseKey } : {}) } });
+  await fcmClient().send(token, data, ttl, collapseKey);
+};
+/** Reads the credentials once at start, so a bad file shows in the log then and not at the first message. Sends nothing. */
+const reportPushCredentials = (): void => {
+  try { fcmClient(); operationalLog('info', 'push_credentials_ok'); }
+  catch (error) { operationalLog('error', 'push_credentials_invalid', { reason: error instanceof PushProviderError ? error.problem : 'unknown' }); }
 };
 const dispatcherFor = (db: Db): WakeDispatcher => {
   const existing = dispatchers.get(db); if (existing) return existing;
@@ -159,6 +166,7 @@ const runtimeFor = (db: Db): DurableWakeRuntime => {
 };
 export const startPrivateWakeWorker = (db: Db): (() => void) => {
   if (!pushConfigured()) return () => {};
+  reportPushCredentials();
   const runtime = runtimeFor(db); runtime.start(); return () => runtime.stop();
 };
 export const durableWakeCounters = (db: Db) => runtimes.get(db)?.snapshot();

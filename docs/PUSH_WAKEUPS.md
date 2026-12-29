@@ -10,6 +10,16 @@ A wake-up is a data message with five fields only: `version`, `type` (`encrypted
 - A wake is requested only after the sealed envelope is stored, and is never awaited: a push failure cannot delay or lose a message.
 - Registering a token needs a fresh device proof plus a signature over the token hash from that device.
 
+## How the relay talks to Google
+`backend/push/fcmClient.ts` calls the FCM HTTP v1 API directly with Node's `fetch`; there is no Firebase SDK (K3-901).
+- Two fixed addresses only: `oauth2.googleapis.com/token` (access token, `firebase.messaging` scope, reused until five minutes before it ends) and `fcm.googleapis.com/v1/projects/<project>/messages:send`. A credentials file that names another `token_uri` is refused. Redirects are not followed.
+- Time limits: 10 s per token request, 15 s per send; the dispatcher stops waiting after 5 s.
+- 503 and dropped connections are retried up to four times (at once, 1 s, 2 s, 4 s, or `Retry-After` up to a minute), never after the wake has expired. 429 is not retried.
+- Only "not registered" answers (`UNREGISTERED`, `NOT_FOUND`) remove a registration.
+- Errors carry a fixed code. No token, key, registration or answer text reaches a log.
+
+At start the relay reads the credentials file and logs `push_credentials_ok`, or `push_credentials_invalid` with a fixed `reason` (`unreadable`, `not-json`, `not-service-account`, `project`, `address`, `private-key`, `token-uri`). It keeps running either way. The line does not prove that Google accepts the key; only a delivered wake does.
+
 ## Render settings (set by the owner, never in the repo or chat)
 | Setting | Value |
 |---|---|

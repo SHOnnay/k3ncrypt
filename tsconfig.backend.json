@@ -13,6 +13,7 @@
   "exclude": [
     "**/*.test.ts",
     "**/*.spec.ts",
+    "**/*.fixture.ts",
     "client",
     "service",
     "e2e",
