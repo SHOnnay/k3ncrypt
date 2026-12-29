@@ -1,4 +1,5 @@
 import type { IncomingMessage } from 'http';
+import { proxyHops } from '../security/proxyHops';
 import { RateLimiter } from './rateLimiter';
 
 /**
@@ -15,16 +16,17 @@ export const controlEventLimiter = new RateLimiter({ capacity: 10, refillPerSeco
 export const deliveryAckLimiter = new RateLimiter({ capacity: 128, refillPerSecond: 20 });
 
 /**
- * Same rule as Express `trust proxy 1`: with K3NCRYPT_TRUST_PROXY=true the nearest proxy's
- * appended X-Forwarded-For entry is the client; otherwise the TCP peer. Spoofed entries a client
+ * Same rule as Express `trust proxy`: with K3NCRYPT_TRUST_PROXY=true the entry that the outermost of our
+ * proxies (`proxyHops`) appended to X-Forwarded-For is the client; otherwise the TCP peer. Spoofed entries a client
  * prepends are ignored.
  */
 export const clientAddress = (request: IncomingMessage): string => {
   if (process.env.K3NCRYPT_TRUST_PROXY === 'true') {
     const forwarded = request.headers['x-forwarded-for'];
     const value = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
-    const last = value?.split(',').map((item) => item.trim()).filter(Boolean).at(-1);
-    if (last) return last;
+    const entries = value?.split(',').map((item) => item.trim()).filter(Boolean) ?? [];
+    const client = entries.at(-proxyHops()) ?? entries[0];
+    if (client) return client;
   }
   return request.socket.remoteAddress ?? 'unknown';
 };

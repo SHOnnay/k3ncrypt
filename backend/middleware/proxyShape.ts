@@ -16,7 +16,7 @@ export const proxyShape = (headers: IncomingHttpHeaders): ProxyShape => {
 
 const MAX_SHAPES = 5;
 /**
- * The relay's limits per address trust one proxy (`trust proxy` 1), which is right only if `clientFromEnd` is 1. Otherwise
+ * The relay's limits per address trust `K3NCRYPT_PROXY_HOPS` proxies, which is right only if it equals `clientFromEnd`. If it is lower,
  * all clients behind the same proxy share one budget. Each distinct shape is logged once per process start, at most five.
  */
 export const logProxyShape = (): RequestHandler => {
