@@ -1,5 +1,6 @@
 import type { Collection, Db } from 'mongodb';
 import { muxRelayEnabled } from './muxFeatureGate';
+import { STORAGE_CAPS } from '../db/storageCaps';
 import type { DeviceLifecycleRecord } from './deviceTrust';
 import { randomUUID, createHmac, timingSafeEqual } from 'crypto';
 import type { BootstrapRequest, EnrollmentEvent, DeviceProofRequest, DeviceResourceContext } from '../../service/src/devices/trustProtocol';
@@ -8,7 +9,13 @@ import { LIFECYCLE_CLOCK_SKEW_MS, verifyBootstrapSignature, verifyDeviceControlS
 
 const deviceOperations = new Set<import('./deviceTrust').DeviceOperation>(['relay:connect', 'relay:subscribe', 'relay:message', 'relay:signal', 'attachment:create', 'attachment:write', 'attachment:read', 'attachment:delete', 'private-network:relay', 'bridge:authorize', 'device-control']);
 const PROOF_REQUEST_CLOCK_SKEW_MS = 5_000;
+/** An abandoned or revoked device frees its place after this time. */
+const DEVICE_PLACE_MS = 30 * 24 * 60 * 60_000;
 
+type BootstrapResult = { accountIdentityReference: string; deviceId: string; deviceIdentityReference: string; trustEpoch: number };
+export class DeviceLimitError extends Error { constructor() { super('DEVICE_LIMIT'); } }
+/** Accounts with an enrollment being written: one at a time, so parallel requests cannot pass the device limit. */
+const enrolling = new Set<string>();
 export type ConsumedProofRecord = { proofId: string; deviceId: string; expiresAt: Date; consumedAt: Date };
 
 /** Mongo persistence for public lifecycle metadata and one-time proof claims. */
@@ -41,6 +48,17 @@ export class MongoDeviceTrustStore {
     const result = await this.identities.updateOne({ deviceId, accountIdentityReference: 'bootstrap-pending' }, { $set: { accountIdentityReference } });
     return result.matchedCount === 1;
   }
+  /** Places an account uses: active devices, plus every device record made since `since`, whatever became of it. */
+  async devicesHeld(accountIdentityReference: string, since: number): Promise<number> {
+    return this.devices.countDocuments({ accountIdentityReference, $or: [{ state: 'active' }, { createdAt: { $gt: since } }] });
+  }
+  /** Creation times of the accounts (not of devices linked to them later) that are newer than `since`. */
+  async accountsCreatedSince(since: number): Promise<number[]> {
+    const rows = await this.devices.aggregate<{ first: number }>([
+      { $group: { _id: '$accountIdentityReference', first: { $min: '$createdAt' } } }, { $match: { first: { $gt: since } } }, { $project: { _id: 0, first: 1 } },
+    ], { maxTimeMS: 5_000 }).toArray();
+    return rows.map((row) => row.first);
+  }
   async releaseDeviceId(deviceId: string, accountIdentityReference: string): Promise<void> { await this.identities.deleteOne({ deviceId, accountIdentityReference }); }
 }
 
@@ -48,10 +66,16 @@ export class MongoDeviceTrustStore {
 export class DurableDeviceTrustAuthority {
   constructor(private readonly store: MongoDeviceTrustStore, private readonly secret: string, private readonly now: () => number = Date.now) { if (secret.length < 32) throw new Error('Device trust proof secret is unavailable.'); }
   private sign(value: object): string { return createHmac('sha256', this.secret).update(`k3ncrypt-device-proof-v1\0${JSON.stringify(value)}`).digest('base64url'); }
-  async bootstrap(request: BootstrapRequest): Promise<{ accountIdentityReference: string; deviceId: string; deviceIdentityReference: string; trustEpoch: number }> {
+  accountsCreatedSince(since: number): Promise<number[]> { return this.store.accountsCreatedSince(since); }
+  /** `admit` wraps the writes only: it sees no request that fails a check, and may refuse before anything is stored. */
+  async bootstrap(request: BootstrapRequest, admit: <T>(create: () => Promise<T>) => Promise<T> = (create) => create()): Promise<BootstrapResult> {
     const now = this.now();
     if (request.version !== 1 || !/^[0-9a-f-]{36}$/i.test(request.requestId) || !/^[0-9a-f-]{36}$/i.test(request.deviceId) || !request.deviceIdentityReference || request.fingerprint !== request.deviceIdentityReference || !/^[A-Za-z0-9_-]{43}$/.test(request.verificationKey) || !/^[A-Za-z0-9_-]{16,128}$/.test(request.nonce) || request.createdAt > now + LIFECYCLE_CLOCK_SKEW_MS || request.expiresAt <= now || request.expiresAt - request.createdAt > 5 * 60_000 || !verifyBootstrapSignature(request, request.verificationKey)) throw new Error('Initial device bootstrap rejected.');
-    if (await this.store.readAnyDevice(request.deviceId) || !await this.store.reserveDeviceId(request.deviceId, 'bootstrap-pending')) throw new Error('Initial device bootstrap rejected.');
+    if (await this.store.readAnyDevice(request.deviceId)) throw new Error('Initial device bootstrap rejected.');
+    return admit(() => this.createAccount(request, now));
+  }
+  private async createAccount(request: BootstrapRequest, now: number): Promise<BootstrapResult> {
+    if (!await this.store.reserveDeviceId(request.deviceId, 'bootstrap-pending')) throw new Error('Initial device bootstrap rejected.');
     const accountIdentityReference = `account-${randomUUID()}`; const createdAt = now;
     const record: DeviceLifecycleRecord = { accountIdentityReference, deviceId: request.deviceId, deviceIdentityReference: request.deviceIdentityReference, verificationKeyReference: request.verificationKey, state: 'active', trustEpoch: 1, createdAt, lastTrustUpdate: createdAt };
     if (!await this.store.upsert(record)) { await this.store.releaseDeviceId(request.deviceId, 'bootstrap-pending'); throw new Error('Initial device bootstrap rejected.'); }
@@ -69,6 +93,14 @@ export class DurableDeviceTrustAuthority {
       !verifyDeviceControlSignature(event, issuerKey)) throw new Error('Lifecycle enrollment rejected.');
     const verified = await this.verify(issuerProof, 'device-control');
     if (verified.accountIdentityReference !== event.accountIdentityReference || verified.deviceId !== event.issuerDeviceId || verified.deviceIdentityReference !== event.issuerIdentityReference || verified.trustEpoch !== event.issuerEpoch) throw new Error('Lifecycle enrollment rejected.');
+    if (enrolling.has(event.accountIdentityReference)) throw new Error('Lifecycle enrollment conflict.');
+    enrolling.add(event.accountIdentityReference);
+    try {
+      if (await this.store.devicesHeld(event.accountIdentityReference, now - DEVICE_PLACE_MS) >= STORAGE_CAPS.devicesPerAccount) throw new DeviceLimitError();
+      return await this.writeEnrollment(event, now);
+    } finally { enrolling.delete(event.accountIdentityReference); }
+  }
+  private async writeEnrollment(event: EnrollmentEvent, now: number): Promise<DeviceLifecycleRecord> {
     if (!await this.store.reserveDeviceId(event.targetDeviceId, event.accountIdentityReference)) throw new Error('Lifecycle enrollment rejected.');
     const record: DeviceLifecycleRecord = { accountIdentityReference: event.accountIdentityReference, deviceId: event.targetDeviceId, deviceIdentityReference: event.targetIdentityReference, verificationKeyReference: event.targetVerificationKey, state: 'pending', trustEpoch: event.issuerEpoch + 1, createdAt: now, lastTrustUpdate: now };
     if (!await this.store.upsert(record)) { await this.store.releaseDeviceId(event.targetDeviceId, event.accountIdentityReference); throw new Error('Lifecycle enrollment conflict.'); }

@@ -45,6 +45,8 @@ export default defineConfig({
         MONGO_DB_NAME: mongoDbName,
         K3NCRYPT_DEVICE_TRUST_PROOF_SECRET: deviceTrustTestSecret,
         K3NCRYPT_TEST_ONLY_DIAGNOSTICS: 'true',
+        // Every test browser signs up from one loopback address.
+        K3NCRYPT_SIGNUP_ADDRESS_PER_DAY: '2000', K3NCRYPT_SIGNUP_GLOBAL_PER_HOUR: '2000', K3NCRYPT_SIGNUP_GLOBAL_PER_DAY: '2000',
         // Production runs with durable routing on; specs that depend on it (remove contact) set PLAYWRIGHT_DURABLE_ROUTING=true.
         ...(process.env.PLAYWRIGHT_DURABLE_ROUTING === 'true' ? { K3NCRYPT_DURABLE_ROUTING: 'true' } : {}),
         ...(muxStage1 ? { K3NCRYPT_MUX_MESSAGE_DELIVERY: 'true', K3NCRYPT_TEST_MUX_SUBSCRIPTION_LEASE_MS: '90000' } : {}),

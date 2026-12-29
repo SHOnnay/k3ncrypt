@@ -28,6 +28,16 @@ Rooms created before this schema have no verifier and fail closed. There is no r
 
 Capability values are never interpolated into logs. Operators must also keep reverse-proxy header logging disabled for `X-K3ncrypt-Control-Capability`.
 
+## Signup limit
+
+`POST /api/device-trust/bootstrap` creates accounts. New accounts are limited to 16 per client address in 24 hours, and 20 per hour and 40 per 24 hours for the whole relay (rolling windows; `K3NCRYPT_SIGNUP_ADDRESS_PER_DAY`, `K3NCRYPT_SIGNUP_GLOBAL_PER_HOUR`, `K3NCRYPT_SIGNUP_GLOBAL_PER_DAY`; 0 closes signup). A refusal is 429 with `Retry-After: 3600`. Invalid requests spend nothing. No other route is limited by this.
+
+- The address is the last `X-Forwarded-For` entry (`K3NCRYPT_TRUST_PROXY=true`), so a client cannot choose it. IPv6 is cut to its /56. It is kept only in memory, as a hash with a per-process random salt, and is forgotten at a restart.
+- The global count is read from the `createdAt` values that `device_lifecycle` already holds. Nothing new is stored, and it survives a restart.
+- `POST /api/device-trust/enrollment` links a device to an account. It stops at the same 2,000-device cap (503) and at 8 devices per account (409): active devices, plus every device record made in the last 30 days. A full account keeps working; it only cannot link more.
+- `signup_accepted`, `signup_refused_address` and `signup_refused_global` are counted in `GET /api/metrics`. Nothing is logged per request.
+- Someone with several addresses can use up the global budget and block new signups while they keep doing so. Existing accounts are not affected. The limit slows bulk accounts; it does not stop someone who creates a few accounts, which is as many as a family needs.
+
 ## Unavoidable relay metadata
 
 The relay can observe client IP/network metadata, connection and message timing, room membership, temporary routing UUIDs, ciphertext size, room creation/deletion, and whether an authorized presence result is empty. It cannot read application plaintext or the legacy invitation secret. It briefly receives the control bearer on authorized requests; compromise while a request is active can expose it.

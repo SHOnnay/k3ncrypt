@@ -7,7 +7,8 @@ import type { WakeResult } from '../push/wakeDispatcher';
  */
 const EVENTS = ['envelope_stored', 'envelope_discarded_removed_contact', 'envelope_refused', 'contact_removed', 'call_wake_requested', 'call_relay_credentials_issued',
   'join_accepted', 'join_rejected_malformed-request', 'join_rejected_room-control', 'join_rejected_routing-authorization', 'join_rejected_device-proof',
-  'join_rejected_device-socket-limit', 'join_rejected_invalid-channel', 'join_rejected_channel-full', 'join_rejected_room-transport-conflict', 'wake_schema_not_ready'] as const;
+  'join_rejected_device-socket-limit', 'join_rejected_invalid-channel', 'join_rejected_channel-full', 'join_rejected_room-transport-conflict', 'wake_schema_not_ready',
+  'signup_accepted', 'signup_refused_address', 'signup_refused_global'] as const;
 export type MetricEvent = typeof EVENTS[number];
 
 const KINDS = ['ring', 'cancel'] as const;

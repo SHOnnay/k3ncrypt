@@ -36,6 +36,7 @@ run 'routing ownership and clock skew' k3ncrypt_playwright_routing backend/secur
 run 'attachments' k3ncrypt_playwright_attachments backend/attachments/attachmentRevocation.mongo backend/attachments/fileRead.mongo backend/attachments/fileLedger.mongo
 run 'retention TTL' k3ncrypt_playwright_retention backend/db/retention.mongo
 run 'storage caps' k3ncrypt_playwright_caps backend/db/storageCaps.mongo
+run 'signup limit' k3ncrypt_playwright_signup backend/security/signupLimit.mongo
 
 [ "${1:-}" = "--keep" ] || docker rm -f "$RS" "$FILE" >/dev/null 2>&1
 exit "$status"

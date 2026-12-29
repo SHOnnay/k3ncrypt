@@ -14,6 +14,7 @@ const origin = 'https://final-gate.localhost:43473';
 const env = { PATH: process.env.PATH, NODE_ENV: 'production', MONGO_URI: uri, MONGO_DB_NAME: databaseName,
   PORT: '43471', K3NCRYPT_BIND_HOST: '127.0.0.1', K3NCRYPT_DEVICE_TRUST_PROOF_SECRET: randomBytes(32).toString('hex'),
   K3NCRYPT_ALLOWED_ORIGINS: origin, CHAT_LINK_DOMAIN: origin, K3NCRYPT_TRUST_PROXY: 'true', K3NCRYPT_INSTANCE_COUNT: '1',
+  K3NCRYPT_SIGNUP_ADDRESS_PER_DAY: '2000', K3NCRYPT_SIGNUP_GLOBAL_PER_HOUR: '2000', K3NCRYPT_SIGNUP_GLOBAL_PER_DAY: '2000',
   K3NCRYPT_DURABLE_ROUTING: 'true', CHATE2EE_ENABLE_DEBUG_LOGS: 'false' };
 let child, proxy, cleaning = false;
 async function cleanup(code = 0) {
