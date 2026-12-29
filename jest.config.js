@@ -6,7 +6,9 @@ module.exports = {
   preset: 'ts-jest',
   transform: {
     '^.+\\.(ts|tsx)?$': 'ts-jest',
+    '/node_modules/mongodb/lib/runtime_adapters\\.js$': '<rootDir>/scripts/jest-mongodb-os.cjs',
   },
+  transformIgnorePatterns: ['/node_modules/(?!mongodb/lib/runtime_adapters\\.js$)'],
   // e2e/*.spec.ts are Playwright specs (run via `npx playwright test`), not
   // Jest tests — they use Playwright's own `test`/`expect` globals and are
   // incompatible with Jest's test runner.
