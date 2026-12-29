@@ -1,0 +1,1396 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`no files variables: HTTP answers, database calls and metrics are those of cc83c09: metrics 1`] = `
+{
+  "events": {
+    "call_relay_credentials_issued": 0,
+    "call_wake_requested": 0,
+    "contact_removed": 0,
+    "envelope_discarded_removed_contact": 0,
+    "envelope_refused": 0,
+    "envelope_stored": 0,
+    "join_accepted": 0,
+    "join_rejected_channel-full": 0,
+    "join_rejected_device-proof": 0,
+    "join_rejected_device-socket-limit": 0,
+    "join_rejected_invalid-channel": 0,
+    "join_rejected_malformed-request": 0,
+    "join_rejected_room-control": 0,
+    "join_rejected_room-transport-conflict": 0,
+    "join_rejected_routing-authorization": 0,
+    "wake_schema_not_ready": 0,
+  },
+  "storage": {
+    "devices": {
+      "cap": 2000,
+      "count": 0,
+    },
+    "rooms": {
+      "cap": 10000,
+      "count": 0,
+    },
+    "waitingEnvelopes": {
+      "cap": 4000,
+      "count": 0,
+    },
+  },
+}
+`;
+
+exports[`no files variables: HTTP answers, database calls and metrics are those of cc83c09: trace 1`] = `
+[
+  {
+    "file_ledgers_v2.find": [
+      {},
+      {
+        "projection": {
+          "_id": 1,
+        },
+      },
+    ],
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "failure": "limits",
+      },
+      "status": 409,
+    },
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "failure": "limits",
+      },
+      "status": 409,
+    },
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "failure": "limits",
+      },
+      "status": 409,
+    },
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "failure": "limits",
+      },
+      "status": 409,
+    },
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "failure": "limits",
+      },
+      "status": 409,
+    },
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "failure": "limits",
+      },
+      "status": 409,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.insertOne": [
+      {
+        "_id": "account-a",
+        "purgeAt": "2026-12-03T00:00:00.000Z",
+        "revision": 1,
+        "transfers": [
+          {
+            "chunks": {},
+            "context": {
+              "chunkCount": 1,
+              "chunkSize": 262144,
+              "conversationId": "id-1",
+              "fileSize": 1,
+              "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+              "recipientParticipantId": "id-3",
+              "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+              "senderParticipantId": "id-2",
+              "transferId": "id-4",
+            },
+            "createdAt": 1796083200000,
+            "expiresAt": 1796169600000,
+            "indices": [],
+            "reserved": 16663,
+            "state": "incomplete",
+            "version": 2,
+          },
+        ],
+      },
+      {
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "context": {
+          "chunkCount": 1,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 1,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-4",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [],
+        "state": "incomplete",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 1,
+      },
+      {
+        "$set": {
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 2,
+          "transfers": [
+            {
+              "chunks": {},
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "manifest": {
+                "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "nonce": "AQEBAQEBAQEBAQEB",
+              },
+              "reserved": 16663,
+              "state": "incomplete",
+              "version": 2,
+            },
+          ],
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "alice put /id-4/manifest": {
+      "body": {
+        "context": {
+          "chunkCount": 1,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 1,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-4",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [],
+        "manifest": {
+          "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "nonce": "AQEBAQEBAQEBAQEB",
+        },
+        "state": "incomplete",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 2,
+      },
+      {
+        "$set": {
+          "objects.id-4.chunk-0": {
+            "ciphertext": "AgICAgICAgICAgICAgICAgI",
+            "nonce": "AgICAgICAgICAgIC",
+          },
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 3,
+          "transfers": [
+            {
+              "chunks": {
+                "0": {
+                  "bytes": 17,
+                  "nonce": "AgICAgICAgICAgIC",
+                },
+              },
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "manifest": {
+                "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "nonce": "AQEBAQEBAQEBAQEB",
+              },
+              "reserved": 16663,
+              "state": "incomplete",
+              "version": 2,
+            },
+          ],
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "alice put /id-4/chunks/0": {
+      "body": {
+        "context": {
+          "chunkCount": 1,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 1,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-4",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [
+          0,
+        ],
+        "manifest": {
+          "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "nonce": "AQEBAQEBAQEBAQEB",
+        },
+        "state": "incomplete",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "_id": 0,
+          "objects.id-4.chunk-0": 1,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 3,
+      },
+      {
+        "$set": {
+          "objects.id-4.chunk-0": {
+            "ciphertext": "AgICAgICAgICAgICAgICAgI",
+            "nonce": "AgICAgICAgICAgIC",
+          },
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 4,
+          "transfers": [
+            {
+              "chunks": {
+                "0": {
+                  "bytes": 17,
+                  "nonce": "AgICAgICAgICAgIC",
+                },
+              },
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "manifest": {
+                "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "nonce": "AQEBAQEBAQEBAQEB",
+              },
+              "reserved": 16663,
+              "state": "incomplete",
+              "version": 2,
+            },
+          ],
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "alice put /id-4/chunks/0": {
+      "body": {
+        "context": {
+          "chunkCount": 1,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 1,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-4",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [
+          0,
+        ],
+        "manifest": {
+          "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "nonce": "AQEBAQEBAQEBAQEB",
+        },
+        "state": "incomplete",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "_id": 0,
+          "objects.id-4.chunk-0": 1,
+        },
+      },
+    ],
+  },
+  {
+    "alice put /id-4/chunks/0": {
+      "body": {
+        "failure": "conflict",
+      },
+      "status": 409,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 4,
+      },
+      {
+        "$set": {
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 5,
+          "transfers": [
+            {
+              "chunks": {
+                "0": {
+                  "bytes": 17,
+                  "nonce": "AgICAgICAgICAgIC",
+                },
+              },
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "manifest": {
+                "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "nonce": "AQEBAQEBAQEBAQEB",
+              },
+              "reserved": 16663,
+              "state": "available",
+              "version": 2,
+            },
+          ],
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "alice post /id-4/complete": {
+      "body": {
+        "context": {
+          "chunkCount": 1,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 1,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-4",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [
+          0,
+        ],
+        "manifest": {
+          "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "nonce": "AQEBAQEBAQEBAQEB",
+        },
+        "state": "available",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "bob get /id-4": {
+      "body": {
+        "context": {
+          "chunkCount": 1,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 1,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-4",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [
+          0,
+        ],
+        "manifest": {
+          "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "nonce": "AQEBAQEBAQEBAQEB",
+        },
+        "state": "available",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "_id": 0,
+          "objects.id-4.chunk-0": 1,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "bob get /id-4/chunks/0": {
+      "body": {
+        "ciphertext": "AgICAgICAgICAgICAgICAgI",
+        "nonce": "AgICAgICAgICAgIC",
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "alice get /id-4/chunks/0": {
+      "body": {
+        "failure": "authorization",
+      },
+      "status": 403,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 5,
+      },
+      {
+        "$set": {
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 6,
+          "transfers": [
+            {
+              "chunks": {
+                "0": {
+                  "bytes": 17,
+                  "nonce": "AgICAgICAgICAgIC",
+                },
+              },
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "manifest": {
+                "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "nonce": "AQEBAQEBAQEBAQEB",
+              },
+              "reserved": 16663,
+              "state": "available",
+              "version": 2,
+            },
+            {
+              "chunks": {},
+              "context": {
+                "chunkCount": 32,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 8388608,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-5",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "reserved": 11210070,
+              "state": "incomplete",
+              "version": 2,
+            },
+          ],
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "context": {
+          "chunkCount": 32,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 8388608,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-5",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [],
+        "state": "incomplete",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "alice post /create": {
+      "body": {
+        "failure": "quota",
+      },
+      "status": 429,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-5",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 6,
+      },
+      {
+        "$set": {
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 7,
+          "transfers": [
+            {
+              "chunks": {
+                "0": {
+                  "bytes": 17,
+                  "nonce": "AgICAgICAgICAgIC",
+                },
+              },
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "manifest": {
+                "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "nonce": "AQEBAQEBAQEBAQEB",
+              },
+              "reserved": 16663,
+              "state": "available",
+              "version": 2,
+            },
+            {
+              "chunks": {},
+              "context": {
+                "chunkCount": 32,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 8388608,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-5",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "reserved": 0,
+              "state": "canceled",
+              "version": 2,
+            },
+          ],
+        },
+        "$unset": {
+          "objects.id-5": "",
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "alice delete /id-5": {
+      "body": {
+        "context": {
+          "chunkCount": 32,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 8388608,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-5",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [],
+        "state": "canceled",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 7,
+      },
+      {
+        "$set": {
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 8,
+          "transfers": [
+            {
+              "chunks": {
+                "0": {
+                  "bytes": 17,
+                  "nonce": "AgICAgICAgICAgIC",
+                },
+              },
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "manifest": {
+                "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "nonce": "AQEBAQEBAQEBAQEB",
+              },
+              "releasedAt": 1796083200000,
+              "reserved": 16663,
+              "state": "available",
+              "version": 2,
+            },
+            {
+              "chunks": {},
+              "context": {
+                "chunkCount": 32,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 8388608,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-5",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "reserved": 0,
+              "state": "canceled",
+              "version": 2,
+            },
+          ],
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "bob delete /id-4": {
+      "body": {
+        "context": {
+          "chunkCount": 1,
+          "chunkSize": 262144,
+          "conversationId": "id-1",
+          "fileSize": 1,
+          "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+          "recipientParticipantId": "id-3",
+          "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+          "senderParticipantId": "id-2",
+          "transferId": "id-4",
+        },
+        "createdAt": 1796083200000,
+        "expiresAt": 1796169600000,
+        "indices": [
+          0,
+        ],
+        "manifest": {
+          "ciphertext": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+          "nonce": "AQEBAQEBAQEBAQEB",
+        },
+        "state": "available",
+        "version": 2,
+      },
+      "status": 200,
+    },
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-4",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "bob get /id-4/chunks/0": {
+      "body": {
+        "failure": "expired",
+      },
+      "status": 410,
+    },
+  },
+  {
+    "file_ledgers_v2.find": [
+      {},
+      {
+        "projection": {
+          "_id": 1,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 8,
+      },
+      {
+        "$set": {
+          "purgeAt": "2026-12-03T00:00:00.000Z",
+          "revision": 9,
+          "transfers": [
+            {
+              "chunks": {},
+              "context": {
+                "chunkCount": 1,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 1,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-4",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "releasedAt": 1796083200000,
+              "reserved": 0,
+              "state": "expired",
+              "version": 2,
+            },
+            {
+              "chunks": {},
+              "context": {
+                "chunkCount": 32,
+                "chunkSize": 262144,
+                "conversationId": "id-1",
+                "fileSize": 8388608,
+                "recipientIdentityReference": "K3 BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBBB BBB",
+                "recipientParticipantId": "id-3",
+                "senderIdentityReference": "K3 AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAA",
+                "senderParticipantId": "id-2",
+                "transferId": "id-5",
+              },
+              "createdAt": 1796083200000,
+              "expiresAt": 1796169600000,
+              "indices": [],
+              "reserved": 0,
+              "state": "canceled",
+              "version": 2,
+            },
+          ],
+        },
+        "$unset": {
+          "objects.id-4": "",
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.find": [
+      {},
+      {
+        "projection": {
+          "_id": 1,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "_id": "account-a",
+      },
+      {
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.updateOne": [
+      {
+        "_id": "account-a",
+        "revision": 9,
+      },
+      {
+        "$set": {
+          "purgeAt": "2026-12-03T00:10:00.000Z",
+          "revision": 10,
+          "transfers": [],
+        },
+      },
+      {
+        "maxTimeMS": 5000,
+        "writeConcern": {
+          "j": true,
+          "w": "majority",
+        },
+      },
+    ],
+  },
+  {
+    "file_ledgers_v2.findOne": [
+      {
+        "transfers.0": {
+          "$exists": true,
+        },
+        "transfers.context.transferId": "id-6",
+      },
+      {
+        "hint": "transfers.context.transferId_1",
+        "maxTimeMS": 5000,
+        "projection": {
+          "objects": 0,
+        },
+      },
+    ],
+  },
+  {
+    "bob get /id-6": {
+      "body": {
+        "failure": "authorization",
+      },
+      "status": 403,
+    },
+  },
+]
+`;
