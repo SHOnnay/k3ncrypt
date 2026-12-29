@@ -1,7 +1,10 @@
 import { randomUUID } from 'crypto';
-import { FileError, type FileLedger, type StoredFile } from './fileLedger';
+import { FileError, FileLedgerService, RELEASE_GRACE, type FileLedger, type FileLedgerPersistence, type FileObjectWrite, type StoredFile } from './fileLedger';
+import { GlobalFileCap } from './filesCap';
+import { SPLIT_LIMITS, splitReservationBytes } from './filesLimits';
 import { ORPHAN_AGE, SplitFileLedgerPersistence, chunkKey, type ChunkStore, type ChunkWrite, type LedgerRecords, type LedgerUsage } from './filesStore';
-import type { WireObject } from '../../service/src/files/protocol';
+import { FILE_LIMITS as L, reservationBytes, type FileBinding, type WireObject } from '../../service/src/files/protocol';
+import type { AuthenticatedContext } from '../security/authorizationContext';
 import { DAY_MS } from '../db/retention';
 
 const wire = (n: number, size = 17): WireObject => ({ nonce: Buffer.alloc(12, n).toString('base64url'), ciphertext: Buffer.alloc(size, n).toString('base64url') });
@@ -80,5 +83,143 @@ describe('split file store: one document per chunk beside the ledger', () => {
     jest.spyOn(records, 'locate').mockRejectedValue(new Error('server selection timed out: host'));
     const failure = await store.locate(id).catch((e: unknown) => e);
     expect(failure).toMatchObject({ category: 'storage', message: 'File transfer: storage.' }); expect(unavailable).toHaveBeenCalledTimes(1);
+  });
+});
+
+class MemoryMain implements FileLedgerPersistence {
+  rows = new Map<string, FileLedger>(); objects = new Map<string, WireObject>();
+  async read(account: string): Promise<FileLedger | undefined> { const row = this.rows.get(account); return row && structuredClone(row); }
+  async locate(id: string): Promise<FileLedger | undefined> { const row = [...this.rows.values()].find(v => v.transfers.some(f => f.context.transferId === id)); return row && structuredClone(row); }
+  async replace(before: FileLedger | undefined, after: FileLedger, object?: FileObjectWrite): Promise<boolean> { if (this.rows.get(after._id)?.revision !== before?.revision) return false; this.rows.set(after._id, structuredClone(after)); if (object) this.objects.set(chunkKey(object.transferId, object.index), object.value); return true; }
+  async object(_account: string, transferId: string, index: number): Promise<WireObject | undefined> { return this.objects.get(chunkKey(transferId, index)); }
+  async *accounts(): AsyncIterable<string> { yield* this.rows.keys(); }
+}
+
+describe('file service with two stores', () => {
+  const MiB = 1024 * 1024, HOUR = 3_600_000;
+  const alice = randomUUID(), bob = randomUUID(), mallory = randomUUID(), conversationId = randomUUID();
+  const fp = (c: string): string => 'K3 ' + Array(10).fill(c.repeat(4)).join(' ') + ' ' + c.repeat(3);
+  const identities = new Map<string, string>([[alice, fp('A')], [bob, fp('B')], [mallory, fp('M')]]);
+  const binding: FileBinding = { conversationId, senderParticipantId: alice, recipientParticipantId: bob, senderIdentityReference: fp('A'), recipientIdentityReference: fp('B') };
+  const auth = (id = alice): AuthenticatedContext => ({ sessionId: id, requestId: randomUUID(), participantId: id, conversationId, identityReference: identities.get(id), accountIdentityReference: id === alice ? 'account-a' : 'account-b', createdAt: 1, expiresAt: Number.MAX_SAFE_INTEGER, permissions: ['attachment:create', 'attachment:read', 'attachment:write', 'attachment:delete'], deviceTrust: { assertTrusted: async () => {} } });
+  let main: MemoryMain, chunks: MemoryChunks, records: MemoryRecords, accountCreatedAt: jest.Mock, orphansDeleted: jest.Mock;
+  const make = (creates = true, retentionChoice = true): FileLedgerService => {
+    const persistence = new SplitFileLedgerPersistence(records, chunks, undefined, () => now);
+    return new FileLedgerService(main, async (c, p) => c === conversationId ? identities.get(p) : undefined, () => now, { persistence, creates, retentionChoice, accountCreatedAt, orphansDeleted, cap: new GlobalFileCap(persistence, () => undefined, () => now) });
+  };
+  beforeEach(() => { now = Date.UTC(2026, 11, 20); order = []; main = new MemoryMain(); chunks = new MemoryChunks(); records = new MemoryRecords(); accountCreatedAt = jest.fn(async () => now - 30 * DAY_MS); orphansDeleted = jest.fn(); });
+  const create = (service: FileLedgerService, fileSize = 1, extra: object = {}) => service.create(auth(), { version: 2, binding, fileSize, ...extra });
+  const upload = async (service: FileLedgerService, extra: object = {}) => {
+    const id = (await create(service, 1, extra)).context.transferId;
+    await service.put(auth(), id, 'manifest', wire(1, 80)); await service.put(auth(), id, 0, wire(2)); await service.complete(auth(), id); return id;
+  };
+  const held = (size: number, expiresAt: number, reserved = splitReservationBytes(size, Math.ceil(size / L.MAX_CHUNK_SIZE))) => file(randomUUID(), { state: 'available', reserved, expiresAt });
+  const v3 = () => records.rows.get('account-a')!, v2 = () => main.rows.get('account-a')!;
+
+  test('store = main: creates stay in the main store under the old limits', async () => {
+    const service = make(false); await create(service);
+    expect(v2().transfers).toHaveLength(1); expect(records.rows.size).toBe(0);
+    await expect(create(service, L.MAX_FILE_SIZE + 1)).rejects.toThrow('limits');
+  });
+  test('store = split: a whole transfer lives on the files cluster, authorization unchanged', async () => {
+    const service = make(); const id = await upload(service);
+    expect(main.rows.size).toBe(0); expect(chunks.rows.size).toBe(1);
+    await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2));
+    await expect(service.put(auth(), id, 0, wire(2))).resolves.toMatchObject({ state: 'available' });
+    await expect(service.put(auth(), id, 0, wire(3))).rejects.toThrow('conflict');
+    for (const run of [() => service.status(auth(mallory), id), () => service.chunk(auth(mallory), id, 0), () => service.chunk(auth(), id, 0), () => service.cancel(auth(mallory), id), () => service.put(auth(bob), id, 0, wire(2)), () => service.status({ ...auth(bob), conversationId: randomUUID() }, id)]) await expect(run()).rejects.toThrow('authorization');
+    await service.cancel(auth(), id); expect(chunks.rows.size).toBe(0); expect(v3().transfers[0]).toMatchObject({ state: 'canceled', reserved: 0 });
+  });
+  test.each([true, false])('dual read: transfers of both stores stay usable to the end, whatever the switch says (split = %s)', async after => {
+    const old = (await create(make(false))).context.transferId; const recent = (await create(make(true))).context.transferId;
+    const service = make(after);
+    for (const id of [old, recent]) {
+      await service.put(auth(), id, 'manifest', wire(1, 80)); await service.put(auth(), id, 0, wire(2)); await service.complete(auth(), id);
+      await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2)); await service.cancel(auth(bob), id);
+    }
+    expect([...main.objects.keys()]).toEqual([chunkKey(old, 0)]); expect([...chunks.rows.keys()]).toEqual([chunkKey(recent, 0)]);
+    now += RELEASE_GRACE; await service.cleanup();
+    expect(v2().transfers[0]).toMatchObject({ state: 'expired', reserved: 0 }); expect(v3().transfers[0]).toMatchObject({ state: 'expired', reserved: 0 }); expect(chunks.rows.size).toBe(0);
+  });
+  test('a chunk whose nonce is not the one the ledger lists, or that is missing, is never served', async () => {
+    const service = make(); const id = await upload(service); const row = chunks.rows.get(chunkKey(id, 0))!;
+    row.object = wire(7); await expect(service.chunk(auth(bob), id, 0)).rejects.toMatchObject({ category: 'storage' });
+    chunks.rows.clear(); await expect(service.chunk(auth(bob), id, 0)).rejects.toMatchObject({ category: 'storage' });
+  });
+  test('cleanup sweeps and counts orphans, and runs on the files cluster even when the main pass fails', async () => {
+    const service = make(); await chunks.put({ account: 'account-a', transferId: randomUUID(), index: 0, object: wire(1), purgeAt: new Date(now) });
+    now += ORPHAN_AGE + 1; jest.spyOn(main, 'accounts').mockImplementation(() => { throw new Error('main down'); });
+    await expect(service.cleanup()).rejects.toThrow('main down'); expect(chunks.rows.size).toBe(0); expect(orphansDeleted).toHaveBeenCalledWith(1);
+  });
+
+  test('new limits: 25 MiB and 100 chunks per file, 2 uploads, 50 MiB in flight, 32 records; the reservation counts real bytes', async () => {
+    const service = make(); const f = await create(service, 25 * MiB);
+    expect(f.context.chunkCount).toBe(100); expect(v3().transfers[0].reserved).toBe(25 * MiB + 100 * 16 + 100 * 256 + 16384);
+    await expect(create(service, 25 * MiB + 1)).rejects.toThrow('limits');
+    // The overhead counts too, so two full 25 MiB uploads are just over 50 MiB in flight.
+    await expect(create(service, 25 * MiB)).rejects.toThrow('quota');
+    await create(service, 24 * MiB); await expect(create(service)).rejects.toThrow('quota');
+    records.rows.set('account-a', ledger(1, ...Array.from({ length: SPLIT_LIMITS.MAX_RECORDS }, () => file(randomUUID(), { state: 'canceled', reserved: 0 }))));
+    await expect(create(service)).rejects.toThrow('quota');
+  });
+  test('60 MiB live per sender; the refusal says when enough frees', async () => {
+    const service = make(); records.rows.set('account-a', ledger(1, held(20 * MiB, now + 3 * HOUR), held(20 * MiB, now + HOUR), held(10 * MiB, now + 2 * HOUR)));
+    await expect(create(service, 9 * MiB)).resolves.toBeDefined();
+    await expect(create(service, 15 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
+  });
+  test('drain: live bytes in the main store count against the 60 MiB, expired ones do not', async () => {
+    const service = make(); const old = held(8 * MiB, now + HOUR, reservationBytes(8 * MiB, 32));
+    main.rows.set('account-a', ledger(1, old)); records.rows.set('account-a', ledger(1, held(25 * MiB, now + 5 * HOUR), held(20 * MiB, now + 5 * HOUR)));
+    await expect(create(service, 6 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
+    expect(v2().revision).toBe(1);
+    now += HOUR; await expect(create(service, 6 * MiB)).resolves.toBeDefined();
+  });
+  test('new account: 25 MiB live during its first 7 days, then 60 MiB; an account without a start time counts as new', async () => {
+    const service = make(); const start = now; accountCreatedAt.mockResolvedValue(start);
+    records.rows.set('account-a', ledger(1, held(20 * MiB, now + 7 * DAY_MS)));
+    await expect(create(service, 4 * MiB)).resolves.toBeDefined(); expect(accountCreatedAt).not.toHaveBeenCalled();
+    await expect(create(service, 4 * MiB)).rejects.toMatchObject({ category: 'quota' }); expect(accountCreatedAt).toHaveBeenCalledWith('account-a');
+    now = start + 7 * DAY_MS - 1; await expect(create(service, 6 * MiB)).rejects.toThrow('quota');
+    accountCreatedAt.mockResolvedValue(undefined); await expect(create(service, 6 * MiB)).rejects.toThrow('quota');
+    accountCreatedAt.mockResolvedValue(start); now = start + 7 * DAY_MS;
+    records.rows.set('account-a', ledger(1, held(20 * MiB, now + DAY_MS))); await expect(create(service, 6 * MiB)).resolves.toBeDefined();
+  });
+  test('the drain counts for a new account too, and the main store itself has no new-account rule', async () => {
+    accountCreatedAt.mockResolvedValue(now); main.rows.set('account-a', ledger(1, held(8 * MiB, now + HOUR, reservationBytes(8 * MiB, 32))));
+    await expect(create(make(), 15 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR });
+    accountCreatedAt.mockClear(); await create(make(false), MiB / 2); expect(accountCreatedAt).not.toHaveBeenCalled();
+  });
+  test('global cap: 400 MiB over all senders refuses the next create with a time; the main store is not capped', async () => {
+    jest.spyOn(records, 'usage').mockResolvedValue({ reserved: 399 * MiB, frees: [{ at: now + HOUR, bytes: 30 * MiB }] });
+    await expect(create(make(), 2 * MiB)).rejects.toMatchObject({ category: 'quota', retryAt: now + HOUR }); expect(records.rows.size).toBe(0);
+    await expect(create(make(false), 2 * MiB)).resolves.toBeDefined();
+    const service = make(); await create(service, MiB / 2); await expect(create(service, MiB)).rejects.toThrow('quota');
+  });
+
+  test.each([[undefined, 1], [1, 1], [3, 3], [7, 7]])('retentionDays %s keeps the file %i day(s), plus 24 h as "expired"', async (retentionDays, days) => {
+    const service = make(); const id = await upload(service, retentionDays === undefined ? {} : { retentionDays }); const status = await service.status(auth(bob), id);
+    expect(status.expiresAt - status.createdAt).toBe(days * DAY_MS); expect(status).not.toHaveProperty('retentionDays');
+    expect(v3().transfers[0].retentionDays).toBe(days); expect(chunks.rows.get(chunkKey(id, 0))!.purgeAt.getTime()).toBe(status.expiresAt + DAY_MS);
+    now = status.expiresAt - 1; await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2));
+    now += 1; await expect(service.chunk(auth(bob), id, 0)).rejects.toThrow('expired');
+    await service.cleanup(); expect(chunks.rows.size).toBe(0); expect(v3().transfers).toHaveLength(1);
+    now += DAY_MS; await service.cleanup(); expect(v3().transfers).toHaveLength(0);
+  });
+  test.each([0, 2, 8, -1, 1.5, '3', null, [3]])('retentionDays %p is refused', async retentionDays => { await expect(create(make(), 1, { retentionDays })).rejects.toThrow('limits'); });
+  test('3 and 7 days need the choice flag and the files cluster; 1 day is always accepted', async () => {
+    for (const service of [make(true, false), make(false, true), make(false, false)]) {
+      for (const retentionDays of [3, 7]) await expect(create(service, 1, { retentionDays })).rejects.toThrow('limits');
+      await expect(create(service, 1, { retentionDays: 1 })).resolves.toBeDefined(); main.rows.clear(); records.rows.clear();
+    }
+    await expect(create(make(), 1, { retentionDays: 3, extra: 1 })).rejects.toThrow('limits');
+  });
+  test('recipient release ends a 7-day file after the same 10-minute grace', async () => {
+    const service = make(); const id = await upload(service, { retentionDays: 7 }); await service.cancel(auth(bob), id);
+    now += RELEASE_GRACE - 1; await expect(service.chunk(auth(bob), id, 0)).resolves.toEqual(wire(2));
+    now += 1; await expect(service.chunk(auth(bob), id, 0)).rejects.toThrow('expired');
+  });
+  test('files cluster down: file calls answer storage', async () => {
+    const service = make(); jest.spyOn(records, 'locate').mockRejectedValue(new Error('down')); jest.spyOn(records, 'read').mockRejectedValue(new Error('down'));
+    await expect(create(service)).rejects.toMatchObject({ category: 'storage' }); await expect(service.status(auth(), randomUUID())).rejects.toMatchObject({ category: 'storage' });
   });
 });
