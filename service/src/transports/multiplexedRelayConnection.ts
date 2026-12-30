@@ -527,9 +527,13 @@ export class MultiplexedRelayConnection {
     try { this.sessionRepairHandlers.get(room.roomId)?.(body.authenticatedRequest); } catch { /* best effort */ }
   }
 
-  /** K3-307: content-free request for a fresh session over this room's subscription. Never throws. */
-  public async requestSessionRepair(roomId: string, timeoutMs = 4_000, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean> {
+  /**
+   * K3-307: content-free request for a fresh session over this room's subscription. Never throws. False only when it clearly
+   * did not go out or the relay said no; undefined (K3-304) when no answer came in time or the connection was lost.
+   */
+  public async requestSessionRepair(roomId: string, timeoutMs = 4_000, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = false;
     try {
       const room = this.requireRoom(roomId);
       await this.ensureAuthenticated();
@@ -537,12 +541,15 @@ export class MultiplexedRelayConnection {
       if (!generation || generation !== this.authenticatedGeneration || !room.nonce || !room.expiresAt || room.expiresAt <= Date.now() || !this.proofProvider) return false;
       const proof = await this.proofProvider.acquire('relay:signal', { conversationId: room.roomId, routingAddress: room.localRoutingAddress,
         peerRoutingAddress: room.peerRoutingAddress, connectionGeneration: generation });
+      // The proof names one connection; on a later one the relay would refuse it.
+      if (!this.socket.connected || this.socket.id !== generation) return false;
+      sent = true;
       const response = await Promise.race([
         this.emitAck('mux-session-repair-request', { version: MUX_RELAY_PROTOCOL_VERSION, roomId: room.roomId, ...proof, proofOperation: 'relay:signal', ...(authenticatedRequest ? { authenticatedRequest } : {}) }),
         new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
       ]);
-      return response?.status === 'ok' && response.roomId === room.roomId && (response as Record<string, unknown>).forwarded === true;
-    } catch { return false; } finally { if (timer !== undefined) clearTimeout(timer); }
+      return response?.status === 'ok' && response.roomId === room.roomId ? (response as Record<string, unknown>).forwarded === true : undefined;
+    } catch (error) { return !sent || error instanceof MuxRelayOperationError ? false : undefined; } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
   private async acceptRoomSuspended(payload: unknown): Promise<void> {
@@ -759,7 +766,7 @@ export class MultiplexedRoomTransportManager implements TransportManager, Transp
     return this.connection.requestCallWake(this.roomId, kind, wakeId, timeoutMs);
   }
   public requestCallRelay(timeoutMs?: number): Promise<CallRelayIceServer[]> { return this.connection.requestCallRelay(this.roomId, timeoutMs); }
-  public requestSessionRepair(timeoutMs?: number, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean> { return this.connection.requestSessionRepair(this.roomId, timeoutMs, authenticatedRequest); }
+  public requestSessionRepair(timeoutMs?: number, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean | undefined> { return this.connection.requestSessionRepair(this.roomId, timeoutMs, authenticatedRequest); }
   public onSessionRepairRequested(handler: (authenticatedRequest?: unknown) => void): void { this.connection.onSessionRepairRequested(this.roomId, handler); }
   public waitForPeerJoin(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void } { return this.connection.waitForPeerJoin(this.roomId, timeoutMs); }
   public connectionState(): TransportConnectionState { return this.connection.connectionState(); }

@@ -163,19 +163,22 @@ export class SocketIoRelayTransport implements Transport {
         } catch { return 'unknown'; } finally { if (timer !== undefined) clearTimeout(timer); }
     }
 
-    /** K3-307: content-free request for a fresh session from the other participant of this room. Never throws. */
-    public async requestSessionRepair(timeoutMs = 4_000, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean> {
+    /**
+     * K3-307: content-free request for a fresh session from the other participant of this room. Never throws. False only when
+     * it clearly did not go out or the relay said no; undefined (K3-304) when no answer came in time or the connection was lost.
+     */
+    public async requestSessionRepair(timeoutMs = 4_000, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean | undefined> {
         const desired = this.desiredConversation;
         if (!desired || !this.proofProvider || !this.socket.connected) return false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
             const carrier = await this.proofProvider.acquire('relay:signal', { conversationId: desired.conversationId });
-            if (!carrier) return false;
+            if (!carrier || !this.socket.connected) return false; // Socket.IO would keep it for the next connection
             const response = await Promise.race([
                 this.emitWithAck<{ status?: string; forwarded?: boolean }>('session-repair-request', { version: 1, ...carrier, proofOperation: 'relay:signal', ...(authenticatedRequest ? { authenticatedRequest } : {}) }),
                 new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), timeoutMs); }),
             ]);
-            return response?.status === 'ok' && response.forwarded === true;
+            return response?.status === 'ok' ? response.forwarded === true : undefined;
         } catch { return false; } finally { if (timer !== undefined) clearTimeout(timer); }
     }
 

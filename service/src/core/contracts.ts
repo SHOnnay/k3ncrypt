@@ -114,9 +114,12 @@ export interface Transport {
     requestCallRelay?(timeoutMs?: number): Promise<CallRelayIceServer[]>;
     /** Resolves true when the peer joins the room, false on timeout or cancel. */
     waitForPeerJoin?(timeoutMs: number): { promise: Promise<boolean>; cancel: () => void };
-    /** K3-307: asks the other participant for a fresh session (content-free). True when the relay forwarded it. Never throws. */
+    /**
+     * K3-307: asks the other participant for a fresh session (content-free). True when the relay forwarded it, false when it
+     * clearly did not, undefined (K3-304) when nobody can tell: no answer in time, or the connection was lost. Never throws.
+     */
     /** K3-308: `authenticatedRequest` (the signed request) is passed to the relay unchanged when given. */
-    requestSessionRepair?(timeoutMs?: number, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean>;
+    requestSessionRepair?(timeoutMs?: number, authenticatedRequest?: { canonicalUnsignedJson: string; signature: string }): Promise<boolean | undefined>;
     /** K3-307: called when the other participant asks this device for a fresh session (content-free). */
     /** K3-308: `authenticatedRequest` is the signed request when the frame carries one (ADR 0010); verify before use. */
     onSessionRepairRequested?(handler: (authenticatedRequest?: unknown) => void): void;
