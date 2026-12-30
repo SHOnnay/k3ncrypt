@@ -2306,7 +2306,7 @@ export class ModernConversation {
             : gaveUp(state, now) ? 'needs-invitation' : this.peerRepairFeature() === 'absent' ? 'peer-needs-update' : undefined);
     }
 
-    /** The relay clearly did not hand the last request over: the next one needs no pause. Memory only. */
+    /** The relay clearly did not hand the last request over: when the contact joins, the next one needs no pause. Memory only. */
     private lastRequestRefused = false;
 
     /**
@@ -2315,7 +2315,7 @@ export class ModernConversation {
      * it leaves; a clear no from the relay takes the last two back. It stays wanted until the contact answers and is tried
      * again when the contact next joins, inside the hourly limit and not twice in 5 minutes.
      */
-    private sendPendingRepairRequest(): Promise<void> {
+    private sendPendingRepairRequest(contactJoined = false): Promise<void> {
         return this.repairRequestMutex.runExclusive(async () => {
             if (!sessionRepairRollout.sendRequests || !this.roomId || !this.localAddress || !this.remoteAddress || !this.localIdentityId) return;
             await this.changeRepairState((state) => state); // a time from the future is stored as now
@@ -2323,14 +2323,14 @@ export class ModernConversation {
             const contact = await this.getContact();
             const state = parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId));
             if (!repairEligible(contact) || !repairWanted(state, Date.now())) return;
-            const transport = this.transport.activeTransport();
-            if (this.peerRepairFeature() !== 'present' || !transport?.requestSessionRepair || !mayAsk(state, Date.now(), this.lastRequestRefused)) { this.askAgainWhenPeerJoins(); return; }
+            const transport = this.transport.activeTransport(), noPause = contactJoined && this.lastRequestRefused;
+            if (this.peerRepairFeature() !== 'present' || !transport?.requestSessionRepair || !mayAsk(state, Date.now(), noPause)) { this.askAgainWhenPeerJoins(); return; }
             await this.assertCurrentDeviceTrust();
             const now = Date.now();
             const request = await this.signedRepairRequest(now);
             let asked: StoredRequest | undefined;
             const stored = await this.changeRepairState((current) => {
-                const next = beginRepairRequest(current, contact, now, this.lastRequestRefused);
+                const next = beginRepairRequest(current, contact, now, noPause);
                 asked = next && { askedAt: now, armedUntil: next.armedUntil!, armedBefore: current.armedUntil };
                 return next;
             });
@@ -2350,7 +2350,7 @@ export class ModernConversation {
         this.repairPeerWait?.cancel();
         const wait = this.transport.activeTransport()?.waitForPeerJoin?.(REPAIR_ANSWER_WAIT_MS);
         this.repairPeerWait = wait;
-        void wait?.promise.then((joined) => { if (joined && this.repairPeerWait === wait) void this.sendPendingRepairRequest(); });
+        void wait?.promise.then((joined) => { if (joined && this.repairPeerWait === wait) void this.sendPendingRepairRequest(true); });
     }
 
     private async signedRepairRequest(now: number): Promise<{ canonicalUnsignedJson: string; signature: string }> {
