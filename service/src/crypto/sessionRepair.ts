@@ -127,11 +127,12 @@ export const repairEligible = (contact: RepairContact | undefined): contact is R
 /** Every stored time of the future becomes now, so that it does not stay "now" until the clock gets there. The same object: nothing to change. */
 export const settledState = (state: SessionRepairState, now: number): SessionRepairState => {
     const past = (time: number | undefined) => time !== undefined && time > now;
-    if (![state.windowOpenedAt, state.pendingSince, state.troubleSince, ...state.requests, ...state.repairs].some(past) &&
+    if (![state.windowOpenedAt, state.pendingSince, state.troubleSince, state.lastAsked?.at, ...state.requests, ...state.repairs].some(past) &&
         !(state.armedUntil !== undefined && state.armedUntil > now + REPAIR_ANSWER_WAIT_MS)) return state;
     const least = (name: 'windowOpenedAt' | 'pendingSince' | 'troubleSince') => state[name] === undefined ? {} : { [name]: Math.min(state[name]!, now) };
     return { ...state, requests: state.requests.map((t) => Math.min(t, now)), repairs: state.repairs.map((t) => Math.min(t, now)),
         ...least('windowOpenedAt'), ...least('pendingSince'), ...least('troubleSince'),
+        ...(state.lastAsked === undefined ? {} : { lastAsked: { ...state.lastAsked, at: Math.min(state.lastAsked.at, now) } }),
         ...(state.armedUntil === undefined ? {} : { armedUntil: Math.min(state.armedUntil, now + REPAIR_ANSWER_WAIT_MS) }) };
 };
 

@@ -569,6 +569,13 @@ describe('a request that was handed over is not repeated without a reason (beta.
         expect(await tries(anna, again)).toBe('dropped');
         expect(anna.requests).toHaveLength(3);
     });
+    it('a request made while the clock was ahead does not stop the next ones when the clock is right again', async () => {
+        clock.now += 30 * DAY; await fails(bela); expect(bela.requests).toHaveLength(1);
+        clock.now -= 30 * DAY;
+        for (let day = 0; day < 6; day += 1) { clock.now += DAY; await fails(bela); await bela.joined(); }
+        expect(bela.requests.length).toBeGreaterThan(1);
+        expect(bela.state().lastAsked!.at).toBeLessThanOrEqual(clock.now);
+    });
     it('without a sure yes the pause stays five minutes, also when the tab closed before the answer', async () => {
         anna.relaySays = () => undefined; await asksNow(anna);
         clock.now += 6 * MINUTE; expect(await asks(anna)).toBeDefined();
