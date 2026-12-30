@@ -637,7 +637,13 @@ export class MultiplexedRelayConnection {
     const retryDelayMs = Math.max(1_000, delay);
     room.nextRenewalAt = Date.now() + retryDelayMs;
     room.waitingForNetwork = false;
-    room.renewalTimer = setTimeout(() => { void this.renewRoom(room, true); }, retryDelayMs);
+    room.renewalTimer = setTimeout(() => {
+      // The wait is over when the timer says so. By the wall clock it can still be a moment early, and the attempt would
+      // then be refused with no timer left to make another one.
+      room.renewalTimer = undefined;
+      room.nextRenewalAt = undefined;
+      void this.renewRoom(room, true);
+    }, retryDelayMs);
   }
 
   private async restoreRooms(): Promise<void> {

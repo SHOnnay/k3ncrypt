@@ -90,6 +90,16 @@ describe('K3-601 the shared connection drops and returns', () => {
     await until(() => connects === 2 && active() === 3, 5_000);
   });
 
+  it('a retry whose timer fires a moment before the noted time still brings the chat back', async () => {
+    // Timers and the wall clock are not the same clock: a timer can fire a millisecond early, and the clock can be set back.
+    acquire.mockImplementationOnce(async () => { throw new Error('proof endpoint is still starting'); });
+    drop();
+    const states = [...(connection as unknown as { rooms: Map<string, { nextRenewalAt?: number }> }).rooms.values()];
+    await until(() => connects === 2 && states.every((state) => state.nextRenewalAt !== undefined), 2_000);
+    for (const state of states) state.nextRenewalAt! += 60_000;
+    await until(() => connects === 2 && active() === 3, 6_000);
+  });
+
   it('does not send a proof of the old connection on the new one, which made the relay close it for good', async () => {
     let release: () => void = () => undefined;
     acquire.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(carrier()); }));
