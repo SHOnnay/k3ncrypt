@@ -11,6 +11,8 @@ import { fromBase64Url, toBase64Url } from './base64url';
  *   the identity-change check. Over the hourly limit the new session is only kept for reading (`sessionPlaces`).
  * - K3-304: a session start refused only for want of such a permission asks too. All of it ends 7 days after the first
  *   request that was handed over; a failure, or a state stored by an older version, never starts those 7 days.
+ * - K3-304: a request that was handed over is repeated only after something fails more than 5 minutes after it, or after 24 hours.
+ *   Without a sure yes it may be repeated after 5 minutes, after a clear no when the contact next joins.
  * - The request is content-free; nothing about the message is sent.
  */
 export const SESSION_REPAIR_RECORD = 'conversation-session-repair';
@@ -217,6 +219,7 @@ export interface StoredRequest { readonly askedAt: number; readonly armedUntil: 
 
 /** The request clearly did not reach the contact: the start and the arm that only this request set are taken back. An arm that changed since stays. */
 export const withdrawRequest = (state: SessionRepairState, request: StoredRequest, now: number): SessionRepairState => ({ ...state,
+    ...(state.lastAsked?.at === request.askedAt ? { lastAsked: undefined } : {}),
     ...(state.troubleSince === request.askedAt ? { troubleSince: undefined, opened: undefined } : {}),
     ...(state.armedUntil !== request.armedUntil ? {}
         : { armedUntil: request.armedBefore !== undefined && request.armedBefore > now ? Math.min(request.armedBefore, request.armedUntil) : undefined }) });
