@@ -137,32 +137,66 @@ describe('VodozemacRuntime', () => {
         const wire = await facade.encrypt('signaling', new TextEncoder().encode('control').buffer);
         await expect(facade.decrypt('signaling', wire)).resolves.toEqual(new TextEncoder().encode('control').buffer);
         expect(write.mock.calls.filter(([type]) => type === 'vodozemac-session')).toHaveLength(2);
-        expect(write.mock.calls.filter(([type]) => type === 'vodozemac-commit')).toHaveLength(2);
+        expect(write.mock.calls.filter(([type]) => type === 'vodozemac-commit')).toHaveLength(0);
         expect(storage.has('vodozemac-commit', 'local')).toBe(false);
         runtime.close();
         expect(facade.ready).toBe(false);
         await expect(facade.encrypt('signaling', new ArrayBuffer(0))).rejects.toThrow();
     });
 
-    it('retains an interrupted mutation marker and discards unsafe ratchet state on restart', async () => {
+    it.each(['encrypt', 'decrypt'] as const)('keeps the session when the browser goes away in the middle of a signal %s', async (step) => {
+        const storage = new MemoryStorage();
+        const runtime = new VodozemacRuntime(storage, async () => bindings);
+        await runtime.initialize();
+        await runtime.restoreOrCreateIdentity();
+        await runtime.establishSession('conversation-1', session(), 'session-1');
+        const facade = runtime.getAuthenticatedSession();
+        const wire = await facade.encrypt('signaling', new ArrayBuffer(1));
+        // Nothing after this point reaches the disk, and the caller never gets a result.
+        let reached!: () => void; const saving = new Promise<void>(resolve => { reached = resolve; });
+        const write = storage.write.bind(storage);
+        jest.spyOn(storage, 'write').mockImplementation(async (type, id, value) => {
+            if (type !== 'vodozemac-session') return write(type, id, value);
+            reached(); return new Promise<void>(() => undefined);
+        });
+        let released = false;
+        void (step === 'encrypt' ? facade.encrypt('signaling', new ArrayBuffer(1)) : facade.decrypt('signaling', wire)).then(() => { released = true; });
+        await saving;
+        jest.restoreAllMocks();
+        const restarted = new VodozemacRuntime(storage, async () => bindings);
+        await restarted.initialize();
+        await restarted.restoreOrCreateIdentity();
+        await restarted.restoreSession('conversation-1', 'session-1');
+        await expect(restarted.getAuthenticatedSession().encrypt('signaling', new ArrayBuffer(1))).resolves.toBeDefined();
+        expect(released).toBe(false);
+    });
+
+    it('keeps the session of one chat when another chat opens during its signal', async () => {
         const storage = new MemoryStorage();
         const runtime = new VodozemacRuntime(storage, async () => bindings);
         await runtime.initialize();
         await runtime.restoreOrCreateIdentity();
         await runtime.establishSession('conversation-1', session(), 'session-1');
         await runtime.persistSession();
-        const originalDelete = storage.delete.bind(storage);
-        jest.spyOn(storage, 'delete').mockImplementation(async (type, id) => {
-            if (type === 'vodozemac-commit') throw new Error('simulated interruption');
-            await originalDelete(type, id);
+        const other = new VodozemacRuntime(storage, async () => bindings);
+        const write = storage.write.bind(storage);
+        jest.spyOn(storage, 'write').mockImplementation(async (type, id, value) => {
+            if (type === 'vodozemac-session') { jest.restoreAllMocks(); await other.initialize(); throw new Error('the tab closed here'); }
+            return write(type, id, value);
         });
-        await expect(runtime.getAuthenticatedSession().encrypt('signaling', new ArrayBuffer(0))).rejects.toThrow();
-        expect(storage.has('vodozemac-commit', 'local')).toBe(true);
-        jest.restoreAllMocks();
-        const restarted = new VodozemacRuntime(storage, async () => bindings);
-        await restarted.initialize();
-        expect(storage.has('vodozemac-session', 'conversation-1')).toBe(false);
+        await expect(runtime.getAuthenticatedSession().encrypt('signaling', new ArrayBuffer(1))).rejects.toThrow();
+        expect(storage.has('vodozemac-session', 'conversation-1')).toBe(true);
     });
+
+    it('keeps the session when an earlier version left a prepared marker behind', async () => {
+        const storage = new MemoryStorage();
+        storage.seed('vodozemac-commit', 'local', { version: 1, conversationId: 'conversation-1', sessionId: 'session-1', phase: 'prepared' });
+        await storage.write('vodozemac-session', 'conversation-1', new Uint8Array([1, 2, 3]).buffer);
+        await new VodozemacRuntime(storage, async () => bindings).initialize();
+        expect(storage.has('vodozemac-commit', 'local')).toBe(false);
+        expect(storage.has('vodozemac-session', 'conversation-1')).toBe(true);
+    });
+
     it('enforces the explicit lifecycle and keeps operations unavailable before a session', async () => {
         const runtime = new VodozemacRuntime(new MemoryStorage(), async () => bindings);
         await expect(runtime.encrypt('message', new ArrayBuffer(0))).rejects.toMatchObject({ code: 'INVALID_LIFECYCLE' });

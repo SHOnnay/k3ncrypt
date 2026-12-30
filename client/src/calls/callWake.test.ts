@@ -104,4 +104,13 @@ describe('call wake-up for a contact whose phone may be closed', () => {
     clock = 61_000; expect(coordinator.cancel()).toBe('invited');
     expect(second.requests.filter(([kind]) => kind === 'cancel')).toEqual([]);
   });
+
+  it('reports whether an invite may still go out: not while waiting, and not after the person hung up', async () => {
+    const absent = conversation('absent'); const coordinator = new CallWakeCoordinator(() => 'wake-1');
+    const waiting = coordinator.prepare(absent.value, jest.fn()); await flush();
+    expect(coordinator.invited).toBe(false);
+    absent.peerJoins(); expect(await waiting).toBe('invite');
+    expect(coordinator.invited).toBe(true);
+    coordinator.cancel(); expect(coordinator.invited).toBe(false);
+  });
 });

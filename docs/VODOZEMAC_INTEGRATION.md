@@ -115,9 +115,12 @@ single transaction spanning those records, the runtime writes an encrypted
 metadata-only commit marker (`prepared`, `account-written`, `committed`) around
 the two encrypted writes. The marker contains only a version, conversation ID,
 session ID, and phase—never a pickle, key, plaintext, or message. Startup
-recovery is deterministic: an incomplete marker deletes the associated session
-record and clears the marker, while a committed marker preserves both records
-and only clears the marker. Account mutations are never rolled back, so a
+recovery is deterministic: an `account-written` marker deletes the associated
+session record and clears the marker, while a `prepared` marker (no session was
+written yet) or a `committed` one only clears the marker. Encrypting or
+decrypting with an existing session writes no marker: the result is released
+only after the single session write, so a tab closed in between leaves a usable
+session. Account mutations are never rolled back, so a
 consumed one-time key is never reused after a crash. A malformed marker fails
 closed with a corruption error.
 
