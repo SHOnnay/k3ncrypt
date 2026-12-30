@@ -10,7 +10,7 @@
  *
  * The caller reads the records, asks here, and writes everything in one compare-and-swap that also covers what was read.
  */
-import { afterAnswer, afterHonour, afterOpened, afterRepair, mayRepair, REPAIR_WINDOW_MS, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS,
+import { afterAnswer, afterHonour, afterOpened, afterOtherSession, afterRepair, mayRepair, REPAIR_WINDOW_MS, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS,
     type ArchivedSession, type SessionRepairState } from './sessionRepair';
 
 export const SESSION_RETURN_KEEP = 3;
@@ -86,7 +86,7 @@ export const placeKeptSession = ({ state, archive }: SessionPlaces, kept: Archiv
                 ...(answer ? {} : { armedUntil: state.armedUntil }),
                 origin: { answeredAt: kept.aside || lateStart ? now : CAME_BACK, keptSince: kept.aside ? undefined : since, askedAt: origin?.askedAt } } };
     }
-    return { current: false, state, archive: checked && lateStart ? pruned({ ...advanced, mayReturn: true }, others, now)
+    return { current: false, state: checked ? afterOtherSession(state) : state, archive: checked && lateStart ? pruned({ ...advanced, mayReturn: true }, others, now)
         : archive.map((entry) => entry === kept ? advanced : entry) };
 };
 

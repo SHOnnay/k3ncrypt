@@ -62,7 +62,7 @@ const ROOM_MESSAGE_SEEN_RECORD = 'modern-seen-room-message-v1';
 const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
 const SESSION_RENEWAL_RECORD = 'conversation-session-renewal';
-import { REPAIR_ANSWER_WAIT_MS, REPAIR_NONCE_GRACE_MS, RESEND_MAX_AGE_MS, RESEND_MAX_MESSAGES, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterPerson, afterRefusal, beginRepairRequest, currentTrouble, decideRepair, encodeRepairState, gaveUp, isPreKeyWire, mayAsk, mayHonourRequest, onUndecryptable, parseRepairState, readSessionArchive, repairEligible, repairWanted, senderKeyOfPreKeyWire, sessionRepairRollout, settledState, withdrawRequest, withoutPendingRequest, type ArchivedSession, type SessionRepairState, type StoredRequest } from './sessionRepair';
+import { REPAIR_ANSWER_WAIT_MS, REPAIR_NONCE_GRACE_MS, RESEND_MAX_AGE_MS, RESEND_MAX_MESSAGES, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterHandedOver, afterOtherSession, afterPerson, afterRefusal, beginRepairRequest, currentTrouble, decideRepair, encodeRepairState, gaveUp, isPreKeyWire, mayAsk, mayHonourRequest, onUndecryptable, parseRepairState, readSessionArchive, repairEligible, repairWanted, senderKeyOfPreKeyWire, sessionRepairRollout, settledState, withdrawRequest, withoutPendingRequest, type ArchivedSession, type SessionRepairState, type StoredRequest } from './sessionRepair';
 import { currentJustAnswered, placeHonoured, placeKeptSession, placeNewSession, placeOnCurrent, readableArchive, type PlacedSession, type SessionPlaces } from './sessionPlaces';
 import { canonicalRepairRequest, parseRepairRequest, REPAIR_REQUEST_CLOCK_SKEW_MS, REPAIR_REQUEST_MAX_LIFETIME_MS, verifyRepairRequest } from './sessionRepairRequest';
 /** Check LOW (K3-308): cap on pinned-key reads triggered by repair requests, per chat per hour (as Android). */
@@ -2091,7 +2091,7 @@ export class ModernConversation {
                 // message on the established session does), so a fresh session can never authorise its own replacement.
                 // K3-304: refused only for want of a request, it is a reason to ask.
                 if (undecryptable && !start) await this.requestRepairAfterUndecryptable();
-                if (adoption === 'not-allowed') await this.requestRepairAfterRefusal(wireText);
+                if (undecryptable && start) await this.requestRepairAfterRefusal(wireText, adoption === 'not-allowed');
                 if (undecryptable && await this.quarantineUndecryptable(m1, seenBytes, seen, legacyDigest, m1ReplayState, noSession)) {
                     this.lastInboundFailureCategory = 'quarantined-undecryptable';
                     throw new PermanentInboundRejection('authenticated-invalid', 'An undecryptable message was replaced by a visible marker.');
@@ -2278,15 +2278,20 @@ export class ModernConversation {
 
     /**
      * K3-304: a session start was refused only because this device had not asked. The contact writes on a session this device
-     * does not have, so it asks now. Not for a start that does not name the checked key: anybody could make such a one.
+     * does not have, so it asks now. One that was allowed but did not open only ends the long wait after a request (`notAllowed`
+     * false). Not for a start that does not name the checked key: anybody could make such a one.
      */
-    private async requestRepairAfterRefusal(wireText: string): Promise<void> {
+    private async requestRepairAfterRefusal(wireText: string, notAllowed: boolean): Promise<void> {
         try {
             const contact = await this.getContact();
             if (!sessionRepairRollout.sendRequests || !repairEligible(contact)) return;
             const pinned = JSON.parse(decoder.decode(fromBase64Url(contact.publicKey))) as { curve25519?: unknown };
             if (typeof pinned.curve25519 !== 'string' || senderKeyOfPreKeyWire(wireText) !== pinned.curve25519) return;
-            if (await this.changeRepairStateLocked((state) => afterRefusal(state, Date.now()))) void this.sendPendingRepairRequest();
+            if (await this.changeRepairStateLocked((state) => {
+                if (notAllowed) return afterRefusal(state, Date.now());
+                const next = afterOtherSession(state);
+                return next === state ? undefined : next;
+            })) void this.sendPendingRepairRequest();
         } catch { /* best effort, as above */ }
     }
 
@@ -2318,7 +2323,8 @@ export class ModernConversation {
      * K3-308 requester (ADR 0010): sends the wanted request, signed with this device's identity key, once the contact is
      * known to understand it. Counted, armed and, for the first one, the start of the 7 days (K3-304), in one commit before
      * it leaves; a clear no from the relay takes the last two back. It stays wanted until the contact answers and is tried
-     * again when the contact next joins, inside the hourly limit and not twice in 5 minutes.
+     * again when the contact next joins, inside the hourly limit and not twice in 5 minutes. One that the contact surely got
+     * is repeated only after a new failure, or once a day.
      */
     private sendPendingRepairRequest(contactJoined = false): Promise<void> {
         return this.repairRequestMutex.runExclusive(async () => {
@@ -2342,10 +2348,11 @@ export class ModernConversation {
             if (stored) {
                 // The pause runs while this request is on its way; only a clear no ends it.
                 this.lastRequestRefused = false;
-                if (await transport.requestSessionRepair(undefined, request) === false) {
+                const handedOver = await transport.requestSessionRepair(undefined, request);
+                if (handedOver === false) {
                     this.lastRequestRefused = true;
                     await this.changeRepairState((current) => withdrawRequest(current, asked!, Date.now()));
-                }
+                } else if (handedOver) await this.changeRepairState((current) => afterHandedOver(current, now));
             }
             this.askAgainWhenPeerJoins();
         }).catch(() => undefined);

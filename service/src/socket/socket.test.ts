@@ -67,6 +67,33 @@ describe('SocketInstance', () => {
         onEnvelope = jest.fn().mockResolvedValue(true);
     });
 
+    describe('requestSessionRepair (K3-304)', () => {
+        const asking = async (answer?: (ack: (result: unknown) => void) => void) => {
+            const instance = createInstance();
+            instance.setDeviceProofProvider({ acquire: jest.fn().mockResolvedValue({ deviceAuthorizationProof: {}, proofNonce: 'test-nonce' }) });
+            await joinTestRoom(instance);
+            mockSocket.emit.mockImplementation((event: string, _payload: unknown, ack?: (result: unknown) => void) => { if (event === 'session-repair-request') answer?.(ack!); });
+            return instance;
+        };
+
+        it('says yes, or a clear no when the relay did not hand it over or refused it', async () => {
+            expect(await (await asking((ack) => ack({ status: 'ok', forwarded: true }))).requestSessionRepair(20)).toBe(true);
+            expect(await (await asking((ack) => ack({ status: 'ok', forwarded: false }))).requestSessionRepair(20)).toBe(false);
+            expect(await (await asking((ack) => ack({ error: 'rate-limited' }))).requestSessionRepair(20)).toBe(false);
+        });
+        it('says nothing when no answer came in time or the connection was lost after it went out', async () => {
+            expect(await (await asking()).requestSessionRepair(20)).toBeUndefined();
+            expect(await (await asking(() => { mockSocket.connected = false; handlerFor('disconnect')(); })).requestSessionRepair(20)).toBeUndefined();
+        });
+        it('is a clear no when the connection was lost before it went out', async () => {
+            const instance = await asking();
+            mockSocket.emit.mockClear();
+            instance.setDeviceProofProvider({ acquire: jest.fn(async () => { mockSocket.connected = false; return { deviceAuthorizationProof: {}, proofNonce: 'test-nonce' } as never; }) });
+            expect(await instance.requestSessionRepair(20)).toBe(false);
+            expect(mockSocket.emit).not.toHaveBeenCalledWith('session-repair-request', expect.anything(), expect.anything());
+        });
+    });
+
     describe('constructor', () => {
         it('connects to the base url provided by configContext, WebSocket first with polling as fallback', () => {
             createInstance();

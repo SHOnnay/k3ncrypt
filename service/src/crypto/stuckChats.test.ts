@@ -533,6 +533,57 @@ describe('answers and kept sessions', () => {
     });
 });
 
+describe('a request the contact surely got is not repeated without a reason (beta.55 drops its session for every one)', () => {
+    it('the next one goes out a day later', async () => {
+        await asksNow(anna);
+        for (const wait of [6 * MINUTE, HOUR, 22 * HOUR]) { clock.now += wait; expect(await asks(anna)).toBeUndefined(); }
+        clock.now += HOUR;
+        expect(await asks(anna)).toBeDefined();
+    });
+    it('after a new failure five minutes are enough', async () => {
+        await asksNow(anna); await fails(anna);
+        clock.now += 6 * MINUTE;
+        expect(await asks(anna)).toBeDefined();
+    });
+    it('nor a day later when a message of the contact opened since', async () => {
+        await asksNow(anna); await bela.write('still here'); await pass(bela, anna);
+        clock.now += 25 * HOUR;
+        expect(await asks(anna)).toBeUndefined();
+        await fails(anna);
+        expect(await asks(anna) ?? last(anna)).toBeDefined(); expect(anna.requests).toHaveLength(2);
+    });
+    it('a message on a kept session is a reason: the contact still writes on the old one', async () => {
+        const late = await wire(bela, 'late');
+        await asksNow(bela); await anna.honour(last(bela)); letters(anna);
+        await asksNow(anna);
+        expect(anna.state().lastAsked?.handedOver).toBe(true);
+        expect(await tries(anna, late)).toBe('taken');
+        clock.now += 6 * MINUTE;
+        expect(await asks(anna)).toBeDefined();
+    });
+    it('so is a session start that is allowed but cannot be opened', async () => {
+        await loses(bela);
+        const start = await wire(bela, 'start');
+        await asksNow(anna);
+        expect(await tries(anna, start)).toBe('taken');
+        await loses(anna); await wire(anna, 'on another session');
+        await asksNow(anna);
+        const again = await wire(bela, 'on the lost session');
+        expect(isStart(again)).toBe(true);
+        expect(await tries(anna, again)).toBe('dropped');
+        clock.now += 6 * MINUTE;
+        expect(await asks(anna)).toBeDefined();
+    });
+    it('without a sure yes the pause stays five minutes, also when the tab closed before the answer', async () => {
+        anna.relaySays = () => undefined; await asksNow(anna);
+        clock.now += 6 * MINUTE; expect(await asks(anna)).toBeDefined();
+        anna.relaySays = () => new Promise(() => undefined);
+        clock.now += 6 * MINUTE; want(anna); void anna.chat.verifyContact(true);
+        for (let n = 0; n < 20; n += 1) await new Promise((done) => setImmediate(done));
+        expect(anna.requests).toHaveLength(3); expect(anna.state().lastAsked?.handedOver).toBeUndefined();
+    });
+});
+
 describe('the tab closes between two writes', () => {
     /** Runs `work` once for each commit it makes, stopping the tab before or right after that commit, then opens the chat again. */
     const stopEverywhere = async (end: WebEnd, work: () => Promise<unknown>, done: () => Promise<void>) => {

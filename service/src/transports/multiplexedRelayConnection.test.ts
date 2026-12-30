@@ -189,6 +189,41 @@ describe('multiplexed relay connection Stage 1A', () => {
     await connection.close();
   });
 
+  it('K3-304: a yes, a clear no, and an answer that never came to a request for a fresh session are told apart', async () => {
+    const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
+    const roomId = room('b'), manager = connection.forRoom(roomId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    manager.setDeviceProofProvider(proofs); manager.setProtocolFeatures(['room-message-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'routing-proof');
+    let answer: ((ack: (response: unknown) => void) => void) | undefined;
+    const emit = socket.emit.bind(socket);
+    socket.emit = (event, payload, ack) => { emit(event, payload, ack); if (event === 'mux-session-repair-request') answer?.(ack!); return socket; };
+    const sent = () => socket.events.filter(({ event }) => event === 'mux-session-repair-request').length;
+
+    answer = (ack) => ack({ version: 1, status: 'ok', roomId, forwarded: true });
+    expect(await manager.requestSessionRepair(50)).toBe(true);
+    answer = (ack) => ack({ version: 1, status: 'ok', roomId, forwarded: false });
+    expect(await manager.requestSessionRepair(50)).toBe(false);
+    answer = (ack) => ack({ version: 1, error: 'mux-rate-limited' });
+    expect(await manager.requestSessionRepair(50)).toBe(false);
+    answer = undefined;
+    expect(await manager.requestSessionRepair(20)).toBeUndefined();
+    answer = () => { socket.connected = false; socket.trigger('disconnect', 'transport close'); };
+    expect(await manager.requestSessionRepair(20)).toBeUndefined();
+    expect(sent()).toBe(5);
+    await connection.close();
+  });
+
+  it('K3-304: a request that did not go out, because the connection changed while its proof was made, is a clear no', async () => {
+    const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
+    const roomId = room('c'), manager = connection.forRoom(roomId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    manager.setDeviceProofProvider(proofs); manager.setProtocolFeatures(['room-message-v1']);
+    await manager.join(roomId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'control', 'routing-proof');
+    proofs.acquire.mockImplementationOnce(async () => { socket.id = 'socket-generation-b'; return { proofNonce: 'late', deviceAuthorizationProof: { nonce: 'late' } } as never; });
+    expect(await manager.requestSessionRepair(20)).toBe(false);
+    expect(socket.events.some(({ event }) => event === 'mux-session-repair-request')).toBe(false);
+    await connection.close();
+  });
+
   it('uses only an explicitly supplied authenticated message floor for offline sends, never for calls or another room', async () => {
     const socket = new FakeSocket(), connection = new MultiplexedRelayConnection(socket as unknown as Socket), proofs = proofProvider();
     const roomId = room('8'), peer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', local = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';

@@ -486,7 +486,7 @@ describe('two ends of one chat in random trouble', () => {
     });
     /**
      * An older phone refuses a session start it did not ask for and holds it, with everything behind it, as it does today.
-     * The table in the commit message says how often; it is the same with the web client's older rules.
+     * That is as often as with the older web client, or less. Here only this side is looked at.
      */
     it('with a contact on beta.56 or beta.55 the web client reads everything, whoever loses the session', async () => {
         for (const old of ['BETA56', 'BETA55'] as const) for (const onlyWebLoses of [true, false]) none(await runs(['WEB', old], { onlyWebLoses }), hurtsThisOne);
