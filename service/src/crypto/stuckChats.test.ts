@@ -512,6 +512,17 @@ describe('answers and kept sessions', () => {
         await pass(bela, anna); same(); await talk();
     });
 
+    it('a first session that starts with a message already shown is still there after the chat is opened again', async () => {
+        expect(await bela.take(await wire(anna, 'shown before'))).toBe('taken'); // the receipt is lost, so Anna sends it again
+        anna.vault.put('modern-outbox', anna.vault.json<object[]>('modern-outbox')!.map((item) => ({ ...item, relayId: undefined, encryptAgain: true })));
+        await loses(anna); await anna.chat.retryPending(); await anna.flush();
+        const again = letters(anna).at(-1)!; expect(isStart(again)).toBe(true);
+        await loses(bela); expect(await bela.take(again)).toBe('taken');
+        await bela.restart(peer(bela)); same();
+        expect(bela.texts().filter((text) => text === 'shown before')).toHaveLength(1);
+        await talk();
+    });
+
     it('a changed key takes the kept sessions of the old one with it', async () => {
         expect(await anna.honour(await asksNow(bela))).toBe(true); await pass(anna, bela);
         expect(bela.vault.json('vodozemac-session-archive-v1')).toHaveLength(1);

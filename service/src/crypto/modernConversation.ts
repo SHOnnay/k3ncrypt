@@ -1951,6 +1951,11 @@ export class ModernConversation {
                 if (authenticatedReplay) {
                     // A new ciphertext may carry an already accepted authenticated event.
                     // Commit the ratchet and ciphertext marker, but do not repeat app effects.
+                    if (firstSession) { // the first session still needs its id, or the next open does not find it
+                        updates.push(await this.modes.prepareWrite(this.roomId!, { sessionId: this.runtime.activeSessionId, remoteAddress: senderAddress }),
+                            { recordType: SESSION_AUDIT_RECORD, recordId: this.roomId!, expected: await this.storage.read(SESSION_AUDIT_RECORD, this.roomId!),
+                                next: asBytes({ version: 1, classification: 'active-established', direction: 'inbound', origin: 'first-message' } satisfies SessionAudit) });
+                    }
                 } else if (introduction) {
                     const identity = bundle?.identity ?? (await this.fetchPinnedPeerBundle(senderAddress)).identity;
                     acceptedPlan = await this.acceptJoinIntroduction(introduction, senderAddress, identity);
