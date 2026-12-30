@@ -2289,7 +2289,7 @@ export class ModernConversation {
             if (typeof pinned.curve25519 !== 'string' || senderKeyOfPreKeyWire(wireText) !== pinned.curve25519) return;
             if (await this.changeRepairStateLocked((state) => {
                 if (notAllowed) return afterRefusal(state, Date.now());
-                const next = afterOtherSession(state);
+                const next = afterOtherSession(state, Date.now());
                 return next === state ? undefined : next;
             })) void this.sendPendingRepairRequest();
         } catch { /* best effort, as above */ }
@@ -2323,8 +2323,8 @@ export class ModernConversation {
      * K3-308 requester (ADR 0010): sends the wanted request, signed with this device's identity key, once the contact is
      * known to understand it. Counted, armed and, for the first one, the start of the 7 days (K3-304), in one commit before
      * it leaves; a clear no from the relay takes the last two back. It stays wanted until the contact answers and is tried
-     * again when the contact next joins, inside the hourly limit and not twice in 5 minutes. One that the contact surely got
-     * is repeated only after a new failure, or once a day.
+     * again when the contact next joins, inside the hourly limit and not twice in 5 minutes. One that was handed
+     * over is repeated only after a new failure, or once a day.
      */
     private sendPendingRepairRequest(contactJoined = false): Promise<void> {
         return this.repairRequestMutex.runExclusive(async () => {

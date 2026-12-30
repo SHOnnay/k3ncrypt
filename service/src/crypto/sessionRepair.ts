@@ -16,7 +16,7 @@ import { fromBase64Url, toBase64Url } from './base64url';
 export const SESSION_REPAIR_RECORD = 'conversation-session-repair';
 export const REPAIR_WINDOW_MS = 5 * 60_000;
 export const REPAIR_MAX_PER_HOUR = 3;
-/** A request the contact surely got is repeated after a new failure, or else once a day: beta.55 drops its session for every one. */
+/** A request that was handed over is repeated after a new failure, or else once a day: beta.55 drops its session for every one. */
 export const REPAIR_REPEAT_MS = 24 * 60 * 60_000;
 /** Amendment B (a): how long a sent request keeps waiting for the contact's fresh session. */
 export const REPAIR_ANSWER_WAIT_MS = 7 * 24 * 60 * 60_000;
@@ -77,7 +77,7 @@ export interface SessionRepairState {
     readonly troubleSince?: number;
     /** Since the last failure of this trouble a message of the contact opened on the current session. */
     readonly opened?: true;
-    /** The last request, while nothing failed after it; `handedOver` once the relay said that the contact got it. */
+    /** The last request, while nothing failed later than 5 minutes after it; `handedOver` once the relay said that the contact got it. */
     readonly lastAsked?: { readonly at: number; readonly handedOver?: true };
     /** How the current session came to be; only after a repair. */
     readonly origin?: SessionOrigin;
@@ -150,13 +150,16 @@ export const currentTrouble = (state: SessionRepairState, now: number): SessionR
     return state.troubleSince === undefined && state.pendingSince !== undefined && now - state.pendingSince >= REPAIR_ANSWER_WAIT_MS ? { ...state, pendingSince: undefined } : state;
 };
 
+const within = (time: number | undefined, now: number): boolean => time !== undefined && now - Math.min(time, now) <= REPAIR_WINDOW_MS;
+
+/** The last request after a failure: what fails within 5 minutes of it was on its way, or is the same message again, and says nothing new. */
+const sinceAsked = ({ lastAsked }: SessionRepairState, now: number): SessionRepairState['lastAsked'] => within(lastAsked?.at, now) ? lastAsked : undefined;
+
 /** A failure after a session was adopted and the 7 days are over is new trouble; while one is still wanted it never is. */
 const wantedNow = (stored: SessionRepairState, now: number): SessionRepairState => {
-    const state: SessionRepairState = { ...currentTrouble(stored, now), opened: undefined, lastAsked: undefined };
+    const state: SessionRepairState = { ...currentTrouble(stored, now), opened: undefined, lastAsked: sinceAsked(stored, now) };
     return state.pendingSince !== undefined ? state : { ...state, pendingSince: now, ...(gaveUp(state, now) ? { troubleSince: undefined } : {}) };
 };
-
-const within = (time: number | undefined, now: number): boolean => time !== undefined && now - Math.min(time, now) <= REPAIR_WINDOW_MS;
 
 /**
  * After an undecryptable message: open the window, and say whether a request may go out now. The request itself is counted
@@ -176,9 +179,9 @@ export const afterRefusal = (state: SessionRepairState, now: number): SessionRep
 /** True while a fresh session is wanted and this device has not given up. */
 export const repairWanted = (state: SessionRepairState, now: number): boolean => currentTrouble(state, now).pendingSince !== undefined && !gaveUp(state, now);
 
-/** The contact surely got the last request and nothing failed since: a message of it opened, or its answer may still come. */
-const waitsForAnswer = ({ lastAsked, opened }: SessionRepairState, now: number): boolean =>
-    lastAsked?.handedOver === true && (opened === true || now - Math.min(lastAsked.at, now) < REPAIR_REPEAT_MS);
+/** The relay handed the last request over and nothing new failed since: its answer may still come. */
+const waitsForAnswer = ({ lastAsked }: SessionRepairState, now: number): boolean =>
+    lastAsked?.handedOver === true && now - Math.min(lastAsked.at, now) < REPAIR_REPEAT_MS;
 
 /** The relay handed the request over. A failure since then, or a newer request, keeps its place. */
 export const afterHandedOver = (state: SessionRepairState, askedAt: number): SessionRepairState =>
@@ -188,7 +191,7 @@ export const afterHandedOver = (state: SessionRepairState, askedAt: number): Ses
  * The contact got the last request but still writes on a session this device replaced, or on one it cannot open: the request
  * did not bring both to one session, and the next needs only the 5-minute pause. The same object: nothing to change.
  */
-export const afterOtherSession = (state: SessionRepairState): SessionRepairState => state.lastAsked?.handedOver ? { ...state, lastAsked: undefined } : state;
+export const afterOtherSession = (state: SessionRepairState, now: number): SessionRepairState => sinceAsked(state, now) === state.lastAsked ? state : { ...state, lastAsked: undefined };
 
 /** `lastRefused`: the relay clearly did not hand the last request over, so only the hourly limit applies, not the 5-minute pause. */
 export const mayAsk = (state: SessionRepairState, now: number, lastRefused = false): boolean => {

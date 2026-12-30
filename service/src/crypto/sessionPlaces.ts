@@ -86,7 +86,7 @@ export const placeKeptSession = ({ state, archive }: SessionPlaces, kept: Archiv
                 ...(answer ? {} : { armedUntil: state.armedUntil }),
                 origin: { answeredAt: kept.aside || lateStart ? now : CAME_BACK, keptSince: kept.aside ? undefined : since, askedAt: origin?.askedAt } } };
     }
-    return { current: false, state: checked ? afterOtherSession(state) : state, archive: checked && lateStart ? pruned({ ...advanced, mayReturn: true }, others, now)
+    return { current: false, state: checked ? afterOtherSession(state, now) : state, archive: checked && lateStart ? pruned({ ...advanced, mayReturn: true }, others, now)
         : archive.map((entry) => entry === kept ? advanced : entry) };
 };
 
