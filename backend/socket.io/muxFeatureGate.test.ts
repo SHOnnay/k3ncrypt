@@ -998,3 +998,63 @@ describe('K3-308 relay reader', () => {
     expect(forwarded).not.toHaveBeenCalled();
   });
 });
+
+// E5 relay reader (ADR 0012): the hint only. The relay never sees a message kind, so nothing else changes here.
+describe('E5 relay reader', () => {
+  const FEATURE = 'message-content-v2';
+  const base = ['room-message-v1', 'room-call-signal-v2'];
+  const legacyJoinWith = (p: Awaited<ReturnType<typeof peer>>, r: Awaited<ReturnType<typeof room>>, side: number, protocolFeatures: string[]) => {
+    const carrier = p.proof('relay:message');
+    return ack(p.socket, 'chat-join', { userID: r.routes[side], channelID: r.roomId, controlCapability: r.controlCapability,
+      routingProof: r.proofs[side], deviceAuthorizationProof: carrier.deviceAuthorizationProof, proofNonce: carrier.proofNonce, protocolFeatures });
+  };
+  const subscribeWith = async (p: Awaited<ReturnType<typeof peer>>, r: Awaited<ReturnType<typeof room>>, side: number, protocolFeatures: string[]) => {
+    expect(await authenticate(p)).toMatchObject({ status: 'authenticated' });
+    return ack(p.socket, 'mux-subscribe', {
+      version: 1, roomId: r.roomId, routingAddress: r.routes[side], peerRoutingAddress: r.routes[1 - side],
+      controlCapability: r.controlCapability, routingProof: r.proofs[side], connectionGeneration: p.socket.id, protocolFeatures,
+      ...p.proof('relay:subscribe', { conversationId: r.roomId, routingAddress: r.routes[side], peerRoutingAddress: r.routes[1 - side], connectionGeneration: p.socket.id }),
+    });
+  };
+  const features = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+  beforeEach(() => { process.env.NODE_ENV = 'development'; process.env.K3NCRYPT_MUX_MESSAGE_DELIVERY = 'true'; });
+
+  it('shows the hint only to a peer that sent it, on both transports and in both join orders', async () => {
+    const knows = [...base, FEATURE];
+    for (const [first, second] of [[base, knows], [knows, base], [knows, knows], [base, base]]) {
+      const both = first.includes(FEATURE) && second.includes(FEATURE);
+      const legacy = await room(); const a = await peer(); const b = await peer();
+      expect(await legacyJoinWith(a, legacy, 0, first)).toMatchObject({ status: 'accepted' });
+      const notice = new Promise<RecordResponse>(resolve => a.socket.once('on-alice-join', resolve));
+      const joined = await legacyJoinWith(b, legacy, 1, second);
+      expect(features(joined.peerFeatures)).toEqual(both ? knows : base);
+      expect(features((await notice).protocolFeatures)).toEqual(both ? knows : base);
+      const mux = await room(); const c = await peer(); const d = await peer();
+      expect(await subscribeWith(c, mux, 0, first)).toMatchObject({ status: 'subscribed' });
+      const event = new Promise<RecordResponse>(resolve => c.socket.once('mux-peer-subscription', resolve));
+      const subscribed = await subscribeWith(d, mux, 1, second);
+      expect(features(subscribed.peerFeatures)).toEqual(both ? knows : base);
+      expect(features((await event).peerFeatures)).toEqual(both ? knows : base);
+    }
+  });
+
+  // The largest padding step gives an envelope of 27,905 bytes on the first message of a session. On the one-chat
+  // transport the 32,768-byte limit also holds the device proof, whose resource and Ed25519 text need under 1 KB.
+  it('carries the largest padding step on both transports', async () => {
+    const shell = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1, olmMessage: '' } };
+    const largest = { ...shell, data: { version: 1, olmMessage: 'A'.repeat(27_905 - JSON.stringify(shell).length) } };
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBe(27_905);
+    const r = await room(); const alice = await peer(); const bob = await peer();
+    expect(await legacyJoin(alice, r, 0)).toMatchObject({ status: 'accepted' });
+    expect(await legacyJoin(bob, r, 1)).toMatchObject({ status: 'accepted' });
+    bob.socket.on('chat-message', (_message: unknown, answer: (value: unknown) => void) => answer({ accepted: true, outcome: 'accepted' }));
+    const proof = alice.proof('relay:message', { conversationId: r.roomId });
+    const signedProof = { ...proof, deviceAuthorizationProof: { ...proof.deviceAuthorizationProof, signature: 'A'.repeat(88) } };
+    expect(await ack(alice.socket, 'chat-message', { envelope: largest, recipientRoutingId: r.routes[1], ...signedProof })).not.toHaveProperty('error');
+    const m = await room(); const carol = await peer(); const dave = await peer();
+    expect(await subscribeWith(carol, m, 0, base)).toMatchObject({ status: 'subscribed' });
+    expect(await subscribeWith(dave, m, 1, base)).toMatchObject({ status: 'subscribed' });
+    expect(await ack(carol.socket, 'mux-send-message', { version: 1, roomId: m.roomId, envelope: largest,
+      ...carol.proof('relay:message', { conversationId: m.roomId, routingAddress: m.routes[0], peerRoutingAddress: m.routes[1], connectionGeneration: carol.socket.id }) })).not.toHaveProperty('error');
+  });
+});
