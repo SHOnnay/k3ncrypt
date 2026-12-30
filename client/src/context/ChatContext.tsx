@@ -741,8 +741,8 @@ export const ChatProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         else await ensureModernCallReceiver(conversation, true);
       })().catch(() => undefined);
     });
-    // K3-308: a repair is wanted but the contact's app cannot answer one.
-    conversation.onSessionRepairNotice((notice) => setSessionNotes((current) => notice === undefined && current[descriptor.roomId] !== 'peer-needs-update'
+    // K3-308: a repair is wanted but the contact's app cannot answer one, or (K3-304) nobody answered for 7 days.
+    conversation.onSessionRepairNotice((notice) => setSessionNotes((current) => notice === undefined && (current[descriptor.roomId] ?? 'renewed') === 'renewed'
       ? current : { ...current, [descriptor.roomId]: notice }));
     conversation.setResendSource({
       history: () => readResendableMessages(secureVault, descriptor.roomId),

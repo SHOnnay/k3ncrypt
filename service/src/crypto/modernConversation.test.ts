@@ -2896,18 +2896,21 @@ describe('K3-308 session repair honour (ADR 0010 receiver rules 1-5, one transac
         } finally { archiveOnly.clear(); await conversation.close(); }
     });
 
-    it('a pre-key message never uses the archive', async () => {
-        const { storage, conversation } = await established();
+    it('a pre-key message of a kept session is only read there, and only for a checked contact (K3-304)', async () => {
+        const { storage, conversation, received } = await established();
         await expect(conversation.honourSessionRepairRequest((await signedRequest()).request)).resolves.toBe(true);
-        const archiveBefore = await storage.read(SESSION_ARCHIVE_RECORD, room);
-        const preKey: EncryptedEnvelope = { version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
-            olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext: 'pre-key-the-archive-could-open' }) } };
-        archiveOnly.set('pre-key-the-archive-could-open', 1);
-        const loadsBefore = sessionLoads;
+        const preKey = (ciphertext: string): EncryptedEnvelope => ({ version: 2, strategy: 'vodozemac-olm-v1', data: { version: 1,
+            olmMessage: JSON.stringify({ version: 1, message_type: 0, ciphertext }) } });
+        archiveOnly.set('pre-key-of-the-kept-session', 1); archiveOnly.set('another', 1);
         try {
-            await receiveDecision(conversation, preKey, remoteAddress).catch(() => undefined);
+            await expect(receiveDecision(conversation, preKey('pre-key-of-the-kept-session'), remoteAddress)).resolves.toEqual({ outcome: 'accepted' });
+            expect(received).toHaveLength(1);
+            expect(conversation.hasEstablishedSession()).toBe(false);
+            expect(await archived(storage)).toHaveLength(1);
+            await conversation.unverifyContact();
+            const loadsBefore = sessionLoads;
+            await receiveDecision(conversation, preKey('another'), remoteAddress).catch(() => undefined);
             expect(sessionLoads).toBe(loadsBefore);
-            expect(Buffer.from((await storage.read(SESSION_ARCHIVE_RECORD, room))!)).toEqual(Buffer.from(archiveBefore!));
         } finally { archiveOnly.clear(); await conversation.close(); }
     });
 

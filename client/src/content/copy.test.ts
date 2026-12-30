@@ -19,6 +19,7 @@ it('describes each unlock phase in plain words', () => {
 
 it('K3-308: the session note names the contact whose app is too old for a repair', () => {
   expect(sessionNoteText('peer-needs-update', 'Bob')).toBe('Ask Bob to update K3NCRYPT');
+  expect(sessionNoteText('needs-invitation', 'Bob')).toBe('This chat needs a new invitation');
   expect(sessionNoteText('renewed', 'Bob')).toBe('Secure session renewed');
   expect(sessionNoteText(undefined, 'Bob')).toBeUndefined();
 });

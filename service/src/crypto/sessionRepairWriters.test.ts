@@ -274,7 +274,7 @@ describe('K3-308 N+1 with real Olm', () => {
         expect(await alice.outbox()).toEqual([]);
         expect(sinceSetup('alice').filter((item) => preKey(item.envelope)).length).toBeGreaterThanOrEqual(3); // the session start and both copies
         expect(await bob.chat.getContact()).toMatchObject({ verification: 'verified', changeStatus: 'unchanged' });
-        expect(await bob.repairState()).not.toHaveProperty('armedUntil');
+        expect((await bob.repairState()).armedUntil).toBeLessThanOrEqual(Date.now() + 5 * MINUTE); // K3-304: an answer leaves 5 minutes
         await bob.say('back'); await relay.settle(); await alice.say('again'); await relay.settle();
         expect(alice.texts()).toEqual(['hi', 'back']);
         expect(bob.texts().filter((text) => text === 'again')).toHaveLength(1);

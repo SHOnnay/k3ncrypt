@@ -26,6 +26,11 @@ const isAccountOnlyFirstPrekeyConflict = (updates: readonly SecureRecordUpdate[]
     updates.slice(1).every((item, index) => equalBytes(durable[index + 1], item.expected));
 
 export type InboundAcceptanceUpdateBuilder = (plaintext: ArrayBuffer) => Promise<readonly SecureRecordUpdate[]>;
+/** Every record of one acceptance except the account and the current session, and whether the opened session is current from now on. */
+export type SessionPlacement = (plaintext: ArrayBuffer, opened: { readonly sessionId: string; readonly bytes: ArrayBuffer; readonly current?: ArrayBuffer }) =>
+    Promise<{ readonly updates: readonly SecureRecordUpdate[]; readonly current: boolean }>;
+/** Another write came first. Nothing was stored; the same message can be opened again. */
+export class OpenedSessionConflict extends Error {}
 export interface OutboundSessionInitialization {
     conversationId: string;
     recipientIdentityKey: string;
@@ -278,47 +283,106 @@ export class VodozemacRuntime {
     }
 
     /**
-     * K3-308 (ADR 0010 "old session kept for inbound"): open an established-session message with an ARCHIVED session (one
-     * retired by an honoured repair request) and commit the advanced archive plus the acceptance records in one
-     * compare-and-swap. The active session is never read or changed. Returns false when this session cannot open it
-     * (nothing written); acceptance and commit errors propagate as on the normal path.
+     * K3-308, K3-304: opens a message with a kept session. `place` prepares every record of the acceptance and says whether
+     * that session is the current one from now on; all of it is one compare-and-swap, and the session in memory changes only
+     * after it. False when this session cannot open the message (nothing written); acceptance and commit errors propagate.
      */
-    public async decryptArchivedAndCommit(
-        channel: 'message',
-        envelope: Parameters<VodozemacCryptoSession['decrypt']>[1],
-        archived: Uint8Array,
-        buildUpdates: InboundAcceptanceUpdateBuilder,
-        archiveUpdate: (nextSession: ArrayBuffer) => SecureRecordUpdate,
-    ): Promise<boolean> {
+    public async openKeptAndCommit(conversationId: string, envelope: Parameters<VodozemacCryptoSession['decrypt']>[1], kept: Uint8Array, place: SessionPlacement): Promise<boolean> {
         return this.sessionMutex.runExclusive(async () => {
+            this.requireState('identity-restored', 'active', 'persisted');
             const factory = this.bindings?.sessionFactory;
             if (!factory || !this.storage.compareAndSwapRecords) return false;
             let session: VodozemacCryptoSession | undefined;
             let plaintext: ArrayBuffer | undefined;
-            let next: ArrayBuffer | undefined;
             try {
                 let handle: VodozemacSessionHandle | undefined;
                 try {
-                    handle = factory.loadSession(archived);
+                    handle = factory.loadSession(kept);
                     session = new VodozemacCryptoSession(handle);
                     await session.initialize(handle.sessionId());
                 } catch { if (!session) handle?.free?.(); return false; }
-                try { plaintext = await session.decrypt(channel, envelope); } catch { return false; }
-                const acceptance = await buildUpdates(plaintext);
-                const serialized = session.saveSession();
-                next = serialized.buffer.slice(serialized.byteOffset, serialized.byteOffset + serialized.byteLength) as ArrayBuffer;
-                serialized.fill(0);
-                const updates = [archiveUpdate(next), ...acceptance];
-                this.assertUniqueUpdates(updates);
-                if (!await this.storage.compareAndSwapRecords(updates)) throw new Error('Inbound acceptance transaction conflicted.');
+                try { plaintext = await session.decrypt('message', envelope); } catch { return false; }
+                if (await this.commitOpenedSession(conversationId, session, plaintext, place)) session = undefined;
                 return true;
             } finally {
                 if (plaintext) new Uint8Array(plaintext).fill(0);
-                if (next) new Uint8Array(next).fill(0);
-                archived.fill(0);
+                kept.fill(0);
                 session?.destroy();
             }
         });
+    }
+
+    /**
+     * K3-304: makes a new session from a pre-key message while the current one stays, and lets `place` decide which of the
+     * two is current from now on. The account, the sessions and the acceptance are one compare-and-swap; until it is done
+     * nothing in memory changed, so a tab that closes, or a failure, leaves the current session as it was. False when no
+     * session can be made. The plaintext still has its two frame bytes.
+     */
+    public async openNewAndCommit(conversationId: string, senderIdentityKey: string, preKeyMessage: string, place: SessionPlacement): Promise<boolean> {
+        return this.sessionMutex.runExclusive(async () => {
+            this.requireState('active', 'persisted');
+            const identity = this.identity;
+            if (!identity || !this.storage.compareAndSwapRecords) return false;
+            let session: VodozemacCryptoSession | undefined;
+            let plaintext: ArrayBuffer | undefined;
+            let committed = false;
+            // Start from the stored account, so keys another open chat added meanwhile are not written over.
+            identity.lock();
+            try {
+                const expected = await this.storage.read('vodozemac-account', 'local');
+                try {
+                    const inbound = await identity.withAccount(async (account) => account.createInboundSession!(senderIdentityKey, preKeyMessage));
+                    const handle = inbound.takeSession();
+                    session = new VodozemacCryptoSession(handle);
+                    await session.initialize(handle.sessionId());
+                    const source = inbound.plaintext();
+                    plaintext = source.slice().buffer as ArrayBuffer;
+                    source.fill(0);
+                } catch { return false; }
+                const next = await identity.serializeAccountForCommit();
+                const current = await this.commitOpenedSession(conversationId, session, plaintext, place, { recordType: 'vodozemac-account', recordId: 'local', expected, next });
+                committed = true;
+                if (current) session = undefined;
+                return true;
+            } finally {
+                if (plaintext) new Uint8Array(plaintext).fill(0);
+                session?.destroy();
+                if (!committed) identity.lock(); // the next use reads the stored account again
+            }
+        });
+    }
+
+    /** Under the session lock: one commit for an opened session that is not the current one. True when it is now; the caller keeps it otherwise. */
+    private async commitOpenedSession(conversationId: string, session: VodozemacCryptoSession, plaintext: ArrayBuffer, place: SessionPlacement, account?: SecureRecordUpdate): Promise<boolean> {
+        const stored = await this.storage.read('vodozemac-session', conversationId);
+        const serialized = session.saveSession();
+        const bytes = serialized.slice().buffer as ArrayBuffer;
+        serialized.fill(0);
+        try {
+            const placed = await place(plaintext, { sessionId: session.sessionId(), bytes: bytes.slice(0), current: stored?.slice(0) });
+            const updates: SecureRecordUpdate[] = [...(account ? [account] : []),
+                // Also when it stays: the decision was made for exactly this current session.
+                ...(placed.current ? [{ recordType: 'vodozemac-session', recordId: conversationId, expected: stored, next: bytes }]
+                    : account && stored ? [{ recordType: 'vodozemac-session', recordId: conversationId, expected: stored, next: stored }] : []), ...placed.updates];
+            this.assertUniqueUpdates(updates);
+            let done: boolean;
+            try { done = await this.storage.compareAndSwapRecords!(updates); }
+            catch (error) {
+                const durable = await Promise.all(updates.map((item) => this.storage.read(item.recordType, item.recordId)));
+                if (!updates.every((item, index) => equalBytes(durable[index], item.next))) throw error;
+                done = true;
+            }
+            if (!done) throw new OpenedSessionConflict('Inbound acceptance transaction conflicted.');
+            if (!placed.current) return false;
+            this.session?.destroy();
+            this.session = session;
+            this.conversationId = conversationId;
+            this.state = 'active';
+            return true;
+        } finally {
+            new Uint8Array(bytes).fill(0);
+            if (stored) new Uint8Array(stored).fill(0);
+        }
     }
 
     /** Decrypt an established-session message and atomically commit its ratchet plus acceptance records. */

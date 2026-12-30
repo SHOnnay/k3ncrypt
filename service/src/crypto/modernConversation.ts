@@ -18,7 +18,7 @@ import { advertisedRelayFeatures, mayWriteSessionStart } from './sessionStartGua
 import { Logger } from '../utils/logger';
 import { AsyncMutex } from '../utils/asyncMutex';
 import { ConversationModeStore } from './conversationMode';
-import { VodozemacRuntime, type OutboundSessionInitialization, type VodozemacBindingsLoader } from './vodozemacRuntime';
+import { OpenedSessionConflict, VodozemacRuntime, type OutboundSessionInitialization, type VodozemacBindingsLoader } from './vodozemacRuntime';
 import { VodozemacBoundaryError } from './vodozemacErrors';
 import { createAuthenticatedCallComposition, type AuthenticatedCallComposition } from '../calls/composition';
 import { VerifiedCallIdentityVerifier } from '../calls/signalBinding';
@@ -62,7 +62,8 @@ const ROOM_MESSAGE_SEEN_RECORD = 'modern-seen-room-message-v1';
 const PUBLICATION_RECORD = 'modern-publication';
 const SESSION_AUDIT_RECORD = 'conversation-session-audit';
 const SESSION_RENEWAL_RECORD = 'conversation-session-renewal';
-import { REPAIR_ANSWER_WAIT_MS, REPAIR_NONCE_GRACE_MS, RESEND_MAX_AGE_MS, RESEND_MAX_MESSAGES, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterHonour, afterRepair, appendSessionArchive, beginRepairRequest, decideRepair, readSessionArchive, renewedJustNow, repairRequestWaiting, SESSION_ARCHIVE_KEEP, SESSION_ARCHIVE_MAX_AGE_MS, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState, repairEligible, sessionRepairRollout, withoutPendingRequest, type SessionRepairState } from './sessionRepair';
+import { REPAIR_ANSWER_WAIT_MS, REPAIR_NONCE_GRACE_MS, RESEND_MAX_AGE_MS, RESEND_MAX_MESSAGES, SESSION_ARCHIVE_RECORD, SESSION_REPAIR_RECORD, SESSION_REPAIR_REPLAY_RECORD, SESSION_RENEWED_NOTE, afterPerson, afterRefusal, beginRepairRequest, currentTrouble, decideRepair, encodeRepairState, gaveUp, isPreKeyWire, mayAsk, mayHonourRequest, onUndecryptable, parseRepairState, readSessionArchive, repairEligible, repairWanted, senderKeyOfPreKeyWire, sessionRepairRollout, settledState, withdrawRequest, withoutPendingRequest, type ArchivedSession, type SessionRepairState, type StoredRequest } from './sessionRepair';
+import { currentJustAnswered, placeHonoured, placeKeptSession, placeNewSession, placeOnCurrent, readableArchive, type PlacedSession, type SessionPlaces } from './sessionPlaces';
 import { canonicalRepairRequest, parseRepairRequest, REPAIR_REQUEST_CLOCK_SKEW_MS, REPAIR_REQUEST_MAX_LIFETIME_MS, verifyRepairRequest } from './sessionRepairRequest';
 /** Check LOW (K3-308): cap on pinned-key reads triggered by repair requests, per chat per hour (as Android). */
 const PINNED_KEY_READS_PER_HOUR = 6;
@@ -185,7 +186,8 @@ export interface ResendSource {
     onDropped?(): void;
 }
 /** K3-308: what the chat should tell the person while a repair cannot be asked for. */
-export type SessionRepairNotice = 'peer-needs-update';
+/** `needs-invitation` (K3-304): asked 7 days ago without an answer; this device stopped trying by itself. */
+export type SessionRepairNotice = 'peer-needs-update' | 'needs-invitation';
 interface PublicationMarker { version: 1; roomId: string; address?: string; routingProof?: string; }
 export interface ModernConnectionDetails {
     ownFingerprint: string;
@@ -1493,8 +1495,12 @@ export class ModernConversation {
         }
         const nextMode = { ...mode };
         delete nextMode.sessionId;
+        const repairBytes = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
         const changed = await this.storage.compareAndSwapRecords([
             { recordType: 'conversation-protocol', recordId: this.roomId, expected: modeBytes, next: asBytes(nextMode) },
+            // K3-304: renewed by hand, so what is wanted gets a new 7 days, and nothing is known about the lost session.
+            ...(repairBytes ? [{ recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected: repairBytes,
+                next: encodeRepairState({ ...afterPerson(settledState(parseRepairState(repairBytes), Date.now()), Date.now()), origin: undefined }) }] : []),
             { recordType: SESSION_RENEWAL_RECORD, recordId: this.roomId, expected: undefined,
                 next: asBytes({ version: 1, previousSessionId: mode.sessionId } satisfies SessionRenewal) },
         ]);
@@ -1656,6 +1662,8 @@ export class ModernConversation {
     public async verifyContact(confirmed: boolean, expectedIdentity?: string): Promise<void> {
         if (!confirmed || !this.remoteAddress) throw new Error('Confirm the comparison before verifying this contact.');
         await this.registry.markVerified(this.remoteAddress, expectedIdentity ?? (await this.registry.get(this.remoteAddress))?.identityId);
+        // K3-304: a chat that gave up may ask again after the person checked the contact.
+        if (await this.changeRepairState((state) => state.pendingSince === undefined && state.troubleSince === undefined ? undefined : afterPerson(state, Date.now())).catch(() => false)) void this.sendPendingRepairRequest();
     }
 
     public async unverifyContact(): Promise<void> {
@@ -1667,6 +1675,9 @@ export class ModernConversation {
     public async acceptChangedIdentity(): Promise<void> {
         this.syncRelay?.close();
         if (!this.roomId || !this.remoteAddress) throw new Error('No changed contact is open.');
+        // Before the new key counts: a session kept from the old one must never open a message or come back for it.
+        await this.storage.delete(SESSION_ARCHIVE_RECORD, this.roomId);
+        await this.storage.delete(SESSION_REPAIR_RECORD, this.roomId);
         await this.registry.acceptPendingChange(this.remoteAddress);
         await this.storage.delete('vodozemac-session', this.roomId);
         await this.storage.delete(SESSION_AUDIT_RECORD, this.roomId);
@@ -1838,7 +1849,7 @@ export class ModernConversation {
             }
             let firstSession = !this.runtime.activeSessionId;
             const priorSessionId = this.runtime.activeSessionId;
-            let repairUpdates: readonly SecureRecordUpdate[] = [];
+            let onCurrent = true; // the message opened on the current session, not on a kept or a new one
             let bundle: ReturnType<typeof validateVodozemacPublicBundle> | undefined;
             if (firstSession) {
                 try { bundle = await this.fetchPinnedPeerBundle(senderAddress); }
@@ -1870,6 +1881,7 @@ export class ModernConversation {
             let heldOutboxClientIds: string[] = [];
             let authenticatedRawEventId: string | undefined;
             let sessionStart = false;
+            this.sessionPlaced = false; this.repairStateMoved = false;
             const buildAcceptanceUpdates = async (plaintext: ArrayBuffer): Promise<readonly SecureRecordUpdate[]> => {
                 let payload: Uint8Array;
                 let authenticatedEventId: string | undefined;
@@ -2011,8 +2023,7 @@ export class ModernConversation {
 
                 // Legacy digests retain their existing count-bounded behavior. Authenticated
                 // replay evidence is exact and segmented; old markers are never evicted.
-                // Copies: the runtime wipes the buffers of an attempt, and an account conflict builds the updates again.
-                updates.push(...repairUpdates.map((item) => ({ ...item, expected: item.expected?.slice(0), next: item.next.slice(0) })));
+                if (onCurrent) updates.push(...await this.openedOnCurrentUpdates(sessionStart, !firstSession));
                 const nextLegacySeen = [...seen.slice(-(MAX_SEEN - 1)), legacyDigest];
                 updates.push(
                     { recordType: SEEN_RECORD, recordId: this.roomId!, expected: seenBytes, next: asBytes(nextLegacySeen) },
@@ -2027,14 +2038,16 @@ export class ModernConversation {
 
             // K3-308 (ADR 0010 "old session kept for inbound"): a normal message that no active session opens may be
             // from before the contact saw a repair request this device honoured. Try the archived sessions (newest
-            // first); one that opens it is advanced in the archive only, never made active.
+            // first); one that opens it is only read, or current again when the contact surely has it too (K3-304). A session
+            // start that belongs to a kept session needs no permission, only a checked contact: it was accepted before.
             const openFromArchive = async (): Promise<boolean> => {
-                if (isPreKeyWire(wireText)) return false;
+                if (isPreKeyWire(wireText) && !repairEligible(await this.getContact())) return false;
                 const wasFirstSession = firstSession;
                 firstSession = false; // an archived session is an established one: no first-message framing or route set-up
+                onCurrent = false;
                 let opened = false;
-                try { opened = await this.openWithArchivedSession(envelope, buildAcceptanceUpdates); }
-                finally { if (!opened) firstSession = wasFirstSession; }
+                try { opened = await this.openWithArchivedSession(envelope, buildAcceptanceUpdates, () => sessionStart); }
+                finally { if (!opened) { firstSession = wasFirstSession; onCurrent = true; } }
                 return opened;
             };
             try {
@@ -2055,24 +2068,25 @@ export class ModernConversation {
             } catch (error) {
                 const noSession = error instanceof NoSessionForMessage;
                 const undecryptable = noSession || (!firstSession && error instanceof VodozemacBoundaryError && error.code === 'INVALID_CIPHERTEXT');
-                // K3-307: a fresh pre-key session from this contact, inside an open repair window, signed by the same
-                // checked identity key, replaces the broken one. A different key goes to the identity-change check.
-                if (undecryptable && priorSessionId && isPreKeyWire(wireText)) {
-                    const repaired = await this.tryRepairInbound(senderAddress, wireText, priorSessionId, (identity, fingerprint, adopted) => {
-                        firstSession = true; bundle = { ...(bundle ?? {}), identity } as typeof bundle; senderFingerprint = fingerprint; repairUpdates = adopted;
-                    }, buildAcceptanceUpdates);
-                    if (repaired) {
-                        await this.testOnlyRecordInboundStage('persisted', senderFingerprint);
-                        try { await afterCommitRouteRepair?.(); } catch { /* recovers on reconnect */ }
-                        try { await acceptedPlan?.afterCommit?.(); } catch { /* history reloads */ }
-                        this.sessionRepairObserver?.(SESSION_RENEWED_NOTE);
-                        this.lastInboundFailureCategory = undefined;
-                        return true;
-                    }
+                // K3-307: a fresh pre-key session from this contact, while one is allowed, signed by the same checked
+                // identity key, takes the place of the broken one. A different key goes to the identity-change check.
+                const start = isPreKeyWire(wireText);
+                const adoption = undecryptable && priorSessionId && start ? await this.adoptNewSession(senderAddress, wireText, (plaintext) => {
+                    onCurrent = false;
+                    return buildAcceptanceUpdates(unframeFirstMessage(plaintext).slice().buffer as ArrayBuffer);
+                }, () => sessionStart) : 'refused';
+                if (adoption === 'accepted') {
+                    await this.testOnlyRecordInboundStage('persisted', senderFingerprint);
+                    try { await acceptedPlan?.afterCommit?.(); } catch { /* history reloads */ }
+                    heldOutboxClientIds.forEach((clientId) => this.deliveryObserver?.(clientId, 'held'));
+                    this.lastInboundFailureCategory = undefined;
+                    return true;
                 }
                 // Independent check finding 3: a pre-key message never opens a window for itself (only a broken
                 // message on the established session does), so a fresh session can never authorise its own replacement.
-                if (undecryptable && !isPreKeyWire(wireText)) void this.requestRepairAfterUndecryptable();
+                // K3-304: refused only for want of a request, it is a reason to ask.
+                if (undecryptable && !start) await this.requestRepairAfterUndecryptable();
+                if (adoption === 'not-allowed') await this.requestRepairAfterRefusal(wireText);
                 if (undecryptable && await this.quarantineUndecryptable(m1, seenBytes, seen, legacyDigest, m1ReplayState, noSession)) {
                     this.lastInboundFailureCategory = 'quarantined-undecryptable';
                     throw new PermanentInboundRejection('authenticated-invalid', 'An undecryptable message was replaced by a visible marker.');
@@ -2080,6 +2094,7 @@ export class ModernConversation {
                 this.lastInboundFailureCategory ??= 'persistence-failure';
                 throw error;
             }
+            await this.afterSessionCommit();
             try { await afterCommitRouteRepair?.(); } catch { /* Durable message/session acceptance can recover route metadata on reconnect. */ }
             try { await acceptedPlan?.afterCommit?.(); } catch { /* Durable acceptance is already complete; UI projection reloads stored history. */ }
             heldOutboxClientIds.forEach((clientId) => this.deliveryObserver?.(clientId, 'held'));
@@ -2095,71 +2110,125 @@ export class ModernConversation {
         }
     }
 
-    /** K3-308: tries this room's archived sessions, newest first; true when one opened and committed the message. */
-    private async openWithArchivedSession(envelope: EncryptedEnvelope, buildUpdates: (plaintext: ArrayBuffer) => Promise<readonly SecureRecordUpdate[]>): Promise<boolean> {
+    /** K3-308: tries this room's kept sessions, newest first; true when one opened and committed the message. */
+    private async openWithArchivedSession(envelope: EncryptedEnvelope, buildUpdates: (plaintext: ArrayBuffer) => Promise<readonly SecureRecordUpdate[]>, isAnswer: () => boolean): Promise<boolean> {
         if (!this.roomId) return false;
         const roomId = this.roomId;
-        const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, roomId);
-        if (!archiveBytes) return false;
-        const now = Date.now();
-        const entries = readSessionArchive(archiveBytes);
-        // Same bound as Android on read: at most 7 days old, then the newest 2.
-        const usable = entries.filter((entry) => entry.archivedAt <= now && now - entry.archivedAt <= SESSION_ARCHIVE_MAX_AGE_MS).slice(0, SESSION_ARCHIVE_KEEP);
-        for (const entry of usable) {
-            let archived: Uint8Array;
-            try { archived = fromBase64Url(entry.session); } catch { continue; }
-            const opened = await this.runtime.decryptArchivedAndCommit('message', envelope, archived, buildUpdates, (next) => ({
-                recordType: SESSION_ARCHIVE_RECORD, recordId: roomId, expected: archiveBytes,
-                // Same entry, advanced; its archive time is kept, so "at most 7 days" counts from when it was archived.
-                next: asBytes(entries.map((item) => item === entry ? { archivedAt: item.archivedAt, session: toBase64Url(new Uint8Array(next)) } : item)),
-            }));
-            if (opened) return true;
+        return this.againOnConflict(async () => {
+            const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, roomId);
+            const archive = readableArchive(readSessionArchive(archiveBytes), Date.now());
+            for (const kept of archive) {
+                let session: Uint8Array;
+                try { session = fromBase64Url(kept.session); } catch { continue; }
+                if (await this.runtime.openKeptAndCommit(roomId, envelope, session, async (plaintext, opened) => {
+                    const accepted = await buildUpdates(plaintext);
+                    return this.placedUpdates(accepted, opened, archiveBytes, (places, current, next, checked, now) =>
+                        placeKeptSession({ ...places, archive }, kept, current, next, isAnswer(), checked, now));
+                })) return true;
+            }
+            return false;
+        });
+    }
+
+    /** Another tab or a send stored something first: the same work again on what is stored now. */
+    private async againOnConflict<T>(work: () => Promise<T>): Promise<T> {
+        for (let attempt = 0; ; attempt += 1) {
+            try { return await work(); } catch (error) { if (!(error instanceof OpenedSessionConflict) || attempt >= 3) throw error; }
         }
-        return false;
+    }
+
+    /**
+     * K3-304: puts an opened session in its place, in the commit of its message: the repair state, the kept sessions and the
+     * route. The contact is read again here and its record is part of the commit, so a check that was taken back meanwhile counts.
+     */
+    private async placedUpdates(accepted: readonly SecureRecordUpdate[], opened: { sessionId: string; bytes: ArrayBuffer; current?: ArrayBuffer }, archiveBytes: ArrayBuffer | undefined,
+        place: (places: SessionPlaces, current: string | undefined, next: string, checked: boolean, now: number) => PlacedSession): Promise<{ updates: SecureRecordUpdate[]; current: boolean }> {
+        const roomId = this.roomId!, now = Date.now();
+        const stateBytes = await this.storage.read(SESSION_REPAIR_RECORD, roomId);
+        const contact = await this.checkedContactGuard();
+        const text = (bytes: ArrayBuffer) => toBase64Url(new Uint8Array(bytes));
+        const state = settledState(parseRepairState(stateBytes), now);
+        const placed = place({ state, archive: readSessionArchive(archiveBytes) },
+            opened.current && text(opened.current), text(opened.bytes), contact !== undefined, now);
+        const updates: SecureRecordUpdate[] = [
+            { recordType: SESSION_ARCHIVE_RECORD, recordId: roomId, expected: archiveBytes, next: asBytes(placed.archive) },
+            ...(placed.state === state ? [] : [{ recordType: SESSION_REPAIR_RECORD, recordId: roomId, expected: stateBytes, next: encodeRepairState(placed.state) }]),
+            ...(contact ? [contact] : []),
+        ];
+        if (!placed.current) return { updates: [...accepted, ...updates], current: false };
+        const auditBytes = await this.storage.read(SESSION_AUDIT_RECORD, roomId);
+        this.sessionPlaced = true;
+        return { current: true, updates: [...accepted.filter((item) => item.recordType !== 'conversation-protocol' && item.recordType !== SESSION_AUDIT_RECORD), ...updates,
+            await this.modes.prepareWrite(roomId, { sessionId: opened.sessionId, remoteAddress: this.remoteAddress }),
+            { recordType: SESSION_AUDIT_RECORD, recordId: roomId, expected: auditBytes,
+                next: asBytes({ version: 1, classification: 'active-established', direction: 'inbound', origin: 'first-message' } satisfies SessionAudit) }] };
+    }
+
+    /** The stored contact when it is checked and unchanged, as a record a commit leaves as it is but depends on. */
+    private async checkedContactGuard(): Promise<SecureRecordUpdate | undefined> {
+        const bytes = this.remoteAddress ? await this.storage.read('contact-identity', this.remoteAddress) : undefined;
+        if (!bytes || !repairEligible(JSON.parse(decoder.decode(bytes)) as StoredContactIdentity)) return undefined;
+        return { recordType: 'contact-identity', recordId: this.remoteAddress!, expected: bytes, next: bytes.slice(0) };
+    }
+
+    /** K3-304: what a message on the current session says about the trouble, in the commit of that message. Nothing most of the time. */
+    private async openedOnCurrentUpdates(answer: boolean, existed: boolean): Promise<SecureRecordUpdate[]> {
+        const expected = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!);
+        if (!expected && !answer) return [];
+        const now = Date.now(), state = settledState(parseRepairState(expected), now), next = placeOnCurrent(state, answer, existed, now);
+        if (next === state) return [];
+        this.repairStateMoved = true;
+        return [{ recordType: SESSION_REPAIR_RECORD, recordId: this.roomId!, expected, next: encodeRepairState(next) }];
+    }
+
+    /** Set while a commit is prepared, used after it: the current session was replaced; the note of the chat may be over. */
+    private sessionPlaced = false;
+    private repairStateMoved = false;
+    private async afterSessionCommit(): Promise<void> {
+        const placed = this.sessionPlaced, moved = this.repairStateMoved;
+        this.sessionPlaced = false; this.repairStateMoved = false;
+        if (placed) this.sessionRepairObserver?.(SESSION_RENEWED_NOTE);
+        if (placed || moved) await this.showRepairNotice().catch(() => undefined);
     }
 
     private sessionRepairObserver?: (note: string) => void;
     /** K3-307: a quiet note for the chat ("Secure session renewed"). Never a change of the contact's checked state. */
     public onSessionRepaired(observer: (note: string) => void): void { this.sessionRepairObserver = observer; }
 
-    /** K3-307 receiver: decides and, when allowed, commits the fresh session in one CAS. Returns true when accepted. */
-    private async tryRepairInbound(senderAddress: string, wireText: string, priorSessionId: string,
-        adopt: (identity: VodozemacPublicIdentity, fingerprint: string, updates: readonly SecureRecordUpdate[]) => void,
-        buildUpdates: (plaintext: ArrayBuffer) => Promise<readonly SecureRecordUpdate[]>): Promise<boolean> {
-        if (!this.roomId) return false;
-        const contact = await this.getContact();
-        const stateBytes = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
-        const state = parseRepairState(stateBytes);
-        const now = Date.now();
-        if (decideRepair(state, contact, contact?.identityId ?? '', now) !== 'accept') return false;
+    /**
+     * K3-307 receiver: decides and, when allowed, commits the fresh session in one compare-and-swap. The current session is
+     * kept (ADR 0010 "Requester side"): messages the contact still sends on it, for example when both sides asked at once,
+     * keep opening. `not-allowed`: refused only because no window or request is open.
+     */
+    private async adoptNewSession(senderAddress: string, wireText: string, buildUpdates: (plaintext: ArrayBuffer) => Promise<readonly SecureRecordUpdate[]>,
+        isAnswer: () => boolean): Promise<'accepted' | 'refused' | 'not-allowed'> {
+        if (!this.roomId) return 'refused';
+        const roomId = this.roomId;
+        const allowed = async (fingerprint?: string) => {
+            const contact = await this.getContact();
+            return decideRepair(parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, roomId)), contact, fingerprint ?? contact?.identityId ?? '', Date.now());
+        };
+        const before = await allowed();
+        if (before !== 'accept' && before !== 'rate-limited') return before === 'no-window' ? 'not-allowed' : 'refused';
         const peer = await this.fetchPinnedPeerBundle(senderAddress);
-        const fingerprint = await fingerprintVodozemacIdentity(peer.identity);
-        const decision = decideRepair(state, contact, fingerprint, now);
+        const decision = await allowed(await fingerprintVodozemacIdentity(peer.identity));
         if (decision === 'different-key') {
             this.lastInboundFailureCategory = 'sender-identity-mismatch';
             throw new PermanentInboundRejection('identity-changed');
         }
-        if (decision !== 'accept') return false;
-        // Archive, then replace (ADR 0010 "Requester side"): messages the contact still sends on the old session, for
-        // example when both sides asked at once, keep opening from the archive.
-        const sessionBytes = await this.storage.read('vodozemac-session', this.roomId);
-        const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, this.roomId);
-        adopt(peer.identity, fingerprint, [
-            { recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected: stateBytes, next: encodeRepairState(afterRepair(state, now)) },
-            ...(sessionBytes ? [{ recordType: SESSION_ARCHIVE_RECORD, recordId: this.roomId, expected: archiveBytes,
-                next: asBytes(appendSessionArchive(archiveBytes, toBase64Url(new Uint8Array(sessionBytes)), now)) }] : []),
-        ]);
-        this.runtime.retireActiveSession();
-        try {
-            await this.runtime.establishInboundSessionAndCommit(this.roomId, peer.identity.curve25519, wireText, buildUpdates);
-            return true;
-        } catch (error) {
-            try { await this.runtime.restoreSession(this.roomId, priorSessionId); } catch { /* stays quarantined; next open restores */ }
-            // Independent check finding 7: a pre-key that does not establish (e.g. not from the pinned key, which vodozemac
-            // refuses) is counted like any undecryptable message, so it cannot block the room for the whole window.
-            if (error instanceof PermanentInboundRejection) throw error;
-            return false;
-        }
+        // Independent check finding 7: a pre-key that does not establish (e.g. not from the pinned key, which vodozemac
+        // refuses) is counted like any undecryptable message, so it cannot block the room for the whole window.
+        const opened = await this.againOnConflict(async () => this.runtime.openNewAndCommit(roomId, peer.identity.curve25519, wireText, async (plaintext, session) => {
+            const accepted = await buildUpdates(plaintext);
+            return this.placedUpdates(accepted, session, await this.storage.read(SESSION_ARCHIVE_RECORD, roomId), (places, current, next, checked, now) => {
+                // Again inside the commit: the contact and the permission may have changed during the network read.
+                const still = checked ? decideRepair(places.state, { verification: 'verified', changeStatus: 'unchanged', identityId: 'checked' }, 'checked', now) : 'not-eligible';
+                if (still !== 'accept' && still !== 'rate-limited') throw new Error('The new session is no longer allowed.');
+                return placeNewSession(places, current, next, isAnswer(), now);
+            });
+        }));
+        if (opened) await this.afterSessionCommit();
+        return opened ? 'accepted' : 'refused';
     }
 
     /** K3-308: tells the chat when a repair cannot be asked for (the contact's app is too old), and when that is over. */
@@ -2168,30 +2237,52 @@ export class ModernConversation {
     /** K3-308: local history for the re-send set. Without it nothing is re-sent. Set it before `connect`. */
     public setResendSource(source: ResendSource): void { this.resendSource = source; }
 
-    /** Applies one change to the repair record, again on a conflict. Undefined from `change` stores nothing. */
-    private async changeRepairState(change: (state: SessionRepairState) => SessionRepairState | undefined): Promise<boolean> {
+    /**
+     * Applies one change to the repair record. Undefined from `change` stores nothing. Under the receive lock, because an
+     * accepted message may change the same record in its own commit.
+     */
+    private changeRepairState(change: (state: SessionRepairState) => SessionRepairState | undefined): Promise<boolean> {
+        return this.receiveMutex.runExclusive(() => this.changeRepairStateLocked(change));
+    }
+
+    /** The caller holds the receive lock. Again on a conflict with another tab. */
+    private async changeRepairStateLocked(change: (state: SessionRepairState) => SessionRepairState | undefined): Promise<boolean> {
         if (!this.roomId || !this.storage.compareAndSwapRecords) return false;
         for (let attempt = 0; attempt < 4; attempt += 1) {
             const expected = await this.storage.read(SESSION_REPAIR_RECORD, this.roomId);
-            const next = change(parseRepairState(expected));
+            const stored = parseRepairState(expected);
+            const next = change(settledState(stored, Date.now()));
             if (!next) return false;
+            if (next === stored) return true;
             if (await this.storage.compareAndSwapRecords([{ recordType: SESSION_REPAIR_RECORD, recordId: this.roomId, expected, next: encodeRepairState(next) }])) return true;
         }
         return false;
     }
 
-    /** K3-307 receiver: opens the 5-minute window and asks the contact for a fresh session (content-free, rate-limited). */
+    /** K3-307 receiver: opens the 5-minute window before the next message is read, then asks the contact for a fresh session (content-free, rate-limited). */
     private async requestRepairAfterUndecryptable(): Promise<void> {
         try {
             const contact = await this.getContact();
-            let wanted = false;
-            const stored = await this.changeRepairState((state) => {
-                const { next, send } = onUndecryptable(state, contact, Date.now());
-                wanted = send && sessionRepairRollout.sendRequests;
-                return sessionRepairRollout.sendRequests ? next : withoutPendingRequest(next);
+            const stored = await this.changeRepairStateLocked((state) => {
+                const { next } = onUndecryptable(state, contact, Date.now());
+                return next === state ? undefined : sessionRepairRollout.sendRequests ? next : withoutPendingRequest(next);
             });
-            if (stored && wanted) await this.sendPendingRepairRequest();
+            if (stored) void this.sendPendingRepairRequest();
         } catch { /* best effort: the undecryptable marker still tells the person what happened */ }
+    }
+
+    /**
+     * K3-304: a session start was refused only because this device had not asked. The contact writes on a session this device
+     * does not have, so it asks now. Not for a start that does not name the checked key: anybody could make such a one.
+     */
+    private async requestRepairAfterRefusal(wireText: string): Promise<void> {
+        try {
+            const contact = await this.getContact();
+            if (!sessionRepairRollout.sendRequests || !repairEligible(contact)) return;
+            const pinned = JSON.parse(decoder.decode(fromBase64Url(contact.publicKey))) as { curve25519?: unknown };
+            if (typeof pinned.curve25519 !== 'string' || senderKeyOfPreKeyWire(wireText) !== pinned.curve25519) return;
+            if (await this.changeRepairStateLocked((state) => afterRefusal(state, Date.now()))) void this.sendPendingRepairRequest();
+        } catch { /* best effort, as above */ }
     }
 
     /**
@@ -2206,27 +2297,52 @@ export class ModernConversation {
         try { return transport.peerSupportsFeature(ROOM_MESSAGE_V1_FEATURE) ? 'absent' : 'unknown'; } catch { return 'unknown'; }
     }
 
+    /** What the chat says about a repair that is wanted: nothing, the contact's app is too old, or (K3-304) a new invitation is needed. */
+    private async showRepairNotice(): Promise<void> {
+        if (!this.roomId) return;
+        const contact = await this.getContact(), now = Date.now();
+        const state = currentTrouble(settledState(parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId)), now), now);
+        this.repairNoticeObserver?.(!repairEligible(contact) || state.pendingSince === undefined ? undefined
+            : gaveUp(state, now) ? 'needs-invitation' : this.peerRepairFeature() === 'absent' ? 'peer-needs-update' : undefined);
+    }
+
+    /** The relay clearly did not hand the last request over: the next one needs no pause. Memory only. */
+    private lastRequestRefused = false;
+
     /**
      * K3-308 requester (ADR 0010): sends the wanted request, signed with this device's identity key, once the contact is
-     * known to understand it. Counted and armed in one commit before it leaves. When the contact is away, or the relay did
-     * not pass it on, it stays wanted and is tried again when the contact next joins, inside the hourly limit.
+     * known to understand it. Counted, armed and, for the first one, the start of the 7 days (K3-304), in one commit before
+     * it leaves; a clear no from the relay takes the last two back. It stays wanted until the contact answers and is tried
+     * again when the contact next joins, inside the hourly limit and not twice in 5 minutes.
      */
     private sendPendingRepairRequest(): Promise<void> {
         return this.repairRequestMutex.runExclusive(async () => {
             if (!sessionRepairRollout.sendRequests || !this.roomId || !this.localAddress || !this.remoteAddress || !this.localIdentityId) return;
+            await this.changeRepairState((state) => state); // a time from the future is stored as now
+            await this.showRepairNotice();
             const contact = await this.getContact();
             const state = parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId));
-            if (!repairEligible(contact) || !repairRequestWaiting(state, Date.now())) { this.repairNoticeObserver?.(undefined); return; }
-            const feature = this.peerRepairFeature();
-            this.repairNoticeObserver?.(feature === 'absent' ? 'peer-needs-update' : undefined);
+            if (!repairEligible(contact) || !repairWanted(state, Date.now())) return;
             const transport = this.transport.activeTransport();
-            if (feature !== 'present' || !transport?.requestSessionRepair) { this.askAgainWhenPeerJoins(); return; }
+            if (this.peerRepairFeature() !== 'present' || !transport?.requestSessionRepair || !mayAsk(state, Date.now(), this.lastRequestRefused)) { this.askAgainWhenPeerJoins(); return; }
             await this.assertCurrentDeviceTrust();
             const now = Date.now();
             const request = await this.signedRepairRequest(now);
-            if (!await this.changeRepairState((current) => beginRepairRequest(current, contact, now))) { this.askAgainWhenPeerJoins(); return; } // hourly limit: a later join tries again
-            if (await transport.requestSessionRepair(undefined, request)) await this.changeRepairState(withoutPendingRequest);
-            else this.askAgainWhenPeerJoins();
+            let asked: StoredRequest | undefined;
+            const stored = await this.changeRepairState((current) => {
+                const next = beginRepairRequest(current, contact, now, this.lastRequestRefused);
+                asked = next && { askedAt: now, armedUntil: next.armedUntil!, armedBefore: current.armedUntil };
+                return next;
+            });
+            if (stored) {
+                // The pause runs while this request is on its way; only a clear no ends it.
+                this.lastRequestRefused = false;
+                if (await transport.requestSessionRepair(undefined, request) === false) {
+                    this.lastRequestRefused = true;
+                    await this.changeRepairState((current) => withdrawRequest(current, asked!, Date.now()));
+                }
+            }
+            this.askAgainWhenPeerJoins();
         }).catch(() => undefined);
     }
 
@@ -2314,7 +2430,6 @@ export class ModernConversation {
             if (await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, parsed.nonce)) return false;
             const known = parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, this.roomId!));
             if (!mayHonourRequest(known, contact, Date.now())) return false;
-            if (sessionRepairRollout.sendRequests && await this.freshSessionAnswers(known, Date.now())) return false;
             // Check LOW: what needs no key is refused before the network read (the verifier checks it all again), and the
             // pinned-key read itself is capped per chat, so a stream of forged requests cannot drive fetches.
             const early = Date.now(), lifetime = parsed.expiresAt - parsed.createdAt;
@@ -2337,67 +2452,66 @@ export class ModernConversation {
             if (started === 'refused' || (started === 'not-written' && !await this.retireSessionForRepair(replaced))) return false;
             try { await this.encryptResendSet(replaced.resend); } catch { /* marked in the outbox; the next retry goes on */ }
             this.sessionRepairObserver?.(SESSION_RENEWED_NOTE);
+            await this.showRepairNotice().catch(() => undefined);
             return true;
         }));
         if (honoured && sessionRepairRollout.sendRequests) void this.retryPending().catch(() => undefined);
         return honoured;
     }
 
-    /**
-     * ADR 0010 "both sides request at once": the current session was renewed inside the window, or its first message is
-     * still on its way to the contact. That session answers the new request; another one would only cross it.
-     */
-    private async freshSessionAnswers(state: SessionRepairState, now: number): Promise<boolean> {
-        return renewedJustNow(state, now) || (await this.readPending()).some((item) => item.sessionStartedAt !== undefined &&
-            !item.terminallyRejected && now >= item.sessionStartedAt && now - item.sessionStartedAt <= RESEND_MAX_AGE_MS);
-    }
-
-    /** The records every honoured request changes, whichever way the session is replaced. Undefined: no longer allowed. */
-    private async honourUpdates(honour: HonouredRequest, sessionBytes: ArrayBuffer, start?: PendingEnvelope): Promise<{ updates: SecureRecordUpdate[]; settled: () => void } | undefined> {
+    /** The records every honoured request changes, whichever way the session is replaced. The contact's record is part of the commit (K3-304). Undefined: no longer allowed. */
+    private async honourUpdates(honour: HonouredRequest, sessionBytes: ArrayBuffer, how: 'fresh' | 'continues' | 'dropped', start?: PendingEnvelope): Promise<{ updates: SecureRecordUpdate[]; settled: () => void } | undefined> {
         const roomId = this.roomId!, now = Date.now();
         const stateBytes = await this.storage.read(SESSION_REPAIR_RECORD, roomId);
-        const state = parseRepairState(stateBytes);
-        if (!mayHonourRequest(state, honour.contact, now) || await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, honour.verdict.nonce)) return undefined;
+        const state = settledState(parseRepairState(stateBytes), now);
+        const contact = await this.checkedContactGuard();
+        if (!contact || !mayHonourRequest(state, honour.contact, now) || await this.storage.read(SESSION_REPAIR_REPLAY_RECORD, honour.verdict.nonce)) return undefined;
         const archiveBytes = await this.storage.read(SESSION_ARCHIVE_RECORD, roomId);
         const outbox = await this.prepareResendOutbox(honour, now, start);
+        const placed = placeHonoured({ state, archive: readSessionArchive(archiveBytes) }, toBase64Url(new Uint8Array(sessionBytes)), how, now);
         return { settled: outbox.settled, updates: [
-            { recordType: SESSION_REPAIR_RECORD, recordId: roomId, expected: stateBytes, next: encodeRepairState(afterHonour(state, now)) },
+            { recordType: SESSION_REPAIR_RECORD, recordId: roomId, expected: stateBytes, next: encodeRepairState(placed.state) },
+            contact,
             // Absent before (CAS): a used nonce can never be honoured twice, even by two tabs at once.
             { recordType: SESSION_REPAIR_REPLAY_RECORD, recordId: honour.verdict.nonce, expected: undefined, next: asBytes(honour.verdict.expiresAt) },
-            { recordType: SESSION_ARCHIVE_RECORD, recordId: roomId, expected: archiveBytes,
-                next: asBytes(appendSessionArchive(archiveBytes, toBase64Url(new Uint8Array(sessionBytes)), now)) },
+            { recordType: SESSION_ARCHIVE_RECORD, recordId: roomId, expected: archiveBytes, next: asBytes(placed.archive) },
             ...outbox.updates,
         ] };
     }
 
-    /** N+1: the fresh session and its content-free first message, in the same commit as the honoured request. */
+    /**
+     * N+1: the fresh session and its content-free first message, in the same commit as the honoured request. When the
+     * current session was itself made by an answer moments ago (both sides asked at once), the answer goes out on that one.
+     */
     private async startRenewedSession(honour: HonouredRequest, bundle: ReturnType<typeof validateVodozemacPublicBundle>): Promise<'started' | 'not-written' | 'refused'> {
         const transport = this.transport.activeTransport();
         if (!sessionRepairRollout.sendRequests || !transport?.peerSupportsFeature || !mayWriteSessionStart((feature) => transport.peerSupportsFeature!(feature))) return 'not-written';
         const roomId = this.roomId!;
         if ((await this.readPending()).filter((item) => item.sessionStartedAt === undefined).length >= MAX_PENDING) return 'not-written';
-        let setup: Omit<OutboundSessionInitialization, 'conversationId'>;
-        try { setup = await this.claimOutboundKeys(bundle); } catch { return 'not-written'; }
+        const continues = currentJustAnswered(parseRepairState(await this.storage.read(SESSION_REPAIR_RECORD, roomId)), Date.now());
+        let setup: Omit<OutboundSessionInitialization, 'conversationId'> | undefined;
+        try { if (!continues) setup = await this.claimOutboundKeys(bundle); } catch { return 'not-written'; }
         const priorSessionId = this.runtime.activeSessionId;
         const sessionBytes = await this.storage.read('vodozemac-session', roomId);
         if (!priorSessionId || !sessionBytes) return 'refused';
         const plaintext = encodeRoomMessageV1({ roomId, senderIdentityReference: this.localIdentityId!, recipientIdentityReference: honour.contact.identityId,
             eventId: crypto.randomUUID(), kind: 'session-start', payload: new Uint8Array(0) });
         let settled: (() => void) | undefined;
-        this.runtime.retireActiveSession();
+        if (setup) this.runtime.retireActiveSession();
         try {
             await this.runtime.encryptAndCommitOutbound('message', plaintext.slice().buffer as ArrayBuffer, async (envelope, sessionId) => {
-                const prepared = await this.honourUpdates(honour, sessionBytes, { envelope, senderOrigin: SENDER_ORIGIN, roomMessageVersion: 1,
+                const prepared = await this.honourUpdates(honour, sessionBytes, setup ? 'fresh' : 'continues', { envelope, senderOrigin: SENDER_ORIGIN, roomMessageVersion: 1,
                     recipientIdentityReference: honour.contact.identityId, sessionStartedAt: Date.now() });
                 if (!prepared) throw new Error('The repair request can no longer be honoured.');
                 settled = prepared.settled;
+                if (!setup) return prepared.updates;
                 const auditBytes = await this.storage.read(SESSION_AUDIT_RECORD, roomId);
                 return [...prepared.updates, await this.modes.prepareWrite(roomId, { sessionId, remoteAddress: this.remoteAddress }),
                     { recordType: SESSION_AUDIT_RECORD, recordId: roomId, expected: auditBytes,
                         next: asBytes({ version: 1, classification: 'active-established', direction: 'outbound', origin: 'first-message' } satisfies SessionAudit) }];
-            }, { conversationId: roomId, ...setup, replacesStoredSession: sessionBytes });
+            }, setup && { conversationId: roomId, ...setup, replacesStoredSession: sessionBytes });
         } catch {
-            try { await this.runtime.restoreSession(roomId, priorSessionId); } catch { /* the next open restores it */ }
+            try { if (setup) await this.runtime.restoreSession(roomId, priorSessionId); } catch { /* the next open restores it */ }
             return 'refused';
         } finally { plaintext.fill(0); }
         settled?.();
@@ -2414,7 +2528,7 @@ export class ModernConversation {
         if (typeof mode.sessionId !== 'string' || mode.sessionId !== this.runtime.activeSessionId) return false;
         const nextMode = { ...mode };
         delete nextMode.sessionId;
-        const prepared = await this.honourUpdates(honour, sessionBytes);
+        const prepared = await this.honourUpdates(honour, sessionBytes, 'dropped');
         if (!prepared) return false;
         const auditBytes = await this.storage.read(SESSION_AUDIT_RECORD, roomId);
         const changed = await this.storage.compareAndSwapRecords!([

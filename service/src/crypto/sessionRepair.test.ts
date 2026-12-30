@@ -1,4 +1,4 @@
-import { afterHonour, beginRepairRequest, renewedJustNow, withoutPendingRequest, sessionRepairRollout, REPAIR_MAX_PER_HOUR, REPAIR_WINDOW_MS, afterRepair, decideRepair, emptyRepairState, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState } from './sessionRepair';
+import { afterAnswer, afterHonour, beginRepairRequest, renewedJustNow, withoutPendingRequest, sessionRepairRollout, REPAIR_MAX_PER_HOUR, REPAIR_WINDOW_MS, afterRepair, decideRepair, emptyRepairState, encodeRepairState, isPreKeyWire, mayHonourRequest, onUndecryptable, parseRepairState } from './sessionRepair';
 
 const checked = { verification: 'verified', changeStatus: 'unchanged', identityId: 'fp-a' };
 const t0 = 1_800_000_000_000;
@@ -7,7 +7,7 @@ describe('K3-307 session repair rules', () => {
     it('opens a window and sends one request; a second failure inside the window sends nothing more', () => {
         const first = onUndecryptable(emptyRepairState(), checked, t0);
         expect(first.send).toBe(true);
-        expect(onUndecryptable(first.next, checked, t0 + 1000).send).toBe(false);
+        expect(onUndecryptable(beginRepairRequest(first.next, checked, t0)!, checked, t0 + 1000).send).toBe(false); // the 5-minute pause
         expect(decideRepair(first.next, checked, 'fp-a', t0 + REPAIR_WINDOW_MS)).toBe('accept');
         expect(decideRepair(first.next, checked, 'fp-a', t0 + REPAIR_WINDOW_MS + 1)).toBe('no-window');
     });
@@ -55,34 +55,39 @@ describe('K3-308 N+1 requester rules (ADR 0010, Amendment B (a))', () => {
     it('a wanted request is counted and armed for 7 days only when it is sent, even days later', () => {
         expect(wanted()).toMatchObject({ pendingSince: t0, requests: [] });
         const sent = beginRepairRequest(wanted(), checked, t0 + 3 * DAY)!;
-        expect(sent).toMatchObject({ requests: [t0 + 3 * DAY], armedUntil: t0 + 10 * DAY });
+        expect(sent).toMatchObject({ requests: [t0 + 3 * DAY], armedUntil: t0 + 10 * DAY, troubleSince: t0 + 3 * DAY, pendingSince: t0 });
         expect(withoutPendingRequest(sent)).not.toHaveProperty('pendingSince');
         expect(beginRepairRequest(withoutPendingRequest(sent), checked, t0 + 3 * DAY)).toBeUndefined();
         expect(beginRepairRequest(wanted(), checked, t0 + 7 * DAY + 1)).toBeUndefined();
         expect(beginRepairRequest(wanted(), { ...checked, verification: 'unverified' }, t0)).toBeUndefined();
     });
 
-    it('the arm accepts the pinned key of a checked contact until the 7 days end, once', () => {
+    it('the arm accepts the pinned key of a checked contact until the 7 days end; an answer leaves 5 minutes, an old message leaves it alone', () => {
         const armed = beginRepairRequest(wanted(), checked, t0)!;
-        expect(decideRepair(armed, checked, 'fp-a', t0 + 7 * DAY)).toBe('accept');
-        expect(decideRepair(armed, checked, 'fp-a', t0 + 7 * DAY + 1)).toBe('no-window');
-        expect(decideRepair(armed, checked, 'fp-a', t0 - 1)).toBe('no-window'); // clock set back
+        expect(decideRepair(armed, checked, 'fp-a', t0 + 7 * DAY - 1)).toBe('accept');
+        expect(decideRepair(armed, checked, 'fp-a', t0 + 7 * DAY)).toBe('no-window');
+        expect(decideRepair(armed, checked, 'fp-a', t0 - 1)).toBe('accept'); // clock set back: counts as set now, as on Android
         expect(decideRepair(armed, checked, 'fp-other', t0 + DAY)).toBe('different-key');
         expect(decideRepair(armed, { ...checked, verification: 'unverified' }, 'fp-a', t0 + DAY)).toBe('not-eligible');
-        expect(decideRepair(afterRepair(armed, t0 + DAY), checked, 'fp-a', t0 + DAY + 1)).toBe('no-window');
+        expect(decideRepair(afterRepair(armed, t0 + DAY), checked, 'fp-a', t0 + 2 * DAY)).toBe('accept');
+        const answered = afterAnswer(afterRepair(armed, t0 + DAY), t0 + DAY);
+        expect(decideRepair(answered, checked, 'fp-a', t0 + DAY + REPAIR_WINDOW_MS - 1)).toBe('accept');
+        expect(decideRepair(answered, checked, 'fp-a', t0 + DAY + REPAIR_WINDOW_MS)).toBe('no-window');
+        expect(afterAnswer(answered, t0 + DAY + 60_000).armedUntil).toBe(answered.armedUntil); // never longer
     });
 
     it('sends at most 3 requests an hour', () => {
         let state = wanted();
-        for (let i = 0; i < REPAIR_MAX_PER_HOUR; i += 1) state = beginRepairRequest(state, checked, t0 + i)!;
-        expect(beginRepairRequest(state, checked, t0 + 10)).toBeUndefined();
+        for (let i = 0; i < REPAIR_MAX_PER_HOUR; i += 1) state = beginRepairRequest(state, checked, t0 + i * 6 * 60_000)!;
+        expect(beginRepairRequest(state, checked, t0 + 18 * 60_000)).toBeUndefined();
         expect(beginRepairRequest(state, checked, t0 + 60 * 60_000 + 2)).toBeDefined();
     });
 
-    it('honouring the contact keeps this device own arm (both sides asked at once)', () => {
+    it('honouring the contact leaves this device own arm 5 minutes (both sides asked at once)', () => {
         const honoured = afterHonour(beginRepairRequest(wanted(), checked, t0)!, t0 + 1);
         expect(honoured.repairs).toEqual([t0 + 1]);
-        expect(decideRepair(honoured, checked, 'fp-a', t0 + DAY)).toBe('accept');
+        expect(decideRepair(honoured, checked, 'fp-a', t0 + REPAIR_WINDOW_MS)).toBe('accept');
+        expect(decideRepair(honoured, checked, 'fp-a', t0 + DAY)).toBe('no-window');
         expect(renewedJustNow(honoured, t0 + 2)).toBe(true);
         expect(renewedJustNow(honoured, t0 + 2 + REPAIR_WINDOW_MS)).toBe(false);
     });
